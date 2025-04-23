@@ -5,15 +5,15 @@ import logging
 
 from mcp.types import Role
 
-from fastmcp_context_engine.client.mcp_client import MCPClient
-from fastmcp_context_engine.fusion.prompt_builder import PromptBuilder
-from fastmcp_context_engine.mcp_server.server_builder import MCPServerBuilder
-from fastmcp_context_engine.memory.business_memory_store import BusinessSummaryStore
-from fastmcp_context_engine.memory.session_memory_store import SessionMemoryStore
-from fastmcp_context_engine.models.mcp_context import MCPContext, ChatMessage
-from fastmcp_context_engine.models.mcp_request import MCPRequest
-from fastmcp_context_engine.service.agents.planner_agent import PlannerAgent
-from fastmcp_context_engine.service.retriever_factory import RetrieverFactory
+from context_engine.client.mcp_client_poc import MCPClient
+from context_engine.fusion.prompt_builder import PromptBuilder
+from context_engine.mcp_server.server_builder import MCPServerBuilder
+from context_engine.memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.session_memory_store import SessionMemoryStore
+from context_engine.models.mcp_context import MCPContext, ChatMessage
+from context_engine.models.mcp_request import MCPRequest
+from context_engine.service.agents.planner_agent import PlannerAgent
+from context_engine.service.retriever_factory import RetrieverFactory
 from shared_layer.aws.adapters.bedrock_adapter import BedrockEmbeddingAdapter
 
 logger = logging.getLogger(__name__)

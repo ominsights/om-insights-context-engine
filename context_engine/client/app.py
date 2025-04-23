@@ -3,9 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 import uuid
 import logging
 
-from fastmcp_context_engine.client.handler import process_request
-from fastmcp_context_engine.models.mcp_request import MCPRequest
-from fastmcp_context_engine.models.mcp_response import MCPResponse
+from context_engine.client.handler import process_request
+from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.mcp_response import MCPResponse
 
 logger = logging.getLogger(__name__)
 

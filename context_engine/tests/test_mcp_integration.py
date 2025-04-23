@@ -3,7 +3,7 @@ import uuid
 import json
 import pytest
 
-from fastmcp_context_engine.models.mcp_request import MCPRequest
+from context_engine.models.mcp_request import MCPRequest
 
 # Hitting FastAPI Client Layer
 BASE_URL = "http://localhost:8005/v1/context-engine"

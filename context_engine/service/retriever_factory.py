@@ -1,5 +1,5 @@
 # service/retriever_factory.py
-from fastmcp_context_engine.service.retrievers.sales_retriever_impl import SalesRetriever
+from context_engine.retrievers import SalesRetriever
 
 
 class RetrieverFactory:

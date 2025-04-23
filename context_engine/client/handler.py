@@ -12,12 +12,12 @@
 #   • Trigger session loading or creation to manage user sessions effectively.
 #   • Call mcp_client.send() to forward the request to the MCP mcp_server for processing.
 #   • Format and return the final response back to the frontend, ensuring it meets the expected format and content.
-# fastmcp_context_engine/mcp_server/client/handler.py
+# context_engine/mcp_server/client/handler.py
 
 import json
 
-from fastmcp_context_engine.di.context_engine_container import ContextEngineContainer
-from fastmcp_context_engine.models.mcp_request import MCPRequest
+from context_engine.di.context_engine_container import ContextEngineContainer
+from context_engine.models.mcp_request import MCPRequest
 
 
 def process_request(mcp_request: MCPRequest) -> dict:

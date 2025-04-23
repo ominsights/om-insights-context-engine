@@ -18,7 +18,7 @@
 #   • Pluggable Storage Modules: Allow for the addition of custom storage modules, enabling businesses to tailor memory management to their specific needs and infrastructure.
 from typing import Dict, Any
 
-from fastmcp_context_engine.models.mcp_context import MCPContext
+from context_engine.models.mcp_context import MCPContext
 
 
 class BusinessSummaryStore:
