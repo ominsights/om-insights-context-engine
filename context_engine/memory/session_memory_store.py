@@ -15,5 +15,26 @@
 #   • Integration with Analytics: Connect memory management with analytics tools to gain insights into memory usage patterns and optimize retention strategies.
 #   • Pluggable Scoring Modules: Allow for the integration of custom scoring modules, enabling businesses to tailor memory ranking to their specific needs and priorities.
 
+# context_engine/memory/session_memory_store.py
+
+from typing import Optional
+
+from context_engine.models.session import SessionContext
+
+
 class SessionMemoryStore:
-    pass
+    """
+    In-memory Session Memory Store for short-term conversational history.
+    Can later be extended to Redis or DynamoDB.
+    """
+
+    def __init__(self):
+        self._store = {}  # key = (business_id, session_id)
+
+    def load_context(self, business_id: str, session_id: str) -> Optional[SessionContext]:
+        key = (business_id, session_id)
+        return self._store.get(key)
+
+    def save_context(self, context: SessionContext):
+        key = (context.business_id, context.session_id)
+        self._store[key] = context

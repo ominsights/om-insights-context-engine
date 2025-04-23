@@ -1,88 +1,42 @@
-# MCP Context
-#
-# The mcp_context.py file defines the evolving context object, which includes memory and other contextual information.
-#
-# Key Responsibilities:
-#   • Context Management: Maintains and updates the context as interactions occur, ensuring that relevant information is retained.
-#   • Memory Integration: Incorporates memory into the context, allowing for more informed and contextually aware interactions.
-#   • Contextual Consistency: Ensures that the context remains consistent and accurate throughout the interaction lifecycle.
-#
-# Future Enhancements:
-#   • Enhanced Memory Models: Develop more sophisticated memory models to improve context retention and relevance.
-#   • Contextual Analytics: Integrate analytics tools to gain insights into context usage and evolution.
-#   • Dynamic Context Adaptation: Implement mechanisms to dynamically adapt the context based on interaction patterns and user preferences.
-
-from typing import Optional, Dict, List, Any, Literal
-from pydantic import BaseModel, Field, constr
-from enum import Enum
-from .mcp_request import MCPRequest
-
-
-class Role(str, Enum):
-    """Roles involved in chat history."""
-    USER = "user"
-    AI = "ai"
-
-
-class Source(str, Enum):
-    """Sources from where chunks are retrieved."""
-    DYNAMODB = "dynamodb"
-    OPENSEARCH = "opensearch"
-    MONGODB = "mongodb"
-    PINECONE = "pinecone"
-    EXTERNAL = "external"
-
-
-class ChatMessage(BaseModel):
-    """
-    Single interaction in the chat history.
-    """
-    role: Role
-    content: constr(strip_whitespace=True, min_length=1)
-
-
-class RetrievedChunk(BaseModel):
-    """
-    Represents a retrieved context chunk from any source.
-    """
-    source: Source
-    data: Any
+from typing import List, Optional, Dict, Any
+from pydantic import BaseModel
+from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.session import ChatMessage
 
 
 class MCPContext(BaseModel):
     """
-    Captures the entire state of an MCP Execution.
-    Tracks request, memory, retrievals, agents/tools used, etc.
+    Unified Context Model for OmniInsights Client → MCP Server agent execution.
+    Used to track session-level memory, prompt, resources, and tool orchestration.
     """
+
+    # Request and Session Info
     request: MCPRequest
-
-    # Complete chat history (multi-turn)
-    history: List[ChatMessage] = Field(default_factory=list)
-
-    # Retrieved data chunks per retriever/tool
-    retrieved_chunks: List[RetrievedChunk] = Field(default_factory=list)
-
-    # Persisted memory (summaries, facts, AI-generated insights)
-    memory: Dict[str, Any] = Field(default_factory=dict)
-
-    # Tools invoked in this context run (resources, summarizers, planners etc.)
-    active_tools: List[str] = Field(default_factory=list)
-
-    # Entities detected across context (products, locations, dates etc.)
-    entities: List[str] = Field(default_factory=list)
-
-    # Extracted user intent (ex: sales_drop_analysis, product_feedback, etc.)
-    intent: Optional[str] = None
-
-    # Requested or computed response mode
-    response_mode: Optional[Literal["auto", "summary", "tabular", "chart", "raw_json"]] = "auto"
-
-    # Final response text from LLM
-    response: Optional[str] = None
-
-    # Execution trace logs (if debug enabled)
-    debug_logs: List[str] = Field(default_factory=list)
-
-    # Context identifiers for continuity
-    session_id: Optional[str] = None
+    session_id: str
     conversation_id: Optional[str] = None
+
+    # Memory and Prompt History
+    history: List[ChatMessage] = []
+    memory: Dict[str, Any] = {}  # Long-term memory (e.g., AI summaries)
+    prompt: Optional[str] = None  # Final constructed prompt
+
+    # Resources and Agent Planning
+    resources: List[Dict[str, Any]] = []  # Attached domain/context resources
+    active_tools: List[str] = []  # Tools allowed to be called
+
+    # Detected by planner or LLM
+    intent: Optional[str] = None
+    entities: List[str] = []
+
+    # Retrieved data (tool results)
+    retrieved_chunks: List[Dict[str, Any]] = []
+
+    # Final output
+    response: Optional[str] = None
+    response_mode: Optional[str] = "text"
+
+    # For debug + logs
+    debug_logs: List[str] = []
+
+    class Config:
+        arbitrary_types_allowed = True

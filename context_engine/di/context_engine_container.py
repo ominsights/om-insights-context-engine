@@ -59,10 +59,10 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     context_engine_service = providers.Singleton(
         ContextEngineService,
         mcp_client=mcp_client,  # Pass only client
-        resource_loader = resource_loader,
         bedrock_repository=bedrock_adapter,
         prompt_builder=prompt_builder,
         agent_factory=agent_factory,
+        resource_loader = resource_loader,
         session_memory_store=session_memory_store,
         summary_store=summary_store,
     )
