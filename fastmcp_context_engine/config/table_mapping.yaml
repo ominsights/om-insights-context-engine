@@ -1,0 +1,13 @@
+# Table Mapping
+#
+# The table_mapping.yaml file maps data types to their corresponding tables or collections.
+#
+# Key Responsibilities:
+#   • Data Type Mapping: Provides a clear mapping of data types to storage locations, ensuring organized and efficient data management.
+#   • Centralized Configuration: Serves as a central configuration file for managing data storage mappings, simplifying updates and maintenance.
+#   • Flexibility and Scalability: Supports the addition of new data types and storage locations as needed, ensuring scalability.
+#
+# Future Enhancements:
+#   • Dynamic Mapping Updates: Implement mechanisms to dynamically update mappings based on changes in data types or storage requirements.
+#   • Integration with Schema Management: Integrate with schema management tools to ensure consistency and compatibility.
+#   • Regional/Tenant-Specific Mappings: Allow for regional or tenant-specific mappings to accommodate diverse data storage needs.
