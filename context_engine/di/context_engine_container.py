@@ -1,5 +1,6 @@
 import os
 
+from dependency_injector import containers, providers
 
 from context_engine.retrievers.resource_loader import ResourceLoader
 from context_engine.client.mcp_client import MCPClient

@@ -1,0 +1,28 @@
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
+[project]
+name = "om-insights-context-engine"
+version = "0.1.0"
+description = "Om Insights Context Engine for intelligent context retrieval and processing"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.24.0",
+    "botocore~=1.37.31",
+    "dependency-injector~=4.46.0",
+    "fastapi~=0.115.12",
+    "pydantic~=2.11.3",
+    "pytest~=8.3.4",
+    "pyyaml~=6.0.2",
+    "regex~=2024.4.28",
+    "requests~=2.32.3",
+    "requests-aws4auth~=1.3.1",
+    "uvicorn~=0.34.0",
+    "mcp >= 1.6.0, < 2.0.0",
+    "fastmcp>=2.1.0",
+]
+
+[tool.uv]
+
+[tool.uv.sources]
+# Optional, but recommended for caching

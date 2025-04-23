@@ -1,0 +1,55 @@
+# PyCharm/IntelliJ IDEA files
+.idea/
+
+# Python bytecode files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.env
+
+# Testing
+.coverage
+htmlcov/
+.pytest_cache/
+.tox/
+
+# AWS CDK
+cdk.out/
+cdk.out-*/
+.cdk.staging/
+
+# Docker
+.docker/
+
+# Logs
+*.log
+logs/
+
+# OS specific files
+.DS_Store
+Thumbs.db
+
+# Local development settings
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# UUID file from Makefile
+.ecr_uuid
+
+# Temporary files
+*.swp
+*.swo
+*~
