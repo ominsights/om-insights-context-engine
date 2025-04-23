@@ -6,7 +6,7 @@
 #
 # Key Components:
 #   • table_mapping.yaml: Maps data types to their corresponding tables or collections, ensuring organized data storage.
-#   • retriever_config.yaml: Defines available retrievers, allowing dynamic selection based on context and requirements.
+#   • retriever_config.yaml: Defines available resources, allowing dynamic selection based on context and requirements.
 #   • feature_flags.py: Contains toggles for enabling or disabling specific features, providing flexibility in feature management.
 #   • env.py: Loads configuration settings for Bedrock, MongoDB, Redis, and other environment-specific variables.
 #

@@ -1,5 +1,5 @@
 # service/retriever_factory.py
-from context_engine.retrievers import SalesRetriever
+from context_engine.resources import SalesRetriever
 
 
 class RetrieverFactory:

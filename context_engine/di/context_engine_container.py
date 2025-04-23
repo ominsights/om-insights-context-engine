@@ -2,13 +2,13 @@ import os
 
 from dependency_injector import containers, providers
 
-from context_engine.retrievers.resource_loader import ResourceLoader
+from context_engine.resources.resource_loader import ResourceLoader
+from context_engine.agents.agent_factory import AgentFactory
 from context_engine.client.mcp_client import MCPClient
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.session_memory_store import SessionMemoryStore
 from context_engine.service.context_engine_service import ContextEngineService
-from context_engine.service.retriever_factory import RetrieverFactory
 from shared_layer.aws.adapters.bedrock_adapter import BedrockEmbeddingAdapter
 from shared_layer.core_container import CoreContainer
 from shared_layer.logging.logger import Logger
@@ -36,13 +36,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         config=config,
     )
 
-
-    # Retriever Factory (Tool Resolver)
-    retriever_factory = providers.Singleton(
-        RetrieverFactory
-    )
-
-
     # Prompt Builder (Prompt Orchestration Layer)
     prompt_builder = providers.Singleton(PromptBuilder)
 
@@ -53,6 +46,8 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     summary_store = providers.Singleton(BusinessSummaryStore)
 
     resource_loader = providers.Singleton(ResourceLoader)
+
+    agent_factory = providers.Singleton(AgentFactory)
     # MCP Client (used by service layer)
     mcp_client = providers.Singleton(
         MCPClient,
@@ -64,9 +59,10 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     context_engine_service = providers.Singleton(
         ContextEngineService,
         mcp_client=mcp_client,  # Pass only client
-        retriever_factory=retriever_factory,
+        resource_loader = resource_loader,
         bedrock_repository=bedrock_adapter,
         prompt_builder=prompt_builder,
+        agent_factory=agent_factory,
         session_memory_store=session_memory_store,
         summary_store=summary_store,
     )

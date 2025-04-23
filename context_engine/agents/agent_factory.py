@@ -1,6 +1,6 @@
-# Agent Registry
+# Agent Factory
 #
-# The agent_registry.py file serves as a central registry for managing and accessing different agents within the system.
+# The agent_factory.py file serves as a central registry for managing and accessing different agents within the system.
 #
 # Key Responsibilities:
 #   • Agent Mapping: Maps agent names to their corresponding classes, facilitating easy access and management.
@@ -11,3 +11,6 @@
 #   • Automated Agent Discovery: Implement mechanisms to automatically discover and register new agents based on configuration or directory structure.
 #   • Enhanced Metadata Support: Incorporate metadata for each agent to facilitate better routing and selection based on context and requirements.
 #   • Plugin-Based Architecture: Allow for the integration of custom agents as plugins, enabling businesses to tailor the system to their specific needs.
+
+class AgentFactory:
+    pass

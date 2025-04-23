@@ -65,7 +65,7 @@ class MCPContext(BaseModel):
     # Persisted memory (summaries, facts, AI-generated insights)
     memory: Dict[str, Any] = Field(default_factory=dict)
 
-    # Tools invoked in this context run (retrievers, summarizers, planners etc.)
+    # Tools invoked in this context run (resources, summarizers, planners etc.)
     active_tools: List[str] = Field(default_factory=list)
 
     # Entities detected across context (products, locations, dates etc.)

@@ -1,5 +1,5 @@
 """
-ContextFuser merges results from multiple retrievers into a single, clean list of chunks.
+ContextFuser merges results from multiple resources into a single, clean list of chunks.
 It handles deduplication, ordering, and optionally trimming based on token limits.
 """
 
@@ -16,7 +16,7 @@ class ContextFuser:
         and optionally trims the list based on config.
 
         Args:
-            chunks: A list of raw context chunks from various retrievers
+            chunks: A list of raw context chunks from various resources
 
         Returns:
             A clean, merged list of unique context chunks.
