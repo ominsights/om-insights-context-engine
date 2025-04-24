@@ -40,7 +40,7 @@ class ResourceLoader:
         # 2. Long-Term Summaries (e.g., from AI-generated insights)
         ai_summaries = self.summary_store.get_summaries(
             business_id=request.business_id,
-            data_type=request.data_type
+            data_type=request.data_type.lower()
         )
         for key, value in ai_summaries.items():
             resources.append({

@@ -76,7 +76,7 @@ class ContextEngineService:
         # STEP 4: Load Long-Term Memory (AI summaries by data_type)
         summaries = self.summary_store.get_summaries(
             business_id=mcp_request.business_id,
-            data_type=mcp_request.data_type,
+            data_type=mcp_request.data_type.lower(),
         )
         if summaries:
             mcp_context.memory.update(summaries)
