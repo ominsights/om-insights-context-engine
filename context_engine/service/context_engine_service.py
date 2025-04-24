@@ -8,7 +8,7 @@ from context_engine.memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.mcp_request import MCPRequest
-from context_engine.models.session import SessionContext
+from context_engine.models.session import SessionContext, ChatMessage, Role
 from context_engine.resources.resource_loader import ResourceLoader
 from shared_layer.aws.adapters.bedrock_adapter import BedrockEmbeddingAdapter
 
@@ -95,9 +95,21 @@ class ContextEngineService:
         mcp_context.entities = mcp_response.get("entities")
         mcp_context.response_mode = mcp_response.get("response_mode")
         mcp_context.debug_logs.extend(mcp_response.get("debug_logs", []))
-
+        # Append current turn to history
+        mcp_context.history.append(
+            ChatMessage(role=Role.USER, content=mcp_context.request.query)
+        )
+        mcp_context.history.append(
+            ChatMessage(role=Role.ASSISTANT, content=mcp_context.response)
+        )
         # STEP 8: Save Short-Term Memory
-        self.session_memory_store.save_context(mcp_context)
+        self.session_memory_store.save_context(
+            SessionContext(
+                business_id=mcp_context.request.business_id,
+                session_id=mcp_context.session_id,
+                history=mcp_context.history
+            )
+        )
 
         # STEP 9: Update Long-Term AI Summary Store
         self.summary_store.update_summaries(mcp_context)

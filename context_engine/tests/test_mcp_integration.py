@@ -1,56 +1,38 @@
-import requests
-import uuid
-import json
 import pytest
 
+from context_engine.di.context_engine_container import ContextEngineContainer
 from context_engine.models.mcp_request import MCPRequest
-
-# Hitting FastAPI Client Layer
-BASE_URL = "http://localhost:8005/v1/context-engine"
-
+import uuid
 
 @pytest.mark.integration
-def test_service_layer_end_to_end():
-    """
-    Ultimate Integration Test:
-    - Hits FastAPI Client :8005
-    - Triggers Handler → ContextEngineService
-    - Calls MCPClient.execute()
-    - Hits MCPServer :8000 /mcp/execute
-    - Returns Full Agentic Response
-    """
+def test_context_engine_service_full_run():
+    # Initialize DI container
+    container = ContextEngineContainer()
+    container.init_resources()
+    container.wire(modules=["context_engine.tests.test_mcp_integration"])
 
-    # Prepare your real MCPRequest
-    mcp_request = MCPRequest(
-        business_id="skechers123",
-        user_id="user123",
-        session_id=str(uuid.uuid4()),
+    # Resolve service
+    service = container.context_engine_service()
+
+    # Build live test request
+    request = MCPRequest(
+        business_id="smb_001",
+        session_id=f"test_sess_{uuid.uuid4().hex[:8]}",
         conversation_id=str(uuid.uuid4()),
-        query="Why did my sales drop last month?",
-        region="hyderabad",
         data_type="sales",
-        metadata={"channel": "web", "source": "dashboard"},
-        filters={"date_range": {"from": "2024-03-01", "to": "2024-03-31"}},
-        preferences={"verbosity": "low"},
-        response_mode="auto",
-        debug=True,
+        query="Compare sales between March and February",
+        debug=True
     )
 
-    # Hitting FastAPI Client Layer
-    response = requests.post(
-        BASE_URL,
-        json=mcp_request.model_dump(),
-        headers={"Content-Type": "application/json"},
-        timeout=30,
-    )
+    # Run the service
+    response = service.process_request(request)
 
-    assert response.status_code == 200, f"Unexpected Response: {response.text}"
+    # Log the output
+    print("🔁 FULL INTEGRATION TEST RESPONSE:")
+    for key, value in response.items():
+        print(f"{key}: {value}")
 
-    result = response.json()
-
-    print("FINAL RESPONSE:")
-    print(json.dumps(result, indent=2))
-
-    assert result.get("success") is True
-    assert "data" in result
-    assert "response" in result["data"]
+    # Validate minimal output
+    assert response["response"] is not None
+    assert isinstance(response["response"], str)
+    assert "sales" in response["intent"].lower() or "compare" in response["intent"].lower()

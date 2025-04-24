@@ -24,6 +24,7 @@ dependencies = [
     "langchain-openai~=0.3.14",
     "langgraph~=0.3.31",
     "langchain-mcp-adapters>=0.1.0",
+    "aws_lambda_powertools",
 
 ]
 
