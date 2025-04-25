@@ -56,7 +56,7 @@ async def load_mcp_tools_client(session: ClientSession, client: MultiServerMCPCl
 async def process_prompt(prompt: str) -> Dict[str, Any]:
     mcp_client = MultiServerMCPClient({
         "sample": {
-            "url": "http://localhost:8888/mcp",  # 🔗 Your MCP server endpoint
+            "url": "http://localhost:8000/mcp",  # 🔗 Your MCP server endpoint
             "transport": "sse",
         }
     })

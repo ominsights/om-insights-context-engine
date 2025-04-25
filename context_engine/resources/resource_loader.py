@@ -49,11 +49,11 @@ class ResourceLoader:
             })
 
         # 3. Entity-Aware DB Lookups (optional)
-        if "region" in request.entities:
-            resources.append({
-                "name": "regional-policy",
-                "content": f"Region-specific tax rules may apply for: {request.entities['region']}"
-            })
+        # if "region" in request.entities:
+        #     resources.append({
+        #         "name": "regional-policy",
+        #         "content": f"Region-specific tax rules may apply for: {request.entities['region']}"
+        #     })
 
         # 4. Future: S3 Policies or PDF Excerpts
         # if request.business_id in self.s3_config:

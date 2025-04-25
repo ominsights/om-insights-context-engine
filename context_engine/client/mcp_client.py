@@ -2,6 +2,8 @@ import asyncio
 import logging
 import os
 from typing import Dict, List
+
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from rich import print as rprint
 from langchain_core.globals import set_debug
 from langchain_core.runnables import Runnable
@@ -96,20 +98,52 @@ class MCPClient:
                 "debug_logs": result.get("intermediate_steps", [])
             }
 
+    from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+
     def _build_message_history(self, mcp_context: Dict) -> list:
         """
-        Converts MCPContext.history to LangChain-compatible format.
+        Converts MCPContext into a LangChain-compatible message history,
+        including:
+        - System prompt with resources & summaries
+        - Last N history turns
+        - Final user query
         """
-        history = mcp_context.get("history", [])
+
         messages = []
 
+        # Step 1: System Message — Inject Resources & Summaries
+        resource_chunks = []
+        resources = mcp_context.get("resources", [])
+        memory = mcp_context.get("memory", {})
+
+        if resources:
+            for r in resources:
+                resource_chunks.append(f"[{r.get('name')}]: {r.get('content')}")
+
+        if memory:
+            for key, value in memory.items():
+                resource_chunks.append(f"[{key.replace('_', ' ').title()}]: {value}")
+
+        system_prompt = (
+                "You are OmniInsights AI.\n"
+                "Use the following reference materials and business context to answer the user's question precisely.\n"
+                + "\n\n".join(resource_chunks)
+        )
+
+        messages.append(SystemMessage(content=system_prompt))
+
+        # Step 2: Recent Chat History (Limit N turns)
+        history = mcp_context.get("history", [])[-2:]  # You can config max history
         for msg in history:
             role = msg["role"]
             content = msg["content"]
-            messages.append((role, content))
+            if role == "user":
+                messages.append(HumanMessage(content=content))
+            elif role == "assistant":
+                messages.append(AIMessage(content=content))
 
-        # Add current query
+        # Step 3: Add Current Query (Final message from user)
         if "request" in mcp_context and "query" in mcp_context["request"]:
-            messages.append(("user", mcp_context["request"]["query"]))
+            messages.append(HumanMessage(content=mcp_context["request"]["query"]))
 
         return messages

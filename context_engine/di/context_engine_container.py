@@ -43,15 +43,21 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     session_memory_store = providers.Singleton(SessionMemoryStore)
 
     # Long-term Summary Store (AI Generated Summaries Store)
-    summary_store = providers.Singleton(BusinessSummaryStore)
-
-    resource_loader = providers.Singleton(ResourceLoader)
-
+    # Add the missing summary_store provider
+    summary_store = providers.Singleton(
+        BusinessSummaryStore,
+    )
+    # Resource loader with the summary_store dependency
+    resource_loader = providers.Singleton(
+        ResourceLoader,
+        summary_store=summary_store,
+        # Add any other required parameters
+    )
     agent_factory = providers.Singleton(AgentFactory)
     # MCP Client (used by service layer)
     mcp_client = providers.Singleton(
         MCPClient,
-        mcp_server_path=config["mcp_server_url"],  # from YAML config
+        mcp_server_path="http://localhost:8888/mcp",  # from YAML config
         timeout=60,
     )
 

@@ -24,12 +24,12 @@ class DateRange(BaseModel):
 
 class MCPRequest(BaseModel):
     business_id: constr(strip_whitespace=True, min_length=3, max_length=100)
-    user_id: Optional[constr(strip_whitespace=True, max_length=100)]
-    session_id: Optional[constr(strip_whitespace=True, max_length=100)]
-    conversation_id: Optional[constr(strip_whitespace=True, max_length=100)]
+    user_id: Optional[constr(strip_whitespace=True, max_length=100)] = None
+    session_id: Optional[constr(strip_whitespace=True, max_length=100)] = None
+    conversation_id: Optional[constr(strip_whitespace=True, max_length=100)] = None
     query: constr(strip_whitespace=True, min_length=3)
-    region: Optional[constr(strip_whitespace=True, max_length=100)]
-    data_type: Optional[Literal["sales", "inventory", "marketing", "customer", "finance"]]
+    region: Optional[constr(strip_whitespace=True, max_length=100)] = None
+    data_type: Optional[Literal["sales", "inventory", "marketing", "customer", "finance"]] = None
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
     filters: Optional[Dict[str, Any]] = Field(default_factory=dict)
     preferences: Optional[Dict[str, Any]] = Field(default_factory=dict)
