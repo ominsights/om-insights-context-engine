@@ -57,6 +57,9 @@ class MCPClient:
         return converted_tools
 
     async def _execute_async(self, mcp_context: Dict) -> Dict:
+        """
+        Executes a single agent session with the given context (asynchronous version).
+        """
         logger.info("🔌 Connecting to MCP Server")
 
         client = MultiServerMCPClient({
@@ -66,38 +69,49 @@ class MCPClient:
             }
         })
 
-        async with client:
-            # Get the client session
-            all_tools = []
-            for session_name, session in client.sessions.items():
-                session_tools = await self.load_mcp_tools_client(session, client)
-                all_tools.extend(session_tools)
+        try:
+            async with client:
+                try:
+                    # Get the client session
+                    all_tools = []
+                    for session_name, session in client.sessions.items():
+                        session_tools = await self.load_mcp_tools_client(session, client)
+                        all_tools.extend(session_tools)
+                    logger.info(f"🛠️ Loaded {len(all_tools)} tools from MCP Server")
 
-            logger.info(f"🛠️ Loaded {len(all_tools)} tools from MCP Server")
+                    agent: Runnable = create_react_agent(self.llm, all_tools)
+                    prompt_fusion = self._build_message_history(mcp_context)
+                    logger.info(f"🗣️ Running agent on {len(prompt_fusion)} messages")
 
-            agent: Runnable = create_react_agent(self.llm, all_tools)
+                    result = await agent.ainvoke({"messages": prompt_fusion}, debug=True)
 
-            # Prepare message format
-            prompt_fusion = self._build_message_history(mcp_context)
-
-            logger.info(f"🗣️ Running agent on {len(prompt_fusion)} messages")
-
-            result = await agent.ainvoke({"messages": prompt_fusion}, debug=True)
-
-            logger.info("✅ Agent Execution Complete")
-            # Format and return agent messages
-            messages = [{m.type: m.content} for m in result["messages"] if m.content]
-            rprint("\n📬 [bold green]Agent Final Messages:[/bold green]")
-            rprint(messages)
-            # Return structured response
+                    logger.info("✅ Agent Execution Complete")
+                    # Format and return agent messages
+                    messages = [{m.type: m.content} for m in result["messages"] if m.content]
+                    rprint("\n📬 [bold green]Agent Final Messages:[/bold green]")
+                    rprint(messages)
+                    # Return structured response
+                    return {
+                        "final_response": result.get("messages")[-1].content if result.get("messages") else None,
+                        "intent": result.get("intent", None),
+                        "entities": result.get("entities", []),
+                        "response_mode": result.get("response_mode", "text"),
+                        "debug_logs": result.get("intermediate_steps", [])
+                    }
+                except Exception as e:
+                    logger.error(f"Error during agent execution: {str(e)}")
+                    return {
+                        "final_response": f"I encountered an error: {str(e)}",
+                        "error": str(e),
+                        "debug_logs": []
+                    }
+        except Exception as e:
+            logger.error(f"Error connecting to MCP server: {str(e)}")
             return {
-                "final_response": result.get("messages")[-1].content if result.get("messages") else None,
-                "intent": result.get("intent", None),
-                "entities": result.get("entities", []),
-                "response_mode": result.get("response_mode", "text"),
-                "debug_logs": result.get("intermediate_steps", [])
+                "final_response": "I'm sorry, I couldn't connect to the required services.",
+                "error": str(e),
+                "debug_logs": []
             }
-
     from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 
     def _build_message_history(self, mcp_context: Dict) -> list:
