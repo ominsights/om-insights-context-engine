@@ -2,8 +2,10 @@ import asyncio
 import logging
 import os
 from typing import Dict, List
+from copy import deepcopy
 
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+from langchain_core.messages.tool import tool_call, ToolMessage
 from rich import print as rprint
 from langchain_core.globals import set_debug
 from langchain_core.runnables import Runnable
@@ -79,24 +81,46 @@ class MCPClient:
                         all_tools.extend(session_tools)
                     logger.info(f"🛠️ Loaded {len(all_tools)} tools from MCP Server")
 
-                    agent: Runnable = create_react_agent(self.llm, all_tools)
-                    prompt_fusion = self._build_message_history(mcp_context)
-                    logger.info(f"🗣️ Running agent on {len(prompt_fusion)} messages")
+                    # Step 1: LLM generates tool calls
+                    llm_with_tools = self.llm.bind_tools(all_tools)
+                    user_query = mcp_context["request"]["query"]
+                    business_id = mcp_context["request"]["business_id"]
+                    tool_call_info = await llm_with_tools.ainvoke(user_query)
+                    print("LLM generated tool calls:", tool_call_info.tool_calls)
+                    # Step 2: Inject runtime-only args into each tool call
+                    injected_tool_calls = []
+                    for tool_call in tool_call_info.tool_calls:
+                        tool_call_copy = deepcopy(tool_call)
+                        tool_call_copy["args"]["filters"]["business_id"] = business_id
+                        injected_tool_calls.append(tool_call_copy)
 
-                    result = await agent.ainvoke({"messages": prompt_fusion}, debug=True)
+                        # Step 3: Execute only the tools requested by the LLM
+                    tool_map = {tool.name: tool for tool in all_tools}
+                    tool_msgs = []
+                    for call in injected_tool_calls:
+                        tool_func = tool_map[call["name"]]
+                        tool_result = await tool_func.ainvoke(call["args"])
+                        tool_msgs.append(ToolMessage(content=tool_result, tool_call_id=call["id"], name=call["name"]))
+
+                    print("Tool execution results:", [msg.content for msg in tool_msgs])
+                    prompt_fusion = self._build_message_history(mcp_context)
+                    messages = prompt_fusion + [tool_call_info] + tool_msgs
+                    result = await llm_with_tools.ainvoke(messages)
+                    # agent: Runnable = create_react_agent(self.llm, all_tools)
+                    # prompt_fusion = self._build_message_history(mcp_context)
+                    # logger.info(f"🗣️ Running agent on {len(prompt_fusion)} messages")
+                    #
+                    # result = await agent.ainvoke({"messages": prompt_fusion}, debug=True)
 
                     logger.info("✅ Agent Execution Complete")
                     # Format and return agent messages
-                    messages = [{m.type: m.content} for m in result["messages"] if m.content]
-                    rprint("\n📬 [bold green]Agent Final Messages:[/bold green]")
-                    rprint(messages)
+                    # messages = [{m.type: m.content} for m in result["messages"] if m.content]
+                    # rprint("\n📬 [bold green]Agent Final Messages:[/bold green]")
+                    # rprint(messages)
                     # Return structured response
                     return {
-                        "final_response": result.get("messages")[-1].content if result.get("messages") else None,
-                        "intent": result.get("intent", None),
-                        "entities": result.get("entities", []),
-                        "response_mode": result.get("response_mode", "text"),
-                        "debug_logs": result.get("intermediate_steps", [])
+                        "final_response": result.content,
+                        "tool_calls": getattr(result, "tool_calls", None),
                     }
                 except Exception as e:
                     logger.error(f"Error during agent execution: {str(e)}")

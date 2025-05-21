@@ -57,7 +57,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     # MCP Client (used by service layer)
     mcp_client = providers.Singleton(
         MCPClient,
-        mcp_server_path="http://localhost:8888/mcp",  # from YAML config
+        mcp_server_path="http://localhost:8000/mcp",  # from YAML config
         timeout=60,
     )
 
