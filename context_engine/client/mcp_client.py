@@ -3,6 +3,7 @@ import logging
 import os
 from typing import Dict, List
 from copy import deepcopy
+import json
 
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langchain_core.messages.tool import tool_call, ToolMessage
@@ -19,6 +20,13 @@ set_debug(True)
 logger = logging.getLogger(__name__)
 # ✅ Set your OpenAI API key securely
 os.environ["OPENAI_API_KEY"] = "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"
+# TODO : get file name as sources we need it in the frontend
+# TODO : Segregate the code to smaller modular flows
+# TODO : Standardize empty responses on tool side
+# TODO : try to pefrom a knn + semantic search on AOSS
+# TODO : create a tool for structured data retrieval
+# TODO : Create a tool for document summarizer (aoss integration - fetch document and summarize )
+# TODO : In File processor accept docs and pdf
 
 class MCPClient:
     """
@@ -45,9 +53,12 @@ class MCPClient:
     # ✅ Load MCP tools from the server and convert them to LangChain tools
     async def load_mcp_tools_client(self, session: ClientSession, client: MultiServerMCPClient) -> List[BaseTool]:
         tools = client.get_tools()
+
+
         session_tools = await load_mcp_tools(session)
         print("🚀 Raw tools from server:", tools)
         print("🔧 MCP tools loaded:", session_tools)
+
 
         converted_tools = []
         for tool in session_tools:
@@ -80,9 +91,31 @@ class MCPClient:
                         session_tools = await self.load_mcp_tools_client(session, client)
                         all_tools.extend(session_tools)
                     logger.info(f"🛠️ Loaded {len(all_tools)} tools from MCP Server")
-
+                    final_session_tools = []
+                    for tool in all_tools:
+                        # Most tools are langchain.tools.StructuredTool or similar
+                        # They have a .description and .name
+                        desc = getattr(tool, 'description', '')
+                        # Keep only up to the first OpenAPI response marker, or a max length
+                        cutoffs = [
+                            "### Responses:",
+                            "**Output Schema:**",
+                            "**Example Response:**"
+                        ]
+                        for cutoff in cutoffs:
+                            if cutoff in desc:
+                                desc = desc.split(cutoff)[0].strip()
+                        # Optionally, enforce a max character length
+                        # if len(desc) > 350:
+                        #     desc = desc[:347] + "..."
+                        # Now, set the trimmed description back
+                        try:
+                            tool.description = desc
+                        except Exception:
+                            pass  # Some tool types may be immutable
+                        final_session_tools.append(tool)
                     # Step 1: LLM generates tool calls
-                    llm_with_tools = self.llm.bind_tools(all_tools)
+                    llm_with_tools = self.llm.bind_tools(final_session_tools)
                     user_query = mcp_context["request"]["query"]
                     business_id = mcp_context["request"]["business_id"]
                     tool_call_info = await llm_with_tools.ainvoke(user_query)
@@ -103,8 +136,42 @@ class MCPClient:
                         tool_msgs.append(ToolMessage(content=tool_result, tool_call_id=call["id"], name=call["name"]))
 
                     print("Tool execution results:", [msg.content for msg in tool_msgs])
+                    AOSS_SCORE_THRESHOLD = 80.0
+                    all_empty = True
+                    for msg in tool_msgs:
+                        try:
+                            result = json.loads(msg.content)
+                            # If this tool returns raw_chunks, filter them by score
+                            if isinstance(result, dict) and 'raw_chunks' in result:
+                                filtered_chunks = [chunk for chunk in result['raw_chunks'] if
+                                                   chunk.get('score', 0) >= AOSS_SCORE_THRESHOLD]
+                                result['raw_chunks'] = filtered_chunks
+                                # Optionally filter sources array as well if you want to keep sources in sync:
+                                if 'sources' in result:
+                                    # If each chunk has a corresponding source (by index)
+                                    result['sources'] = [
+                                        src for src, chunk in zip(result['sources'], result['raw_chunks'])
+                                        if chunk.get('score', 0) >= AOSS_SCORE_THRESHOLD
+                                    ]
+                                # Put the filtered result back to msg.content for further pipeline steps
+                                msg.content = json.dumps(result)
+                                if len(filtered_chunks) > 0:
+                                    all_empty = False
+                        except Exception:
+                            continue
                     prompt_fusion = self._build_message_history(mcp_context)
                     messages = prompt_fusion + [tool_call_info] + tool_msgs
+                    if all_empty:
+                        # Fallback to LLM-only answer (no tools)
+                        print("🟠 No tool results found, falling back to LLM's own knowledge.")
+                        fallback_messages = prompt_fusion  # No tool calls, no tool_msgs
+                        fallback_response = await self.llm.ainvoke(fallback_messages)
+                        return {
+                            "final_response": fallback_response.content,
+                            "tool_calls": None,
+                            "note": "Answered from LLM's own knowledge as fallback"
+                        }
+
                     result = await llm_with_tools.ainvoke(messages)
                     # agent: Runnable = create_react_agent(self.llm, all_tools)
                     # prompt_fusion = self._build_message_history(mcp_context)

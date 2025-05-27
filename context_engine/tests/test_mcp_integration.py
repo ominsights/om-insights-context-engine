@@ -20,7 +20,7 @@ def test_context_engine_service_full_run():
         session_id=f"test_sess_{uuid.uuid4().hex[:8]}",
         conversation_id=str(uuid.uuid4()),
         data_type="sales",
-        query="What awards has SS Rajamouli won?",
+        query="Summarize Andhra Pradesh Goods and service act, 2017",
         debug=True
     )
     # request = MCPRequest(
