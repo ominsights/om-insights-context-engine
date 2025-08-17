@@ -14,8 +14,13 @@ from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langchain_openai import ChatOpenAI
+from langfuse.openai import openai
 from langgraph.prebuilt import create_react_agent
+from shared_layer.logging.langfuse_logger import LangfuseLogger
 from mcp import ClientSession
+
+from shared_layer.logging.langfuse_util import count_tokens
+
 set_debug(True)
 logger = logging.getLogger(__name__)
 # ✅ Set your OpenAI API key securely
@@ -43,12 +48,12 @@ class MCPClient:
             temperature=0
         )
 
-    def execute(self, mcp_context: Dict) -> Dict:
+    def execute(self, mcp_context: Dict, trace=None) -> Dict:
         """
         Executes a single agent session with the given context.
         Converts context.history → LangChain agent format under the hood.
         """
-        return asyncio.run(self._execute_async(mcp_context))
+        return asyncio.run(self._execute_async(mcp_context, trace=None))
 
     # ✅ Load MCP tools from the server and convert them to LangChain tools
     async def load_mcp_tools_client(self, session: ClientSession, client: MultiServerMCPClient) -> List[BaseTool]:
@@ -69,12 +74,13 @@ class MCPClient:
 
         return converted_tools
 
-    async def _execute_async(self, mcp_context: Dict) -> Dict:
+    async def _execute_async(self, mcp_context: Dict, trace=None) -> Dict:
         """
         Executes a single agent session with the given context (asynchronous version).
         """
         logger.info("🔌 Connecting to MCP Server")
 
+        # We can add multiple MCP servers paths if needed
         client = MultiServerMCPClient({
             "default": {
                 "url": self.mcp_server_path,
@@ -120,6 +126,12 @@ class MCPClient:
                     business_id = mcp_context["request"]["business_id"]
                     tool_call_info = await llm_with_tools.ainvoke(user_query)
                     print("LLM generated tool calls:", tool_call_info.tool_calls)
+                    input_tokens = count_tokens(str(user_query), "gpt-3.5-turbo")
+                    output_tokens = count_tokens(tool_call_info.content, "gpt-3.5-turbo")
+                    # log first LLM call
+                    LangfuseLogger.log_llm_call( trace, model_id="gpt-3.5-turbo", input_text=user_query,
+                                                 output_text=str(tool_call_info.tool_calls),
+                                                 input_tokens=input_tokens, output_tokens=output_tokens)
                     # Step 2: Inject runtime-only args into each tool call
                     injected_tool_calls = []
                     for tool_call in tool_call_info.tool_calls:
@@ -134,6 +146,7 @@ class MCPClient:
                         tool_func = tool_map[call["name"]]
                         tool_result = await tool_func.ainvoke(call["args"])
                         tool_msgs.append(ToolMessage(content=tool_result, tool_call_id=call["id"], name=call["name"]))
+                        LangfuseLogger.log_step(trace, f"tool_call:{call['name']}", call["args"], tool_result)
 
                     print("Tool execution results:", [msg.content for msg in tool_msgs])
                     AOSS_SCORE_THRESHOLD = 80.0
@@ -180,6 +193,16 @@ class MCPClient:
                     # result = await agent.ainvoke({"messages": prompt_fusion}, debug=True)
 
                     logger.info("✅ Agent Execution Complete")
+                    input_tokens = count_tokens(str(messages), "gpt-3.5-turbo")
+                    output_tokens = count_tokens(result.content, "gpt-3.5-turbo")
+                    LangfuseLogger.log_llm_call(
+                        trace,
+                        model_id="gpt-3.5-turbo",
+                        input_text=str(messages),
+                        output_text=result.content,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens
+                    )
                     # Format and return agent messages
                     # messages = [{m.type: m.content} for m in result["messages"] if m.content]
                     # rprint("\n📬 [bold green]Agent Final Messages:[/bold green]")
@@ -190,6 +213,8 @@ class MCPClient:
                         "tool_calls": getattr(result, "tool_calls", None),
                     }
                 except Exception as e:
+                    if trace:
+                        LangfuseLogger.log_error(trace, e, step_name="mcp_client_execute")
                     logger.error(f"Error during agent execution: {str(e)}")
                     return {
                         "final_response": f"I encountered an error: {str(e)}",
@@ -197,6 +222,8 @@ class MCPClient:
                         "debug_logs": []
                     }
         except Exception as e:
+            if trace:
+                LangfuseLogger.log_error(trace, e, step_name="mcp_client_execute")
             logger.error(f"Error connecting to MCP server: {str(e)}")
             return {
                 "final_response": "I'm sorry, I couldn't connect to the required services.",

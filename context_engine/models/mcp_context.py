@@ -16,7 +16,7 @@ class MCPContext(BaseModel):
     conversation_id: Optional[str] = None
 
     # Memory and Prompt History
-    history: List[ChatMessage] = []
+    history: List[ChatMessage] = [] # Session History
     memory: Dict[str, Any] = {}  # Long-term memory (e.g., AI summaries)
     prompt: Optional[str] = None  # Final constructed prompt
 

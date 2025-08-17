@@ -1,7 +1,17 @@
 import boto3
 from shared_layer.aws.adapters.dynamodb_adapter import DynamoDBAdapter
 from shared_layer.logging.logger import Logger
-
+from glide import (
+    ClosingError,
+    ConnectionError,
+    GlideClusterClient,
+    GlideClusterClientConfiguration,
+    Logger,
+    LogLevel,
+    NodeAddress,
+    RequestError,
+    TimeoutError,
+)
 
 class AWSClientProvider:
     def __init__(self, config):
@@ -61,12 +71,13 @@ class AWSClientProvider:
         return self._bedrock_client
 
     @property
-    def dynamo_repository(self):
-        if not self._dynamo_repository:
-            self._dynamo_repository = DynamoDBAdapter(
-                self.dynamodb_client, self.config
-            )
-        return self._dynamo_repository
+    def redis_client(self):
+        #TODO: Change to what ever Redis client library you are using
+        addresses = [
+            NodeAddress("ominisghtscache-zilfkn.serverless.use1.cache.amazonaws.com", 6379)
+        ]
+        config = GlideClusterClientConfiguration(addresses=addresses, use_tls=True)
+        return GlideClusterClient.create(config)
 
     def close(self):
         """Closes AWS Clients (if needed)."""

@@ -1,2 +1,7 @@
-#mcp_server_url: "http://localhost:8000/mcp/"
 mcp_server_url: "http://127.0.0.1:8000/sse"
+session_memory:
+  use_inmemory_store: true
+mongo:
+  uri: "mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/"
+  db_name: "summarization"
+  collection_name: "longterm_summaries"
