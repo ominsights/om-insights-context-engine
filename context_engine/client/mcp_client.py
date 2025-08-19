@@ -7,6 +7,7 @@ from copy import deepcopy
 from typing import Dict, List
 from langchain_core.globals import set_debug
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+from context_engine.models.session import ChatMessage
 from langchain_core.messages.tool import ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -53,19 +54,17 @@ class MCPClient:
             }
         })
         # ——— derive request attributes for llm tracing ———
-        req = (mcp_context.get("request") or {})
-        user_id = (mcp_context.get("user") or {}).get("id") or req.get("user_id")
-        session_id = req.get("session_id")
-        business_id = req.get("business_id")
+        req = mcp_context.request
+        user_id = req.user_id
+        session_id = req.session_id
+        business_id = req.business_id
         tags = ["mcp", "ominsights"]
         if business_id:
             tags.append(f"tenant:{business_id}")
 
         # optional deterministic trace id
         external_req_id = (
-                req.get("request_id")
-                or req.get("requestId")
-                or os.environ.get("X_REQUEST_ID")  # if you propagated from edge
+                req.request_id
                 or __import__("uuid").uuid4().hex  # fallback
         )
         predefined_trace_id = LangfuseTracing.create_trace_id(external_req_id) if external_req_id else None
@@ -113,7 +112,7 @@ class MCPClient:
 
                         # Step 1: Let LLM select tools
                         llm_with_tools = self.llm.bind_tools(final_session_tools)
-                        user_query = req.get("query", "")
+                        user_query = req.query
                         tool_call_info = await llm_with_tools.ainvoke(user_query, config=default_cfg)
 
                         # Step 2: Inject runtime args (e.g., business_id) into each tool call
@@ -158,12 +157,11 @@ class MCPClient:
                                 continue
 
                         # Build full message list for final answer
-                        prompt_fusion = self._build_message_history(mcp_context)
-                        messages = mcp_context.get() + [tool_call_info] + tool_msgs
+                        prompt_fusion_messages = self._build_message_history(mcp_context) + [tool_call_info] + tool_msgs
 
                         if all_empty:
                             # Fallback: answer without tools
-                            fallback_response = await self.llm.ainvoke(prompt_fusion, config=default_cfg)
+                            fallback_response = await self.llm.ainvoke(prompt_fusion_messages, config=default_cfg)
                             # Update trace with final output (simple)
                             span.update_trace(output={"final_response": fallback_response.content})
                             return {
@@ -172,18 +170,15 @@ class MCPClient:
                                 "note": "Answered from LLM's own knowledge as fallback",
                             }
 
-                        # Step 4: Final response using tool results
-                        result = await llm_with_tools.ainvoke(messages, config=default_cfg)
-
+                        #Final response using tool results
+                        result = await llm_with_tools.ainvoke(prompt_fusion_messages, config=default_cfg)
                         # Stamp simple final output to the trace
                         span.update_trace(output={"final_response": result.content})
-
                         LangfuseTracing.flush()
                         return {
                             "final_response": result.content,
                             "tool_calls": getattr(result, "tool_calls", None),
                         }
-
                     except Exception as e:
                         # Put error on trace output (still inside the span)
                         span.update_trace(output={"error": str(e)})
@@ -193,7 +188,6 @@ class MCPClient:
                             "error": str(e),
                             "debug_logs": [],
                         }
-
         except Exception as e:
             # Outside of trace context (connection/setup error)
             logger.exception("Error connecting to MCP server")
@@ -212,42 +206,40 @@ class MCPClient:
         session_tools = await load_mcp_tools(session)
         return [t for t in session_tools if isinstance(t, BaseTool)]
 
-
-    def _build_message_history(self, mcp_context: Dict) -> list:
+    def _build_message_history(self, mcp_context: MCPContext) -> List:
         """
-        Convert MCP context to LangChain message history:
-          - System prompt with resources & summaries
-          - Last N turns from history
-          - Current user query
+        Build a LangChain-compatible message list from MCPContext.
+        Includes system prompt (with resources + memory), recent history, and current user query.
         """
-        messages = []
+        messages: List = []
 
-        resources = mcp_context.get("resources", []) or []
-        memory = mcp_context.get("memory", {}) or {}
-
+        # --- Build system message from resources + memory ---
         resource_chunks = []
-        for r in resources:
-            resource_chunks.append(f"[{r.get('name')}]: {r.get('content')}")
-        for k, v in memory.items():
+        for r in (mcp_context.resources or []):
+            name = r.get("name", "resource")
+            content = r.get("content", "")
+            resource_chunks.append(f"[{name}]: {content}")
+
+        for k, v in (mcp_context.memory or {}).items():
             resource_chunks.append(f"[{k.replace('_', ' ').title()}]: {v}")
 
         system_prompt = (
-            "You are OmniInsights AI.\n"
-            "Use the following reference materials and business context to answer the user's question precisely.\n"
-            + ("\n\n".join(resource_chunks) if resource_chunks else "")
+                "You are OmniInsights AI.\n"
+                "Use the following reference materials and business context to answer the user's question precisely.\n"
+                + ("\n\n".join(resource_chunks) if resource_chunks else "")
         )
         messages.append(SystemMessage(content=system_prompt))
 
-        history = (mcp_context.get("history") or [])[-2:]
-        for msg in history:
-            role = msg.get("role")
-            content = msg.get("content", "")
-            if role == "user":
-                messages.append(HumanMessage(content=content))
-            elif role == "assistant":
-                messages.append(AIMessage(content=content))
+        # --- Convert ChatMessage history (keep last N if needed) ---
+        for msg in mcp_context.history:
+            if isinstance(msg, ChatMessage):
+                if msg.role == "user":
+                    messages.append(HumanMessage(content=msg.content))
+                elif msg.role == "assistant":
+                    messages.append(AIMessage(content=msg.content))
 
-        if "request" in mcp_context and "query" in mcp_context["request"]:
-            messages.append(HumanMessage(content=mcp_context["request"]["query"]))
+        # --- Always append the current query from request ---
+        if mcp_context.request and mcp_context.request.query:
+            messages.append(HumanMessage(content=mcp_context.request.query))
 
         return messages

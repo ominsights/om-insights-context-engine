@@ -21,7 +21,7 @@ def test_context_engine_service_full_run():
         session_id=f"test_sess_{uuid.uuid4().hex[:8]}",
         conversation_id=str(uuid.uuid4()),
         data_type="sales",
-        query="Summarize Andhra Pradesh Goods and service act, 2017",
+        query="What are all the awards Rajamouli earned , Tell me each year wise",
         debug=True
     )
     # request = MCPRequest(
