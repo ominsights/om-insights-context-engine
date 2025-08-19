@@ -23,6 +23,7 @@ class DateRange(BaseModel):
     to: date
 
 class MCPRequest(BaseModel):
+    request_id: constr(strip_whitespace=True, min_length=3, max_length=100)
     business_id: constr(strip_whitespace=True, min_length=3, max_length=100)
     user_id: Optional[constr(strip_whitespace=True, max_length=100)] = None
     session_id: Optional[constr(strip_whitespace=True, max_length=100)] = None

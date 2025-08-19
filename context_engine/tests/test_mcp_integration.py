@@ -16,6 +16,7 @@ def test_context_engine_service_full_run():
 
     # Build live test request
     request = MCPRequest(
+        request_id=f"{uuid.uuid4().hex[:8]}",
         business_id="grand_venkatesa",
         session_id=f"test_sess_{uuid.uuid4().hex[:8]}",
         conversation_id=str(uuid.uuid4()),
