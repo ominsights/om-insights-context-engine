@@ -5,3 +5,15 @@ mongo:
   uri: "mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/"
   db_name: "summarization"
   collection_name: "longterm_summaries"
+
+mcp:
+  timeout: 600
+  servers:
+    default:
+      url: "http://localhost:8000/mcp"
+      transport: "sse"
+  llm:
+    model: "gpt-4o-mini"
+    temperature: 0
+  postprocessing:
+    aoss_threshold: 80.0

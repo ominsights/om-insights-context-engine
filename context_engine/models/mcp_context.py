@@ -18,6 +18,8 @@ class MCPContext(BaseModel):
     # Memory and Prompt History
     history: List[ChatMessage] = [] # Session History
     memory: Dict[str, Any] = {}  # Long-term memory (e.g., AI summaries)
+    # Runtime adapters (e.g., lc_memory)
+    adapters: Dict[str, Any] = {}
     prompt: Optional[str] = None  # Final constructed prompt
 
     # Resources and Agent Planning

@@ -37,14 +37,15 @@ class MCPClient:
         # 2) LLM (make configurable as you like; no hardcoded keys in code)
         self.llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0)
 
-    def execute(self, mcp_context: MCPContext) -> Dict:
+    def execute(self, mcp_context: MCPContext, memory=None) -> Dict:
         """
         Synchronous wrapper.
         """
-        return asyncio.run(self._execute_async(mcp_context))
+        memory = memory or getattr(mcp_context, "runtime", {}).get("lc_memory")
+        return asyncio.run(self._execute_async(mcp_context, memory))
 
     @observe()  # Automatically log function as a trace to Langfuse
-    async def _execute_async(self, mcp_context: MCPContext) -> Dict:
+    async def _execute_async(self, mcp_context: MCPContext, memory) -> Dict:
         logger.info("🔌 Connecting to MCP Server")
         # We can add multiple MCP servers paths if needed
         client = MultiServerMCPClient({
@@ -157,12 +158,32 @@ class MCPClient:
                                 continue
 
                         # Build full message list for final answer
-                        prompt_fusion_messages = self._build_message_history(mcp_context) + [tool_call_info] + tool_msgs
+                        chat_history = memory.load_memory_variables({})["chat_history"] if memory else []
 
+                        # Use your existing builder to get system/resources,
+                        # then drop the trailing current query it appends (we'll re-add after chat_history)
+                        messages_prefix = self._build_message_history(mcp_context)
+                        if messages_prefix and isinstance(messages_prefix[-1], HumanMessage) and messages_prefix[-1].content == mcp_context.request.query:
+                            messages_prefix.pop()
+
+                        prompt_fusion_messages = (
+                                messages_prefix  # system + resources
+                                + chat_history  # <-- LC memory-backed history (Human/AI BaseMessages)
+                                + [HumanMessage(content=mcp_context.request.query)]  # current user turn
+                                + [tool_call_info]  # tool-selection message from the LLM
+                                + tool_msgs  # tool results
+                        )
                         if all_empty:
-                            # Fallback: answer without tools
+                            # --- FALLBACK path (no tool results) ---
                             fallback_response = await self.llm.ainvoke(prompt_fusion_messages, config=default_cfg)
-                            # Update trace with final output (simple)
+
+                            # ⬇️ NEW: persist memory for this session
+                            if memory:
+                                memory.save_context(
+                                    {"input": mcp_context.request.query},
+                                    {"output": fallback_response.content},
+                                )
+
                             span.update_trace(output={"final_response": fallback_response.content})
                             return {
                                 "final_response": fallback_response.content,
@@ -170,9 +191,16 @@ class MCPClient:
                                 "note": "Answered from LLM's own knowledge as fallback",
                             }
 
-                        #Final response using tool results
+                        # --- TOOL path ---
                         result = await llm_with_tools.ainvoke(prompt_fusion_messages, config=default_cfg)
-                        # Stamp simple final output to the trace
+
+                        # ⬇️ NEW: persist memory for this session
+                        if memory:
+                            memory.save_context(
+                                {"input": mcp_context.request.query},
+                                {"output": result.content},
+                            )
+
                         span.update_trace(output={"final_response": result.content})
                         LangfuseTracing.flush()
                         return {
@@ -206,40 +234,28 @@ class MCPClient:
         session_tools = await load_mcp_tools(session)
         return [t for t in session_tools if isinstance(t, BaseTool)]
 
-    def _build_message_history(self, mcp_context: MCPContext) -> List:
+    def _build_message_prefix(self, mcp_context) -> List:
         """
-        Build a LangChain-compatible message list from MCPContext.
-        Includes system prompt (with resources + memory), recent history, and current user query.
+        Build ONLY the system message from resources + long-term memory.
+        History & current user turn are supplied elsewhere (LC memory + request).
         """
-        messages: List = []
+        resource_chunks: List[str] = []
 
-        # --- Build system message from resources + memory ---
-        resource_chunks = []
+        # Resources (glossary, constraints, etc.)
         for r in (mcp_context.resources or []):
             name = r.get("name", "resource")
             content = r.get("content", "")
-            resource_chunks.append(f"[{name}]: {content}")
+            if content:
+                resource_chunks.append(f"[{name}]: {content}")
 
+        # Long-term summaries (business memory)
         for k, v in (mcp_context.memory or {}).items():
-            resource_chunks.append(f"[{k.replace('_', ' ').title()}]: {v}")
+            if v:
+                resource_chunks.append(f"[{k.replace('_', ' ').title()}]: {v}")
 
         system_prompt = (
                 "You are OmniInsights AI.\n"
                 "Use the following reference materials and business context to answer the user's question precisely.\n"
                 + ("\n\n".join(resource_chunks) if resource_chunks else "")
         )
-        messages.append(SystemMessage(content=system_prompt))
-
-        # --- Convert ChatMessage history (keep last N if needed) ---
-        for msg in mcp_context.history:
-            if isinstance(msg, ChatMessage):
-                if msg.role == "user":
-                    messages.append(HumanMessage(content=msg.content))
-                elif msg.role == "assistant":
-                    messages.append(AIMessage(content=msg.content))
-
-        # --- Always append the current query from request ---
-        if mcp_context.request and mcp_context.request.query:
-            messages.append(HumanMessage(content=mcp_context.request.query))
-
-        return messages
+        return [SystemMessage(content=system_prompt)]
