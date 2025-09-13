@@ -93,7 +93,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     # Final Context Engine Service
     context_engine_service = providers.Singleton(
         ContextEngineService,
-        mcp_client=mcp.provided.mcp_client,         # <— inject the orchestrator
+        mcp_client=mcp.mcp_client,
         bedrock_repository=bedrock_adapter,
         prompt_builder=prompt_builder,
         agent_factory=agent_factory,

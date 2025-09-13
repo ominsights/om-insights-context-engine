@@ -37,7 +37,7 @@ class BusinessSummaryStore:
         """
         business_id = mcp_context.request.business_id
         data_type = mcp_context.request.data_type
-        new_memory = mcp_context.memory  # expected to be a dict of summaries
+        new_memory = mcp_context.response  # expected to be a dict of summaries
 
         success = self.repository.upsert_summary(
             self.collection_name,

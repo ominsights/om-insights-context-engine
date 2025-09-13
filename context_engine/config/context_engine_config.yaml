@@ -15,5 +15,6 @@ mcp:
   llm:
     model: "gpt-4o-mini"
     temperature: 0
+    api_key: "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"
   postprocessing:
     aoss_threshold: 80.0

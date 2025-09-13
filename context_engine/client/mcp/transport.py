@@ -1,7 +1,7 @@
 # context_engine/client/mcp/transport.py
 from typing import Mapping
 from langchain_mcp_adapters.client import MultiServerMCPClient
-from .interfaces import MCPTransport
+from context_engine.client.mcp.interfaces.interfaces import MCPTransport
 
 class MultiServerTransport(MCPTransport):
     def __init__(self, servers: Mapping[str, dict]) -> None:

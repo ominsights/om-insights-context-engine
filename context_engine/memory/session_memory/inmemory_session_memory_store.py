@@ -1,15 +1,14 @@
 # context_engine/memory/inmemory_session_memory_store.py
 from __future__ import annotations
+
 import time
 from collections import deque
-from typing import Dict, Tuple, Optional, Deque, List
+from typing import Dict, Tuple, Optional, Deque
 
-from context_engine.models.session import SessionContext, ChatMessage
+from context_engine.models.session import ChatMessage
+from context_engine.models.session import SessionContext
 from .session_memory_store import SessionMemoryStore
-from langchain.memory.chat_memory import BaseChatMemory
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage, BaseMessage
 
-from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
 
 class InMemorySessionMemoryStore(SessionMemoryStore):
     """Process-local store with lazy TTL cleanup (good for dev/tests)."""

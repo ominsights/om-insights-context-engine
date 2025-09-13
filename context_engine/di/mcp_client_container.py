@@ -1,6 +1,5 @@
 # context_engine/client/mcp/mcp_client_container.py
 from dependency_injector import containers, providers
-from typing import List
 
 # LLM + memory
 from langchain_openai import ChatOpenAI  # swap with Bedrock wrapper later
@@ -12,7 +11,7 @@ from context_engine.client.mcp.tool_selector import LLMToolSelector
 from context_engine.client.mcp.tool_executor import DefaultToolExecutor
 from context_engine.client.mcp.message_builder import DefaultMessageBuilder
 from context_engine.client.mcp.postprocessors import AOSSThresholdFilter
-from context_engine.client.mcp.tracer_adapter import LangfuseTracer
+from context_engine.client.mcp.observability.tracer_adapter import LangfuseTracer
 from context_engine.client.mcp.client import MCPClient
 
 
@@ -31,10 +30,12 @@ class MCPClientContainer(containers.DeclarativeContainer):
     )
 
     # --- LLM (swap here: OpenAI/Bedrock/etc.) ---
+    #TODO: config driven based on your needs
     llm = providers.Singleton(
         ChatOpenAI,
         model=config.llm.model,
         temperature=config.llm.temperature.as_int(),  # or .as_float()
+        api_key=config.llm.api_key
     )
 
     # --- Tool loader / selector / executor ---

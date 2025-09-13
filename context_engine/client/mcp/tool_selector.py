@@ -15,6 +15,7 @@ class LLMToolSelector(ToolSelector):
     async def select_tool(self, user_query: str, tools: List[BaseTool], **kwargs) -> Dict[str, Any]:
         llm_with_tools = self.llm.bind_tools(tools)  # type: ignore[attr-defined]
         tool_call_info: BaseMessage = await llm_with_tools.ainvoke(user_query, **kwargs)
+        #TODO: Add log for first llm call for input and output tokens
         return {
             "selection_message": tool_call_info,
             "tool_calls": getattr(tool_call_info, "tool_calls", []) or []

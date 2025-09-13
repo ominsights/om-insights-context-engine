@@ -10,6 +10,7 @@ class Role(str, Enum):
 class ChatMessage(BaseModel):
     role: Role
     content: str
+    meta: Optional[dict] = None
 class SessionContext(BaseModel):
     session_id: str
     business_id: str

@@ -57,19 +57,17 @@ class ContextEngineService:
             history=[],  # not used for prompting anymore
         )
         # stash memory if downstream wants it
-        if not hasattr(mcp_context, "runtime"):
-            mcp_context.runtime = {}
-        mcp_context.runtime["lc_memory"] = lc_memory
+        mcp_context.adapters["lc_memory"] = lc_memory
 
         # 2) Resources + long-term summaries
         mcp_context.resources.extend(self.resource_loader.load_resources(mcp_request))
 
-        summaries = self.summary_store.get_summaries(
-            business_id=mcp_request.business_id,
-            data_type=mcp_request.data_type.lower(),
-        )
-        if summaries:
-            mcp_context.memory.update(summaries)
+        # summaries = self.summary_store.get_summaries(
+        #     business_id=mcp_request.business_id,
+        #     data_type=mcp_request.data_type.lower(),
+        # )
+        # if summaries:
+        #     mcp_context.memory.update(summaries)
 
         # 3) Prompt (system/resources/summaries only)
         mcp_context.prompt = self.prompt_builder.build_prompt(mcp_context)
@@ -80,10 +78,6 @@ class ContextEngineService:
 
         # 5) Capture structured response (no manual memory save needed)
         mcp_context.response = mcp_response.get("final_response")
-        mcp_context.intent = mcp_response.get("intent")
-        mcp_context.entities = mcp_response.get("entities")
-        mcp_context.response_mode = mcp_response.get("response_mode")
-        mcp_context.debug_logs.extend(mcp_response.get("debug_logs", []))
 
         # 6) Update long-term summaries if your logic requires it
         self.summary_store.update_summaries(mcp_context)
