@@ -13,6 +13,7 @@ from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdap
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.session import SessionContext
 from context_engine.resources.resource_loader import ResourceLoader
 from shared_layer.aws.adapters.bedrock_adapter import BedrockEmbeddingAdapter
 
@@ -43,6 +44,11 @@ class ContextEngineService:
 
     def process_request(self, mcp_request: MCPRequest) -> Dict:
         logger.info("🧠 Starting OmniInsights Context Engine")
+        # --- NEW: load prior context to seed summary -------------------------
+        ctx = self.session_memory_store.load_context(
+            mcp_request.business_id, mcp_request.session_id
+        )
+        prior_summary = (ctx.meta or {}).get("rolling_summary", "") if ctx and ctx.meta else ""
 
         # 0) Build LangChain memory (history adapter + rolling summary)
         history_adapter = LCMessageHistoryAdapter(
@@ -55,6 +61,7 @@ class ContextEngineService:
             chat_memory=history_adapter,
             return_messages=True,
             max_token_limit=1600,  # tune as needed
+            initial_summary=prior_summary,
         )
 
         # 1) Context assembly (no manual history here)
@@ -77,10 +84,21 @@ class ContextEngineService:
 
         # 5) Capture structured response
         mcp_context.response = mcp_response.get("final_response")
-        mcp_context.intent = mcp_response.get("intent")
-        mcp_context.entities = mcp_response.get("entities")
-        mcp_context.response_mode = mcp_response.get("response_mode")
-        mcp_context.debug_logs.extend(mcp_response.get("debug_logs", []))
+
+        # --- NEW: persist updated rolling summary ----------------------------
+        updated_summary = getattr(summary_memory, "moving_summary_buffer", None) or \
+                          getattr(summary_memory, "buffer", None)
+        if updated_summary:
+            if ctx is None:  # create context shell if none existed
+                ctx = SessionContext(
+                    business_id=mcp_request.business_id,
+                    session_id=mcp_request.session_id,
+                    history=[],
+                    meta={}
+                )
+            ctx.meta = dict(ctx.meta or {})
+            ctx.meta["rolling_summary"] = updated_summary
+            self.session_memory_store.save_context(ctx)
 
         # 6) Update long-term summaries if your logic requires it
         self.summary_store.update_summaries(mcp_context)
