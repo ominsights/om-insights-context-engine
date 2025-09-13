@@ -9,7 +9,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage, Role
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
+from langchain_core.messages import SystemMessage
 
+_SUMMARY_KEY = "rolling_summary"
 
 class LCSessionMemory(BaseChatMemory):
     """LangChain-compatible wrapper around OmniInsights' SessionMemoryStore.
@@ -71,11 +73,10 @@ class LCSessionMemory(BaseChatMemory):
 
     def load_memory_variables(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         ctx = self._load_or_empty()
-        lc_messages: List[BaseMessage] = [self._to_lc(m) for m in ctx.history]
-        if self.return_messages:
-            return {self._memory_key: lc_messages}
-        text = "\n".join(self._format_for_text(m) for m in ctx.history)
-        return {self._memory_key: text}
+        sys = self._summary_system_message(ctx)
+        lc_messages = ([sys] if sys else []) + [self._to_lc(m) for m in ctx.history]
+        return {self._memory_key: lc_messages} if self.return_messages else \
+            {self._memory_key: "\n".join(self._format_for_text(m) for m in ctx.history)}
 
     def save_context(self, inputs: Dict[str, Any], outputs: Dict[str, Any]) -> None:
         """
@@ -104,6 +105,11 @@ class LCSessionMemory(BaseChatMemory):
             ctx = SessionContext(business_id=self._business_id, session_id=self._session_id, history=[])
         return ctx
 
+    def _summary_system_message(self, ctx: SessionContext):
+        summary = (ctx.meta or {}).get(_SUMMARY_KEY)
+        if summary:
+            return SystemMessage(content=f"Conversation summary so far:\n{summary}")
+        return None
     @staticmethod
     def _to_lc(msg: CEChatMessage) -> BaseMessage:
         """Convert OmniInsights ChatMessage -> LangChain BaseMessage."""

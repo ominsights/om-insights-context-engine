@@ -100,4 +100,5 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         resource_loader=static_resource_store,
         session_memory_store=session_memory_store,
         summary_store=summary_store,
+        llm_model=mcp.llm
     )

@@ -77,9 +77,9 @@ class MCPClient:
 
                 # 5) Build messages
                 system_prefix = self.message_builder.build_system_prefix(mcp_context)
-                chat_history: List[BaseMessage] = (
-                    memory.load_memory_variables({})["chat_history"] if memory else []
-                )
+
+                chat_history = memory.load_memory_variables({}).get("history", []) if memory else []
+
                 messages = self.message_builder.assemble_final(
                     system_prefix=system_prefix,
                     chat_history=chat_history,
@@ -107,3 +107,5 @@ class MCPClient:
             return ExecuteResult(final_response=f"Error: {e}", error=str(e)).__dict__
         finally:
             if self.tracer: self.tracer.flush()
+
+

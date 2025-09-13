@@ -3,16 +3,19 @@
 import logging
 from typing import Dict
 
+from langchain.memory import ConversationSummaryBufferMemory
+from langchain_core.language_models import BaseLanguageModel
+
 from context_engine.client.mcp.client import MCPClient
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.mcp_request import MCPRequest
 from context_engine.resources.resource_loader import ResourceLoader
 from shared_layer.aws.adapters.bedrock_adapter import BedrockEmbeddingAdapter
 
-from context_engine.memory.session_memory.langchain_session_memory import LCSessionMemory
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +30,7 @@ class ContextEngineService:
         resource_loader: ResourceLoader,
         session_memory_store: SessionMemoryStore,
         summary_store: BusinessSummaryStore,
+        llm_model: BaseLanguageModel,
     ):
         self.mcp_client = mcp_client
         self.bedrock_repository = bedrock_repository
@@ -34,50 +38,49 @@ class ContextEngineService:
         self.resource_loader = resource_loader
         self.session_memory_store = session_memory_store
         self.summary_store = summary_store
+        self.llm_model = llm_model
+
 
     def process_request(self, mcp_request: MCPRequest) -> Dict:
         logger.info("🧠 Starting OmniInsights Context Engine")
 
-        # 0) Build LC memory for this session (backed by your store; TTL handled there)
-        lc_memory = LCSessionMemory(
+        # 0) Build LangChain memory (history adapter + rolling summary)
+        history_adapter = LCMessageHistoryAdapter(
             store=self.session_memory_store,
             business_id=mcp_request.business_id,
             session_id=mcp_request.session_id,
-            memory_key="chat_history",
-            input_key="input",
-            output_key="output",
+        )
+        summary_memory = ConversationSummaryBufferMemory(
+            llm=self.llm_model,
+            chat_memory=history_adapter,
             return_messages=True,
+            max_token_limit=1600,  # tune as needed
         )
 
-        # 1) Context assembly (no chat history here)
+        # 1) Context assembly (no manual history here)
         mcp_context = MCPContext(
             request=mcp_request,
             session_id=mcp_request.session_id,
             conversation_id=mcp_request.conversation_id,
-            history=[],  # not used for prompting anymore
+            history=[],  # kept empty; memory handles history+summary
         )
-        # stash memory if downstream wants it
-        mcp_context.adapters["lc_memory"] = lc_memory
 
         # 2) Resources + long-term summaries
         mcp_context.resources.extend(self.resource_loader.load_resources(mcp_request))
 
-        # summaries = self.summary_store.get_summaries(
-        #     business_id=mcp_request.business_id,
-        #     data_type=mcp_request.data_type.lower(),
-        # )
-        # if summaries:
-        #     mcp_context.memory.update(summaries)
-
-        # 3) Prompt (system/resources/summaries only)
+        # 3) Prompt from system/resources only (memory will be appended downstream)
         mcp_context.prompt = self.prompt_builder.build_prompt(mcp_context)
 
-        # 4) Execute via MCP client (it will load + save LC memory around the LLM call)
+        # 4) Execute via MCP client with LangChain memory
         logger.info("🤖 Executing Agent via MCP Client")
-        mcp_response = self.mcp_client.execute(mcp_context, memory=lc_memory)
+        mcp_response = self.mcp_client.execute(mcp_context, memory=summary_memory)
 
-        # 5) Capture structured response (no manual memory save needed)
+        # 5) Capture structured response
         mcp_context.response = mcp_response.get("final_response")
+        mcp_context.intent = mcp_response.get("intent")
+        mcp_context.entities = mcp_response.get("entities")
+        mcp_context.response_mode = mcp_response.get("response_mode")
+        mcp_context.debug_logs.extend(mcp_response.get("debug_logs", []))
 
         # 6) Update long-term summaries if your logic requires it
         self.summary_store.update_summaries(mcp_context)
@@ -90,13 +93,3 @@ class ContextEngineService:
             "response_mode": mcp_context.response_mode,
             "debug_logs": mcp_context.debug_logs if mcp_request.debug else [],
         }
-
-
-    #USe this for app level reset on ideal or logout or reset
-    def reset_session(self, business_id: str, session_id: str) -> None:
-        # Clears short-term memory (LCSessionMemory -> store.clear_context)
-        LCSessionMemory(
-            store=self.session_memory_store,
-            business_id=business_id,
-            session_id=session_id,
-        ).clear()
