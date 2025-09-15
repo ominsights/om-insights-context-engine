@@ -1,18 +1,16 @@
 # context_engine/client/mcp/mcp_client_container.py
 from dependency_injector import containers, providers
-
 # LLM + memory
 from langchain_openai import ChatOpenAI  # swap with Bedrock wrapper later
 
-# Our pluggable MCP pieces
-from context_engine.client.mcp.transport import MultiServerTransport
+from context_engine.client.mcp.client import MCPClient
+from context_engine.client.mcp.observability.tracer_adapter import LangfuseTracer
+from context_engine.client.mcp.postprocessors import AOSSThresholdFilter
+from context_engine.client.mcp.tool_executor import DefaultToolExecutor
 from context_engine.client.mcp.tool_loader import MCPToolLoader
 from context_engine.client.mcp.tool_selector import LLMToolSelector
-from context_engine.client.mcp.tool_executor import DefaultToolExecutor
-from context_engine.client.mcp.message_builder import DefaultMessageBuilder
-from context_engine.client.mcp.postprocessors import AOSSThresholdFilter
-from context_engine.client.mcp.observability.tracer_adapter import LangfuseTracer
-from context_engine.client.mcp.client import MCPClient
+# Our pluggable MCP pieces
+from context_engine.client.mcp.transport import MultiServerTransport
 
 
 class MCPClientContainer(containers.DeclarativeContainer):
@@ -43,8 +41,6 @@ class MCPClientContainer(containers.DeclarativeContainer):
     tool_selector = providers.Singleton(LLMToolSelector, llm=llm)
     tool_executor = providers.Singleton(DefaultToolExecutor)
 
-    # --- Message builder (system/resources/summaries assembly) ---
-    message_builder = providers.Singleton(DefaultMessageBuilder)
 
     # --- Post-processors (optional chain) ---
     # You can add/remove or parametrize from config
@@ -63,7 +59,6 @@ class MCPClientContainer(containers.DeclarativeContainer):
         tool_loader=tool_loader,
         tool_selector=tool_selector,
         tool_executor=tool_executor,
-        message_builder=message_builder,
         postprocessors=postprocessors,
         tracer=tracer,
         timeout=config.timeout.as_int(),

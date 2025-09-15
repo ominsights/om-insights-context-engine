@@ -2,6 +2,7 @@
 import os
 from dependency_injector import containers, providers
 
+from context_engine.client.mcp.message_builder import DefaultMessageBuilder
 from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 from context_engine.resources.resource_loader import ResourceLoader
@@ -58,9 +59,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         db_name=config.mongo.db_name,
     )
 
-    # Prompt Builder
-    prompt_builder = providers.Singleton(PromptBuilder)
-
     # Session Memory Store (Redis or InMemory via config)
     session_memory_store = providers.Singleton(
         provide_session_memory_store,
@@ -82,12 +80,22 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         repository=mongo_adapter,
         collection_name="static_resources",
     )
+
     agent_factory = providers.Singleton(AgentFactory)
 
     # Mount the MCP subcontainer (fully pluggable)
     mcp = providers.Container(
         MCPClientContainer,
         config=config.mcp,
+    )
+
+    # --- Message builder (system/resources/summaries assembly) ---
+    message_builder = providers.Singleton(DefaultMessageBuilder)
+
+    # Prompt Builder
+    prompt_builder = providers.Singleton(
+        PromptBuilder,
+        message_builder=message_builder,
     )
 
     # Final Context Engine Service
@@ -100,5 +108,5 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         resource_loader=static_resource_store,
         session_memory_store=session_memory_store,
         summary_store=summary_store,
-        llm_model=mcp.llm
+        llm_model=mcp.llm,
     )

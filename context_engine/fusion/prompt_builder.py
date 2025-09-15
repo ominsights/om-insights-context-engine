@@ -1,59 +1,33 @@
-"""
-PromptBuilder converts a list of context chunks into a structured prompt
-to be sent to the LLM (e.g., Bedrock, OpenAI).
-"""
+# context_engine/fusion/prompt_builder.py
+from typing import List, Optional
+from langchain_core.messages import BaseMessage, HumanMessage
 
-from context_engine.models.mcp_context import MCPContext
-from context_engine.models.session import Role
+from context_engine.client.mcp.message_builder import DefaultMessageBuilder
 
 
 class PromptBuilder:
-    """
-    Builds the final optimized prompt for LLM using:
-    - History from SessionMemoryStore
-    - Contextual resources from ResourceLoader
-    - AI summaries from BusinessSummaryStore
+    """Builds the final chat messages (system + history + current turn + tool msgs).
+    No MCP transport, no LLM invocation.
     """
 
-    def __init__(self, max_history_turns: int = 5):
-        self.max_history_turns = max_history_turns
+    def __init__(self, message_builder: DefaultMessageBuilder):
+        self.message_builder = message_builder
 
-    def build_prompt(self, context: MCPContext) -> str:
-        prompt_sections = []
-
-        # 1. Add Instruction Header
-        prompt_sections.append(self._instruction())
-
-        # 2. Add Resources
-        if context.resources:
-            prompt_sections.append("📘 Reference Materials:")
-            for res in context.resources:
-                prompt_sections.append(f"- {res.get('name')}: {res.get('content')}")
-
-        # 3. Add Long-Term Memory (Summaries)
-        if context.memory:
-            prompt_sections.append("🧠 Business AI Summaries:")
-            for key, val in context.memory.items():
-                prompt_sections.append(f"- {key.replace('_', ' ').title()}: {val}")
-
-        # 4. Add Chat History (Last N turns)
-        if context.history:
-            prompt_sections.append("🗣️ Conversation History:")
-            recent_history = context.history[-self.max_history_turns:]
-            for msg in recent_history:
-                role = "User" if msg.role == Role.USER else "Assistant"
-                prompt_sections.append(f"{role}: {msg.content}")
-
-        # 5. Add Final User Question
-        prompt_sections.append("🔍 Current User Query:")
-        prompt_sections.append(context.request.query)
-
-        return "\n\n".join(prompt_sections)
-
-    def _instruction(self) -> str:
-        return (
-            "You are OmniInsights AI — an intelligent assistant helping SMBs with data-driven answers.\n"
-            "Use the information provided below to respond accurately.\n"
-            "Prefer factual and contextual answers over assumptions.\n"
-            "If tools are required, invoke them precisely and avoid repetition.\n"
+    def synthesize(
+        self,
+        mcp_context,
+        *,
+        chat_history: List[BaseMessage],
+        selection_message: Optional[BaseMessage],
+        tool_result_messages: List[BaseMessage],
+    ) -> List[BaseMessage]:
+        system_prefix = self.message_builder.build_system_prefix(mcp_context)
+        # Assemble final messages (system prefix + chat history + current turn + tool messages), Add here for prompt engineering accordingly
+        messages = self.message_builder.assemble_final(
+            system_prefix=system_prefix,
+            chat_history=chat_history,
+            current_user_turn=HumanMessage(content=mcp_context.request.query),
+            tool_selection_msg=selection_message,
+            tool_result_msgs=tool_result_messages,
         )
+        return messages

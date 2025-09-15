@@ -30,7 +30,7 @@ class MCPRequest(BaseModel):
     conversation_id: Optional[constr(strip_whitespace=True, max_length=100)] = None
     query: constr(strip_whitespace=True, min_length=3)
     region: Optional[constr(strip_whitespace=True, max_length=100)] = None
-    data_type: Optional[Literal["sales", "inventory", "marketing", "customer", "finance"]] = None
+    data_type: Optional[Literal["general","sales", "inventory", "marketing", "customer", "finance"]] = None
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
     filters: Optional[Dict[str, Any]] = Field(default_factory=dict)
     preferences: Optional[Dict[str, Any]] = Field(default_factory=dict)

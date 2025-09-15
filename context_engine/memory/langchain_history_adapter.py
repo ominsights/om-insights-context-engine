@@ -48,3 +48,20 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
         if role == "system":
             return SystemMessage(content=content)
         return AIMessage(content=content)
+
+    # NEW: efficient batch add (called by ConversationSummaryBufferMemory)
+    def add_messages(self, messages: List[BaseMessage]) -> None:
+        ctx = self._load_or_empty()
+        for m in messages:
+            if isinstance(m, HumanMessage):
+                ctx.history.append(CEChatMessage(role="human", content=m.content or "", meta={}))
+            elif isinstance(m, AIMessage):
+                ctx.history.append(CEChatMessage(role="ai", content=m.content or "", meta={}))
+            elif isinstance(m, SystemMessage):
+                ctx.history.append(CEChatMessage(role="system", content=m.content or "", meta={}))
+            else:
+                ctx.history.append(CEChatMessage(role="ai", content=getattr(m, "content", "") or "", meta={}))
+        self.store.save_context(ctx)
+
+    def add_message(self, message: BaseMessage) -> None:
+        self.add_messages([message])

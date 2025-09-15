@@ -1,6 +1,11 @@
 # context_engine/client/mcp/models.py
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any
+from typing import List, Optional
+
+from langchain_core.messages import BaseMessage
+from pydantic import BaseModel, Field
+
 
 @dataclass
 class ExecuteResult:
@@ -8,3 +13,14 @@ class ExecuteResult:
     tool_calls: Optional[Any] = None
     debug_logs: Optional[List[str]] = None
     error: Optional[str] = None
+
+
+
+class ToolStageResult(BaseModel):
+    selection_message: Optional[BaseMessage]
+    tool_calls: List[dict]
+    tool_result_messages: List[BaseMessage]
+    debug_logs: List[str] = Field(default_factory=list)
+
+    class Config:
+        arbitrary_types_allowed = True  # needed because BaseMessage isn’t a pydantic model

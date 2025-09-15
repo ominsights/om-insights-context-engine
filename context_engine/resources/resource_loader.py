@@ -51,15 +51,16 @@ class ResourceLoader:
         resources += self._get_static_resources(request.business_id)
 
         # 2. Long-Term Summaries (AI-generated insights from BusinessSummaryStore)
-        ai_summaries = self.summary_store.get_summaries(
-            business_id=request.business_id,
-            data_type=request.data_type.lower()
-        )
-        for key, value in ai_summaries.items():
-            resources.append({
-                "name": f"summary-{key}",
-                "content": value
-            })
+        #TODO: Think about it on how to handle the long-term summaries with a summarizer agent, discuss with Chintu and finalize it.
+        # ai_summaries = self.summary_store.get_summaries(
+        #     business_id=request.business_id,
+        #     data_type=request.data_type.lower()
+        # )
+        # for key, value in ai_summaries.items():
+        #     resources.append({
+        #         "name": f"summary-{key}",
+        #         "content": value
+        #     })
 
         # 3. Future extensibility (entity-aware lookups, S3, policies, etc.)
         # Example:
