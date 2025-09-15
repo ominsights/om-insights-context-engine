@@ -68,7 +68,7 @@ def test_context_engine_service_full_run_persists_memory(monkeypatch):
     assert resp2.get("response"), "Second response should not be empty"
 
     # After turn 2: history should have grown and summary should update/stay present
-    ctx_after_2 = session_store.load_context("test_opensearch", session_id)
+    ctx_after_2 = session_store.load_context("grand_venkatesa", session_id)
     assert ctx_after_2 is not None
     assert len(ctx_after_2.history) >= 4, "History should accumulate across turns in same session"
     rs2 = (ctx_after_2.meta or {}).get("rolling_summary", "")
