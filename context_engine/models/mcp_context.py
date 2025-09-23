@@ -1,6 +1,6 @@
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.request import Request
 from context_engine.models.session import ChatMessage
 
 
@@ -11,7 +11,7 @@ class MCPContext(BaseModel):
     """
 
     # Request and Session Info
-    request: MCPRequest
+    request: Request
     session_id: str
     conversation_id: Optional[str] = None
 

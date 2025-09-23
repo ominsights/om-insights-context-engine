@@ -1,9 +1,10 @@
 import os
 import uuid
 import pytest
+import time
 
 from context_engine.di.context_engine_container import ContextEngineContainer
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.request import Request
 
 @pytest.mark.integration
 def test_context_engine_service_full_run_persists_memory(monkeypatch):
@@ -26,12 +27,13 @@ def test_context_engine_service_full_run_persists_memory(monkeypatch):
         return orig_update(ctx)
 
     monkeypatch.setattr(summary_store, "update_summaries", _spy_update_summaries)
+    start_time = time.time()
 
     # Use a shared session_id to test carry-over
     session_id = f"test_sess_{uuid.uuid4().hex[:8]}"
 
     # Build two requests in the SAME session
-    request1 = MCPRequest(
+    request1 = Request(
         request_id=f"{uuid.uuid4().hex[:8]}",
         business_id="grand_venkatesa",
         session_id=session_id,
@@ -40,7 +42,7 @@ def test_context_engine_service_full_run_persists_memory(monkeypatch):
         query="What are all the awards Rajamouli earned? Tell me year-wise.",
         debug=True,
     )
-    request2 = MCPRequest(
+    request2 = Request(
         request_id=f"{uuid.uuid4().hex[:8]}",
         business_id="grand_venkatesa",
         session_id=session_id,  # same session: should reuse memory
@@ -85,3 +87,7 @@ def test_context_engine_service_full_run_persists_memory(monkeypatch):
     print("Turn 1:", resp1.get("response", "")[:300])
     print("Turn 2:", resp2.get("response", "")[:300])
     print("rolling_summary (after turn 2):", rs2[:300])
+
+    end_time = time.time()
+    duration = end_time - start_time
+    print(f"\nTotal time for 2 requests end-to-end: {duration:.2f} seconds")

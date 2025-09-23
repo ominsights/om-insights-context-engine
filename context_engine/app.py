@@ -3,8 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 import uuid
 import logging
 
-from context_engine.client.handler import process_request
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.handler import process_request
+from context_engine.models.request import Request
 from context_engine.models.mcp_response import MCPResponse
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ async def add_trace_id(request: Request, call_next):
 
 @app.post("/v1/context-engine", response_model=MCPResponse)
 def context_engine_handler(
-    mcp_request: MCPRequest,
+    mcp_request: Request,
     request: Request
 ):
     """

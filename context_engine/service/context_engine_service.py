@@ -9,7 +9,7 @@ from context_engine.memory.business_memory.business_memory_store import Business
 from context_engine.memory.memory_coordinator import MemoryCoordinator
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.request import Request
 from context_engine.resources.resource_loader import ResourceLoader
 from shared_layer.aws.adapters.bedrock_adapter import BedrockEmbeddingAdapter
 logger = logging.getLogger(__name__)
@@ -35,20 +35,20 @@ class ContextEngineService:
         self.summary_store = summary_store
         self.llm_model = llm_model
 
-    def process_request(self, mcp_request: MCPRequest) -> Dict:
+    def process_request(self, request: Request) -> Dict:
         logger.info("🧠 Starting OmniInsights Context Engine")
         # Memory (build + seed)
         mem = MemoryCoordinator(self.session_memory_store, self.llm_model, max_token_limit=1600)
-        summary_memory, ctx = mem.build(business_id=mcp_request.business_id, session_id=mcp_request.session_id)
+        summary_memory, ctx = mem.build(business_id=request.business_id, session_id=request.session_id)
 
         # Context assembly (resources + prompt only)
         mcp_context = MCPContext(
-            request=mcp_request,
-            session_id=mcp_request.session_id,
-            conversation_id=mcp_request.conversation_id,
+            request=request,
+            session_id=request.session_id,
+            conversation_id=request.conversation_id,
             history=[],  # memory supplies history downstream
         )
-        mcp_context.resources.extend(self.resource_loader.load_resources(mcp_request))
+        mcp_context.resources.extend(self.resource_loader.load_resources(request))
 
         # MCP tool stage (MCP-only)
         tool_stage = self.mcp_client.run_tools(mcp_context)
@@ -70,9 +70,9 @@ class ContextEngineService:
         # Save memory (turn) + persist rolling summary
         mem.after_turn(
             summary_memory,
-            business_id=mcp_request.business_id,
-            session_id=mcp_request.session_id,
-            user_text=mcp_request.query,
+            business_id=request.business_id,
+            session_id=request.session_id,
+            user_text=request.query,
             ai_text=text,
             ctx=ctx,
         )
@@ -85,5 +85,5 @@ class ContextEngineService:
         return {
             "response": text,
             "response_mode": getattr(mcp_context, "response_mode", None),
-            "debug_logs": tool_stage.debug_logs if mcp_request.debug else [],
+            "debug_logs": tool_stage.debug_logs if request.debug else [],
         }

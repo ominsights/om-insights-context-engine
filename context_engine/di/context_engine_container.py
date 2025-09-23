@@ -35,7 +35,7 @@ def provide_session_memory_store(core, config: dict):
 class ContextEngineContainer(containers.DeclarativeContainer):
     """Dependency Injection Container for Context Engine"""
 
-    wiring_config = containers.WiringConfiguration(modules=["context_engine.client.handler"])
+    wiring_config = containers.WiringConfiguration(modules=["context_engine.handler"])
 
     # Load Configurations
     config = providers.Configuration()

@@ -4,7 +4,7 @@
 #
 # Key Components:
 #   • mcp_context.py: Defines the evolving context object, incorporating memory and ensuring contextual consistency.
-#   • mcp_request.py: Represents the structure of API requests, ensuring proper formatting and validation.
+#   • request.py: Represents the structure of API requests, ensuring proper formatting and validation.
 #   • mcp_response.py: Defines the final output structure, including the answer, debug information, and updated context.
 #   • tool_schema.py: Provides the schema for tool input and output, ensuring consistency and adherence to expected formats.
 #

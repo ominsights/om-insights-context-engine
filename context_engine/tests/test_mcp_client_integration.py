@@ -3,7 +3,7 @@ import uuid
 import json
 import pytest
 
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.request import Request
 
 # Hitting FastAPI Client Layer
 BASE_URL = "http://localhost:8005/v1/context-engine"
@@ -21,7 +21,7 @@ def test_service_layer_end_to_end():
     """
 
     # Prepare your real MCPRequest
-    mcp_request = MCPRequest(
+    mcp_request = Request(
         business_id="skechers123",
         user_id="user123",
         session_id=str(uuid.uuid4()),

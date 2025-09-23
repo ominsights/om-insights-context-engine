@@ -2,7 +2,7 @@ from typing import List, Dict
 import logging
 
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.request import Request
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ class ResourceLoader:
 
         return doc.get("faqs", []) if doc else []
 
-    def load_resources(self, request: MCPRequest) -> List[Dict]:
+    def load_resources(self, request: Request) -> List[Dict]:
         resources: List[Dict] = []
 
         # 1. Static FAQs (from Mongo)

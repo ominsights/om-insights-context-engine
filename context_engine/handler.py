@@ -17,10 +17,10 @@
 import json
 
 from context_engine.di.context_engine_container import ContextEngineContainer
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.request import Request
 
 
-def process_request(mcp_request: MCPRequest) -> dict:
+def process_request(request: Request) -> dict:
     """
     Handle the incoming request:
     - Pass to ContextEngineService
@@ -30,6 +30,6 @@ def process_request(mcp_request: MCPRequest) -> dict:
     container = ContextEngineContainer()
     service = container.context_engine_service()
 
-    response = service.process_request(mcp_request)
+    response = service.process_request(request)
 
     return response

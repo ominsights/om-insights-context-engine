@@ -1,6 +1,6 @@
 # MCP Request
 #
-# The mcp_request.py file represents the structure of the requests received by the API.
+# The request.py file represents the structure of the requests received by the API.
 #
 # Key Responsibilities:
 #   • Request Validation: Ensures that incoming requests are properly formatted and adhere to expected structures.
@@ -12,7 +12,7 @@
 #   • Request Logging: Develop logging mechanisms to track and analyze request patterns and trends.
 #   • Customizable Request Formats: Allow for customizable request formats to accommodate different use cases and requirements.
 
-# mcp_server/models/mcp_request.py
+# mcp_server/models/request.py
 
 from typing import Optional, Dict, Literal, Any
 from pydantic import BaseModel, Field, constr, field_validator
@@ -22,7 +22,7 @@ class DateRange(BaseModel):
     from_: date = Field(..., alias="from")
     to: date
 
-class MCPRequest(BaseModel):
+class Request(BaseModel):
     request_id: constr(strip_whitespace=True, min_length=3, max_length=100)
     business_id: constr(strip_whitespace=True, min_length=3, max_length=100)
     user_id: Optional[constr(strip_whitespace=True, max_length=100)] = None
