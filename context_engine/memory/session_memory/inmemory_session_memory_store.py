@@ -62,10 +62,21 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
     def load_context(self, business_id: str, session_id: str) -> Optional[SessionContext]:
         k = (business_id, session_id)
         with self._lock:
-            self._sweep_key(k)  # sweep this key by TTL/idle
-            if k not in self._buf:
-                return None
+            self._sweep_key(k)
             now = int(time.time())
+            # If no history but meta exists, return empty history + meta
+            if k not in self._buf:
+                if k in self._ctx_meta:
+                    self._meta.setdefault(k, {"created_ts": now, "last_access_ts": now})
+                    self._meta[k]["last_access_ts"] = now
+                    return SessionContext(
+                        business_id=business_id,
+                        session_id=session_id,
+                        history=[],  # empty history (soft reset)
+                        meta=dict(self._ctx_meta.get(k, {}))  # preserved meta
+                    )
+                return None
+
             self._meta[k]["last_access_ts"] = now
             return SessionContext(
                 business_id=business_id,
