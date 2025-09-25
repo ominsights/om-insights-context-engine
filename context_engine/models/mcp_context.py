@@ -1,4 +1,6 @@
 from typing import List, Optional, Dict, Any
+
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
 from context_engine.models.request import Request
 from context_engine.models.session import ChatMessage
@@ -16,8 +18,9 @@ class MCPContext(BaseModel):
     conversation_id: Optional[str] = None
 
     # Memory and Prompt History
-    history: List[ChatMessage] = [] # Session History
+    history: List[HumanMessage] = [] # Session History
     memory: Dict[str, Any] = {}  # Long-term memory (e.g., AI summaries)
+    summary_memory: str = {}  # Summary pruned memory (e.g., AI summaries)
     # Runtime adapters (e.g., lc_memory)
     adapters: Dict[str, Any] = {}
     prompt: Optional[str] = None  # Final constructed prompt

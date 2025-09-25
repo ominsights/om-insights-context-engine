@@ -2,7 +2,7 @@
 from __future__ import annotations
 import time, threading
 from collections import deque
-from typing import Dict, Tuple, Optional, Deque, Any
+from typing import Dict, Tuple, Optional, Deque, Any, List
 from context_engine.models.session import ChatMessage, SessionContext
 from .session_memory_store import SessionMemoryStore
 
@@ -103,6 +103,41 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
             self._meta.pop(k, None)
             self._ctx_meta.pop(k, None)
 
+    def update_meta(self, business_id: str, session_id: str, meta_patch: Dict) -> None:
+        k = (business_id, session_id)
+        with self._lock:
+            self._sweep_key(k)
+            now = int(time.time())
+            self._meta.setdefault(k, {"created_ts": now, "last_access_ts": now})
+            self._meta[k]["last_access_ts"] = now
+            base = self._ctx_meta.get(k) or {}
+            base.update(meta_patch or {})
+            self._ctx_meta[k] = base
+
+    def trim_history_keep_last(self, business_id: str, session_id: str, keep_last: int) -> None:
+        k = (business_id, session_id)
+        with self._lock:
+            self._sweep_key(k)
+            dq = self._buf.get(k)
+            if dq is None:
+                return
+            # re-wrap with a smaller maxlen while preserving the last items
+            items = list(dq)[-max(0, keep_last):]
+            self._buf[k] = deque(items, maxlen=self.max_messages)
+            self._meta[k]["last_access_ts"] = int(time.time())
+
+    def append_messages(self, business_id: str, session_id: str, msgs: List[ChatMessage]) -> None:
+        k = (business_id, session_id)
+        with self._lock:
+            self._sweep_key(k)
+            dq = self._buf.get(k) or deque(maxlen=self.max_messages)
+            for m in msgs:
+                dq.append(m)
+            self._buf[k] = dq
+            now = int(time.time())
+            self._meta.setdefault(k, {"created_ts": now, "last_access_ts": now})
+            self._meta[k]["last_access_ts"] = now
+            # meta unchanged here
     # ----------------- internal GC -----------------
 
     def _gc_loop(self) -> None:

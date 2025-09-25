@@ -3,6 +3,8 @@
 import logging
 from typing import Dict
 from langchain_core.language_models import BaseLanguageModel
+from langchain_core.messages import HumanMessage
+
 from context_engine.client.mcp.client import MCPClient
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
@@ -38,27 +40,28 @@ class ContextEngineService:
     def process_request(self, request: Request) -> Dict:
         logger.info("🧠 Starting OmniInsights Context Engine")
         # Memory (build + seed)
-        mem = MemoryCoordinator(self.session_memory_store, self.llm_model, max_token_limit=1600)
-        summary_memory, ctx = mem.build(business_id=request.business_id, session_id=request.session_id)
-
+        memory_coordinator = MemoryCoordinator(self.session_memory_store, self.llm_model, max_token_limit=400)
+        langchain_summary_memory, ctx = memory_coordinator.build(business_id=request.business_id, session_id=request.session_id)
+        #We dont need ctx here since everything is already presetn in lc summary buffer
         # Context assembly (resources + prompt only)
         mcp_context = MCPContext(
             request=request,
             session_id=request.session_id,
             conversation_id=request.conversation_id,
-            history=[],  # memory supplies history downstream
+            history=[m for m in langchain_summary_memory.chat_memory.messages if isinstance(m, HumanMessage)],  # memory supplies history downstream
+            summary_memory=langchain_summary_memory.moving_summary_buffer
         )
         mcp_context.resources.extend(self.resource_loader.load_resources(request))
 
         # MCP tool stage (MCP-only)
         tool_stage = self.mcp_client.run_tools(mcp_context)
 
-        chat_history = mem.history(summary_memory)
         messages = self.prompt_builder.synthesize(
             mcp_context,
-            chat_history=chat_history,
+            chat_history=langchain_summary_memory.chat_memory.messages,
             selection_message=tool_stage.selection_message,
             tool_result_messages=tool_stage.tool_result_messages,
+            summary_memory=langchain_summary_memory.moving_summary_buffer
         )
 
         final_resp = self.llm_model.invoke(
@@ -68,8 +71,8 @@ class ContextEngineService:
         text = getattr(final_resp, "content", str(final_resp))
 
         # Save memory (turn) + persist rolling summary
-        mem.after_turn(
-            summary_memory,
+        memory_coordinator.after_turn(
+            langchain_summary_memory,
             business_id=request.business_id,
             session_id=request.session_id,
             user_text=request.query,

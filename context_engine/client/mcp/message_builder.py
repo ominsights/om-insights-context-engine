@@ -26,11 +26,13 @@ class DefaultMessageBuilder(MessageBuilder):
         chat_history: List[BaseMessage],
         current_user_turn: BaseMessage,
         tool_selection_msg: Optional[BaseMessage],
-        tool_result_msgs: List[BaseMessage]
+        tool_result_msgs: List[BaseMessage],
+        summary_memory: str
     ) -> List[BaseMessage]:
         msgs = []
         msgs += system_prefix
         msgs += chat_history
+        msgs += summary_memory
         msgs += [current_user_turn]
         if tool_selection_msg: msgs += [tool_selection_msg]
         msgs += tool_result_msgs

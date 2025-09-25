@@ -44,6 +44,7 @@ class MemoryCoordinator:
             chat_memory=history_adapter,
             return_messages=True,
             max_token_limit=self.max_token_limit,
+            moving_summary_buffer=prior_summary
         )
         return memory, ctx
 
@@ -68,53 +69,49 @@ class MemoryCoordinator:
         latest_ctx = self.store.load_context(business_id, session_id) or SessionContext(business_id=business_id, session_id=session_id, history=[], meta={})
         latest_ctx.meta = dict(latest_ctx.meta or {})
 
-        # 3) Persist LC's running summary string (if any) into meta
-        updated_summary: Any = getattr(memory, "moving_summary_buffer", None)
-        if updated_summary is None:
-            updated_summary = getattr(memory, "buffer", None)
-        if updated_summary:
-            if isinstance(updated_summary, list):  # defensive
-                updated_summary = "\n".join(getattr(m, "content", str(m)) for m in updated_summary)
-            latest_ctx.meta["rolling_summary"] = str(updated_summary)
+        # 3) Deterministically update rolling summary with JUST this turn
+        prior_summary = latest_ctx.meta.get("rolling_summary", "") or ""
+        delta_msgs: List[BaseMessage] = []
+        if user_text:
+            delta_msgs.append(HumanMessage(content=user_text))
+        if ai_text:
+            delta_msgs.append(AIMessage(content=ai_text))
+        updated_summary = prior_summary
+        if delta_msgs:
+            tmp = ConversationSummaryBufferMemory(llm=self.llm, return_messages=True)
+            updated_summary = tmp.predict_new_summary(delta_msgs, prior_summary)
 
         # 4) Turn counter & deterministic rollup
         turn_count = int(latest_ctx.meta.get("turn_count", 0)) + 1
-        latest_ctx.meta["turn_count"] = turn_count
+        rolled = False
+        rolled_summary: Optional[str] = None
 
         if turn_count >= self.rollup_every_n_turns:
-            self._rollup_summary_and_trim(latest_ctx)
-            latest_ctx.meta["turn_count"] = 0  # reset the cadence
+            # Build rollup over "older" span (all but the recent tail)
+            lc_msgs: List[BaseMessage] = [self._to_lc(m) for m in (latest_ctx.history or [])]
+            cutoff = max(0, len(lc_msgs) - self.keep_last_messages)
+            older_msgs = lc_msgs[:cutoff]
 
-        # 5) Save context (history possibly trimmed; meta updated)
-        self.store.save_context(latest_ctx)
+            if older_msgs:
+                tmp2 = ConversationSummaryBufferMemory(llm=self.llm, return_messages=True)
+                # roll older span into the most up-to-date summary (includes this turn)
+                rolled_summary = tmp2.predict_new_summary(older_msgs, updated_summary)
+                rolled = True
 
-    # ---- helpers ---------------------------------------------------------
+            # reset cadence
+            turn_count = 0
 
-    def _rollup_summary_and_trim(self, ctx: SessionContext) -> None:
-        """Summarize all but the most-recent messages into rolling_summary and keep only a small tail."""
-        if not ctx.history:
-            return
+        # 5) Persist meta-only changes
+        meta_patch = {"turn_count": turn_count}
+        if rolled and rolled_summary is not None:
+            meta_patch["rolling_summary"] = str(rolled_summary)
+        else:
+            meta_patch["rolling_summary"] = str(updated_summary)
+        self.store.update_meta(business_id, session_id, meta_patch)
 
-        # Convert CE -> LC
-        lc_msgs: List[BaseMessage] = [self._to_lc(m) for m in ctx.history]
-
-        # Split into older (to summarize) and recent tail (to keep)
-        cutoff = max(0, len(lc_msgs) - self.keep_last_messages)
-        older_msgs = lc_msgs[:cutoff]
-        recent_tail = lc_msgs[cutoff:] if cutoff > 0 else lc_msgs
-
-        if older_msgs:
-            # Use LC's summary helper with the same LLM
-            tmp = ConversationSummaryBufferMemory(llm=self.llm, return_messages=True)
-            prior = (ctx.meta or {}).get("rolling_summary", "") or ""
-            new_summary = tmp.predict_new_summary(older_msgs, prior)
-
-            # Persist summary as text
-            ctx.meta = dict(ctx.meta or {})
-            ctx.meta["rolling_summary"] = str(new_summary)
-
-            # Trim history to just the recent tail (LC -> CE)
-            ctx.history = [self._to_ce(m) for m in recent_tail]
+        # 6) If we rolled up, trim history tail in-place (no full re-save)
+        if rolled:
+            self.store.trim_history_keep_last(business_id, session_id, self.keep_last_messages)
 
     @staticmethod
     def _to_lc(msg: CEChatMessage) -> BaseMessage:

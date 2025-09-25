@@ -20,6 +20,7 @@ class PromptBuilder:
         chat_history: List[BaseMessage],
         selection_message: Optional[BaseMessage],
         tool_result_messages: List[BaseMessage],
+        summary_memory: str,
     ) -> List[BaseMessage]:
         system_prefix = self.message_builder.build_system_prefix(mcp_context)
         # Assemble final messages (system prefix + chat history + current turn + tool messages), Add here for prompt engineering accordingly
@@ -29,5 +30,6 @@ class PromptBuilder:
             current_user_turn=HumanMessage(content=mcp_context.request.query),
             tool_selection_msg=selection_message,
             tool_result_msgs=tool_result_messages,
+            summary_memory = summary_memory,
         )
         return messages

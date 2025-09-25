@@ -17,20 +17,7 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
         ctx = self._load_or_empty()
         return [self._to_lc(m) for m in ctx.history]
 
-    def add_user_message(self, content: str) -> None:
-        ctx = self._load_or_empty()
-        ctx.history.append(CEChatMessage(role=Role.USER, content=content, meta={}))
-        self.store.save_context(ctx)
-
-    def add_ai_message(self, content: str) -> None:
-        ctx = self._load_or_empty()
-        ctx.history.append(CEChatMessage(role=Role.ASSISTANT, content=content, meta={}))
-        self.store.save_context(ctx)
-
-    def clear(self) -> None:
-        self.store.clear_context(self.business_id, self.session_id)
-
-    # ---- helpers ----
+    # ---- helper ----
     def _load_or_empty(self) -> SessionContext:
         ctx = self.store.load_context(self.business_id, self.session_id)
         if ctx is None:
@@ -49,7 +36,7 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
             return SystemMessage(content=content)
         return AIMessage(content=content)
 
-    # NEW: efficient batch add (called by ConversationSummaryBufferMemory)
+    #Efficient batch add (called by ConversationSummaryBufferMemory)
     def add_messages(self, messages: List[BaseMessage]) -> None:
         ctx = self._load_or_empty()
         for m in messages:
@@ -65,3 +52,6 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
 
     def add_message(self, message: BaseMessage) -> None:
         self.add_messages([message])
+
+    def clear(self) -> None:
+        self.store.clear_context(self.business_id, self.session_id)

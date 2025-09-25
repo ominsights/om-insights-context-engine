@@ -26,7 +26,8 @@ class MessageBuilder(Protocol):
         chat_history: List[BaseMessage],
         current_user_turn: BaseMessage,
         tool_selection_msg: Optional[BaseMessage],
-        tool_result_msgs: List[BaseMessage]
+        tool_result_msgs: List[BaseMessage],
+        summary_memory: str
     ) -> List[BaseMessage]: ...
 
 class PostProcessor(Protocol):
