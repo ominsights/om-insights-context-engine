@@ -44,7 +44,7 @@
 
 ## Phase 2: Service Layer Cleanup
 
-- [-] 4. Remove unused dependencies from ContextEngineService
+- [x] 4. Remove unused dependencies from ContextEngineService
   - Remove unused `agent_factory` parameter from constructor
   - Remove unused `bedrock_repository` parameter from constructor
   - Update `context_engine_container.py` to not inject these dependencies

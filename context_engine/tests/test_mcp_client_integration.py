@@ -9,7 +9,17 @@ from context_engine.models.request import Request
 BASE_URL = "http://localhost:8005/v1/context-engine"
 
 
+def is_server_running():
+    """Check if FastAPI server is running."""
+    try:
+        response = requests.get("http://localhost:8005/health", timeout=2)
+        return response.status_code == 200
+    except:
+        return False
+
+
 @pytest.mark.integration
+@pytest.mark.skipif(not is_server_running(), reason="FastAPI server not running on port 8005")
 def test_service_layer_end_to_end():
     """
     Ultimate Integration Test:
