@@ -1,4 +1,4 @@
-from typing import List, Dict
+from typing import List, Dict, Any
 import logging
 
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
@@ -15,7 +15,7 @@ class ResourceLoader:
     Uses BusinessSummaryStore + MongoDB-backed static resources.
     """
 
-    def __init__(self, summary_store: BusinessSummaryStore, repository, collection_name: str = "static_resources"):
+    def __init__(self, summary_store: BusinessSummaryStore, repository: Any, collection_name: str = "static_resources") -> None:
         """
         :param summary_store: BusinessSummaryStore (long-term summaries)
         :param repository: Repository (e.g., MongoDBAdapter)
@@ -25,49 +25,32 @@ class ResourceLoader:
         self.repository = repository
         self.static_collection = collection_name
 
-    def _get_static_resources(self, business_id: str) -> List[Dict]:
+    def _get_static_resources(self, business_id: str) -> List[Dict[str, Any]]:
         """
         Fetch static resources (FAQs, rules, etc.) for a given business_id.
         Falls back to 'global' if nothing is found.
         """
-        doc = self.repository.find_one(
+        document = self.repository.find_one(
             self.static_collection,
             {"business_id": business_id, "resource_type": "faq"}
         )
 
-        if not doc:
+        if not document:
             logger.info(f"[StaticResources] No business-level resources for {business_id}, checking global fallback")
-            doc = self.repository.find_one(
+            document = self.repository.find_one(
                 self.static_collection,
                 {"business_id": "global", "resource_type": "faq"}
             )
 
-        return doc.get("faqs", []) if doc else []
+        return document.get("faqs", []) if document else []
 
-    def load_resources(self, request: Request) -> List[Dict]:
-        resources: List[Dict] = []
+    def load_resources(self, request: Request) -> List[Dict[str, Any]]:
+        resources: List[Dict[str, Any]] = []
 
         # 1. Static FAQs (from Mongo)
         resources += self._get_static_resources(request.business_id)
 
-        # 2. Long-Term Summaries (AI-generated insights from BusinessSummaryStore)
-        #TODO: Think about it on how to handle the long-term summaries with a summarizer agent, discuss with Chintu and finalize it.
-        # ai_summaries = self.summary_store.get_summaries(
-        #     business_id=request.business_id,
-        #     data_type=request.data_type.lower()
-        # )
-        # for key, value in ai_summaries.items():
-        #     resources.append({
-        #         "name": f"summary-{key}",
-        #         "content": value
-        #     })
-
-        # 3. Future extensibility (entity-aware lookups, S3, policies, etc.)
-        # Example:
-        # if "region" in request.entities:
-        #     resources.append({
-        #         "name": "regional-policy",
-        #         "content": f"Region-specific tax rules may apply for: {request.entities['region']}"
-        #     })
+        # TODO: Future extensibility for long-term summaries, entity-aware lookups, S3, policies, etc.
+        # Requires discussion on summarizer agent integration strategy
 
         return resources

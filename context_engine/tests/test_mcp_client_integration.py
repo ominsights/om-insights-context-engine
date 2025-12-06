@@ -22,6 +22,7 @@ def test_service_layer_end_to_end():
 
     # Prepare your real MCPRequest
     mcp_request = Request(
+        request_id=str(uuid.uuid4()),
         business_id="skechers123",
         user_id="user123",
         session_id=str(uuid.uuid4()),

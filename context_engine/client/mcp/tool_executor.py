@@ -7,7 +7,7 @@ from context_engine.client.mcp.interfaces.interfaces import ToolExecutor
 class DefaultToolExecutor(ToolExecutor):
     async def execute(
         self,
-        calls: List[Dict[str, Any]],
+        tool_calls: List[Dict[str, Any]],
         tools: List[BaseTool],
         *,
         config: Dict[str, Any] | None = None,
@@ -17,7 +17,7 @@ class DefaultToolExecutor(ToolExecutor):
         kwargs may include request_id, business_id, session_id, conversation_id.
         We enforce business_id (and optionally others) into tool args before execution.
         """
-        tool_map = {t.name: t for t in tools}
+        tool_map = {tool.name: tool for tool in tools}
         results: List[ToolMessage] = []
 
         # IDs passed from MCPClient._run_tools_async(...)
@@ -26,13 +26,13 @@ class DefaultToolExecutor(ToolExecutor):
         conversation_id = kwargs.pop("conversation_id", None)
         request_id = kwargs.pop("request_id", None)
 
-        for call in calls:
-            tool_name = call["name"]
-            tool_func = tool_map[tool_name]
-            args: Dict[str, Any] = dict(call.get("args") or {})
+        for tool_call in tool_calls:
+            tool_name = tool_call["name"]
+            tool_function = tool_map[tool_name]
+            arguments: Dict[str, Any] = dict(tool_call.get("args") or {})
 
             # ---- Enforce IDs into args (filters) ----
-            filters = dict(args.get("filters") or {})
+            filters = dict(arguments.get("filters") or {})
             if business_id:
                 filters["business_id"] = business_id
             # optionally stamp these if your tool schemas expect them
@@ -43,17 +43,17 @@ class DefaultToolExecutor(ToolExecutor):
             if request_id:
                 filters.setdefault("request_id", request_id)
             if filters:
-                args["filters"] = filters
+                arguments["filters"] = filters
 
             # ---- Forward remaining kwargs only as config (not raw kwargs) ----
             invoke_kwargs: Dict[str, Any] = {}
             if config is not None:
                 invoke_kwargs["config"] = config
 
-            res = await tool_func.ainvoke(args, **invoke_kwargs)
+            result = await tool_function.ainvoke(arguments, **invoke_kwargs)
 
             # ToolMessage.content must be a string; coerce if needed
-            content = res if isinstance(res, str) else str(res)
-            results.append(ToolMessage(content=content, tool_call_id=call["id"], name=tool_name))
+            content = result if isinstance(result, str) else str(result)
+            results.append(ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name))
 
         return results

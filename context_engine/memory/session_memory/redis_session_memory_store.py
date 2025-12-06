@@ -2,7 +2,6 @@
 from __future__ import annotations
 import json, time
 from typing import List, Optional
-import redis
 from glide import GlideClusterClient
 
 from context_engine.models.session import SessionContext, ChatMessage
@@ -24,7 +23,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
         max_messages: int = 50,               # keep last N turns
         key_prefix: str = "ctxeng",
         touch_on_load: bool = True,           # refresh TTL when read
-    ):
+    ) -> None:
         self.r = redis_client
         self.ttl = ttl_seconds
         self.max_messages = max_messages
@@ -103,6 +102,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
             raw = raw.decode("utf-8")
         d = json.loads(raw)
         return ChatMessage(role=d["role"], content=d["content"])
+
 
 def meta_get_or(now: int) -> int:
     # when first set, created_ts = now; on subsequent saves we keep original value if present

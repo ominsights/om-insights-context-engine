@@ -103,7 +103,7 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
             self._meta.pop(k, None)
             self._ctx_meta.pop(k, None)
 
-    def update_meta(self, business_id: str, session_id: str, meta_patch: Dict) -> None:
+    def update_meta(self, business_id: str, session_id: str, meta_patch: Dict[str, Any]) -> None:
         k = (business_id, session_id)
         with self._lock:
             self._sweep_key(k)

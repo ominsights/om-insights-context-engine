@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Protocol, List, Dict, Any, Optional, Mapping
 from langchain_core.messages import BaseMessage
 from langchain_core.tools import BaseTool
-from langchain.memory.chat_memory import BaseChatMemory
 
 class ToolLoader(Protocol):
     async def load(self) -> List[BaseTool]: ...

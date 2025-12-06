@@ -38,7 +38,7 @@ class MCPClientContainer(containers.DeclarativeContainer):
 
     # --- Tool loader / selector / executor ---
     tool_loader   = providers.Singleton(MCPToolLoader, transport=transport)
-    tool_selector = providers.Singleton(LLMToolSelector, llm=llm)
+    tool_selector = providers.Singleton(LLMToolSelector, language_model=llm)
     tool_executor = providers.Singleton(DefaultToolExecutor)
 
 
@@ -55,7 +55,7 @@ class MCPClientContainer(containers.DeclarativeContainer):
     mcp_client = providers.Singleton(
         MCPClient,
         transport=transport,
-        llm=llm,
+        language_model_client=llm,
         tool_loader=tool_loader,
         tool_selector=tool_selector,
         tool_executor=tool_executor,

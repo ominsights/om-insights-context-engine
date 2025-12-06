@@ -14,22 +14,31 @@
 #   • Format and return the final response back to the frontend, ensuring it meets the expected format and content.
 # context_engine/mcp_server/client/handler.py
 
-import json
-
-from context_engine.di.context_engine_container import ContextEngineContainer
+from context_engine.di.container_manager import ContainerManager
 from context_engine.models.request import Request
 
 
-def process_request(request: Request) -> dict:
+def process_request(request: Request, trace_id: str = None) -> dict:
     """
     Handle the incoming request:
     - Pass to ContextEngineService
     - Returns response dict
+    
+    Args:
+        request: The incoming request model
+        trace_id: Optional trace ID for request tracking
+        
+    Returns:
+        Response dictionary from the service layer
+        
+    Raises:
+        Domain-specific exceptions that will be translated to HTTP responses
+        by the FastAPI exception handlers
     """
 
-    container = ContextEngineContainer()
+    container = ContainerManager.get_container()
     service = container.context_engine_service()
 
-    response = service.process_request(request)
+    response = service.process_request(request, trace_id=trace_id)
 
     return response

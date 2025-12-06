@@ -7,8 +7,8 @@ from langchain_core.messages import BaseMessage
 from context_engine.client.mcp.interfaces.interfaces import ToolSelector
 
 class LLMToolSelector(ToolSelector):
-    def __init__(self, llm: BaseChatModel) -> None:
-        self.llm = llm  # Must support .bind_tools([...]).ainvoke(...)
+    def __init__(self, language_model: BaseChatModel) -> None:
+        self.language_model = language_model  # Must support .bind_tools([...]).ainvoke(...)
 
     @staticmethod
     def _merge_metadata(config: Optional[Dict[str, Any]], **ids: Any) -> Dict[str, Any]:
@@ -38,18 +38,18 @@ class LLMToolSelector(ToolSelector):
             conversation_id=conversation_id,
         )
 
-        llm_with_tools = self.llm.bind_tools(tools)  # type: ignore[attr-defined]
+        language_model_with_tools = self.language_model.bind_tools(tools)  # type: ignore[attr-defined]
 
         try:
-            tool_call_info: BaseMessage = await llm_with_tools.ainvoke(user_query, config=merged_config)
+            tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(user_query, config=merged_config)
             return {
                 "selection_message": tool_call_info,
                 "tool_calls": getattr(tool_call_info, "tool_calls", []) or [],
             }
-        except Exception as e:
+        except Exception as error:
             # Surface a debuggable payload while allowing the pipeline to continue
             return {
                 "selection_message": None,
                 "tool_calls": [],
-                "debug_error": f"{type(e).__name__}: {e}",
+                "debug_error": f"{type(error).__name__}: {error}",
             }

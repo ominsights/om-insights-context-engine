@@ -1,7 +1,7 @@
 # context_engine/memory/session_memory_store.py
 from __future__ import annotations
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Any
 
 from langchain_core.messages import ChatMessage
 
@@ -21,7 +21,7 @@ class SessionMemoryStore(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def update_meta(self, business_id: str, session_id: str, meta_patch: Dict) -> None:
+    def update_meta(self, business_id: str, session_id: str, meta_patch: Dict[str, Any]) -> None:
         """Merge-only update to meta; do not touch history."""
 
     @abstractmethod

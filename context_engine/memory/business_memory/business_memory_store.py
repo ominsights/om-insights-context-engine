@@ -1,6 +1,5 @@
-from typing import Dict
+from typing import Dict, Any
 import logging
-from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -12,7 +11,7 @@ class BusinessSummaryStore:
     Backed by any repository implementing MongoRepository (e.g., MongoDBAdapter).
     """
 
-    def __init__(self, repository, collection_name: str = "longterm_summaries"):
+    def __init__(self, repository: Any, collection_name: str = "longterm_summaries") -> None:
         """
         :param repository: An implementation of MongoRepository (e.g., MongoDBAdapter).
         :param collection_name: Name of the collection/table to store summaries.
@@ -31,7 +30,7 @@ class BusinessSummaryStore:
         logger.info(f"[AI Summaries] Retrieved {len(summaries)} items for {business_id}/{data_type}")
         return summaries
 
-    def update_summaries(self, mcp_context) -> None:
+    def update_summaries(self, mcp_context: Any) -> None:
         """
         Write/merge summaries after processing (e.g., after summarizer agent runs).
         """
