@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/shared_layer/aws_clients.py
+# hypothesis_version: 6.148.7
+
+[6379, 'aws_region', 'batch', 'bedrock-runtime', 'dynamodb', 'opensearch', 's3', 'sqs', 'ssm', 'us-east-1']

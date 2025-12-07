@@ -1,10 +1,23 @@
 # context_engine/client/mcp/tool_executor.py
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from context_engine.client.mcp.interfaces.interfaces import ToolExecutor
+from context_engine.cache.mcp_tool_cache import MCPToolCache
+from shared_layer.logging.logger import Logger
+
+logger = Logger()
 
 class DefaultToolExecutor(ToolExecutor):
+    def __init__(self, tool_cache: Optional[MCPToolCache] = None):
+        """
+        Initialize tool executor with optional caching.
+        
+        Args:
+            tool_cache: Optional MCPToolCache instance for caching tool results
+        """
+        self.tool_cache = tool_cache
+    
     async def execute(
         self,
         tool_calls: List[Dict[str, Any]],
@@ -45,15 +58,51 @@ class DefaultToolExecutor(ToolExecutor):
             if filters:
                 arguments["filters"] = filters
 
+            # ---- Check cache if enabled ----
+            cached_result = None
+            if self.tool_cache:
+                try:
+                    cached_result = await self.tool_cache.get_tool_result(tool_name, arguments)
+                    if cached_result is not None:
+                        logger.info(f"Using cached result for tool {tool_name}")
+                        content = cached_result if isinstance(cached_result, str) else str(cached_result)
+                        results.append(ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name))
+                        continue
+                except Exception as e:
+                    logger.warning(
+                        f"Tool cache read failed for {tool_name}, executing tool normally: {e}",
+                        extra={"degraded_mode": True, "component": "tool_cache"}
+                    )
+                    # Continue with normal execution on cache error
+
             # ---- Forward remaining kwargs only as config (not raw kwargs) ----
             invoke_kwargs: Dict[str, Any] = {}
             if config is not None:
                 invoke_kwargs["config"] = config
 
-            result = await tool_function.ainvoke(arguments, **invoke_kwargs)
+            # Execute tool
+            try:
+                result = await tool_function.ainvoke(arguments, **invoke_kwargs)
 
-            # ToolMessage.content must be a string; coerce if needed
-            content = result if isinstance(result, str) else str(result)
-            results.append(ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name))
+                # ToolMessage.content must be a string; coerce if needed
+                content = result if isinstance(result, str) else str(result)
+                results.append(ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name))
+                
+                # ---- Cache successful result ----
+                if self.tool_cache:
+                    try:
+                        await self.tool_cache.set_tool_result(tool_name, arguments, result)
+                    except Exception as e:
+                        logger.warning(
+                            f"Tool cache write failed for {tool_name}, continuing without caching: {e}",
+                            extra={"degraded_mode": True, "component": "tool_cache"}
+                        )
+                        # Don't fail the request if caching fails
+            
+            except Exception as e:
+                # Tool execution failed - don't cache error results
+                logger.error(f"Tool execution failed for {tool_name}: {e}")
+                # Re-raise to let caller handle the error
+                raise
 
         return results

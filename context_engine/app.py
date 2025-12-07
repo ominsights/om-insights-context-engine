@@ -1,10 +1,10 @@
 from fastapi import FastAPI, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 import uuid
 import logging
 
-from context_engine.handler import process_request
+from context_engine.handler import process_request, process_streaming_request
 from context_engine.models.request import Request
 from context_engine.models.mcp_response import MCPResponse
 from context_engine.di.container_manager import ContainerManager
@@ -283,6 +283,149 @@ def context_engine_handler(
     response = process_request(mcp_request, trace_id)
 
     return MCPResponse(success=True, data=response)
+
+
+@app.post("/v1/context-engine/stream")
+async def context_engine_streaming_handler(
+    mcp_request: Request,
+    request: FastAPIRequest
+):
+    """
+    Streaming API handler for OmInsights MCP Context Engine.
+    
+    This endpoint streams LLM responses using Server-Sent Events (SSE),
+    allowing clients to receive response chunks as they're generated.
+    
+    The response format follows SSE specification:
+    - Each chunk is prefixed with "data: "
+    - Chunks are separated by double newlines
+    - Stream ends with "data: [DONE]"
+    
+    Handles client disconnects gracefully by canceling the LLM request
+    and cleaning up resources.
+    
+    Args:
+        mcp_request: The incoming request model
+        request: FastAPI request object with trace_id
+        
+    Returns:
+        StreamingResponse: SSE stream of response chunks
+        
+    Raises:
+        Domain-specific exceptions handled by exception handlers
+    """
+    trace_id = request.state.trace_id
+    logger.info(f"[{trace_id}] Incoming streaming request received")
+    
+    async def generate_sse_stream():
+        """
+        Generate Server-Sent Events stream.
+        
+        Yields SSE-formatted chunks and handles errors gracefully.
+        """
+        try:
+            async for chunk in process_streaming_request(mcp_request, trace_id):
+                # Format as SSE event
+                yield f"data: {chunk}\n\n"
+            
+            # Send completion marker
+            yield "data: [DONE]\n\n"
+            
+        except GeneratorExit:
+            # Client disconnected
+            logger.warning(f"[{trace_id}] Client disconnected during streaming")
+            raise
+            
+        except Exception as e:
+            # Stream error - send error event and close
+            logger.error(f"[{trace_id}] Streaming error: {str(e)}")
+            yield f"data: [ERROR: {str(e)}]\n\n"
+    
+    return StreamingResponse(
+        generate_sse_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Trace-Id": trace_id,
+        }
+    )
+
+
+@app.get("/v1/metrics")
+async def get_metrics(
+    request: FastAPIRequest,
+    hours: int = 1
+):
+    """
+    Get performance metrics for the specified time window.
+    
+    Args:
+        request: FastAPI request object
+        hours: Time window in hours (default: 1, max: 24)
+        
+    Returns:
+        JSON response with aggregated metrics including:
+        - Total requests
+        - Cache hit rate
+        - Response time statistics (avg, p95, p99)
+        - Stage timing breakdowns
+        - Token savings and compression ratio
+    """
+    from datetime import timedelta
+    from context_engine.di.container_manager import ContainerManager
+    
+    trace_id = request.state.trace_id
+    logger.info(f"[{trace_id}] Metrics request for {hours} hour(s)")
+    
+    try:
+        # Validate hours parameter
+        if hours < 1:
+            hours = 1
+        elif hours > 24:
+            hours = 24
+        
+        # Get container and metrics service
+        container = ContainerManager.get_container()
+        
+        # Check if metrics are enabled
+        if not hasattr(container, 'performance_metrics'):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "error": "Metrics collection is not enabled",
+                    "trace_id": trace_id
+                }
+            )
+        
+        performance_metrics = container.performance_metrics()
+        
+        # Get metrics for time window
+        time_window = timedelta(hours=hours)
+        metrics = await performance_metrics.get_metrics(time_window)
+        
+        # Convert to dict for JSON response
+        response_data = {
+            "success": True,
+            "time_window_hours": hours,
+            "metrics": metrics.model_dump(),
+            "trace_id": trace_id
+        }
+        
+        return JSONResponse(content=response_data)
+        
+    except Exception as e:
+        logger.error(f"[{trace_id}] Error retrieving metrics: {str(e)}")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "error": "Failed to retrieve metrics",
+                "details": str(e),
+                "trace_id": trace_id
+            }
+        )
 
 
 @app.get("/health")

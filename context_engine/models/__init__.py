@@ -13,3 +13,29 @@
 #   • Session Scoring Model: Develop a session scoring model with metrics like quality_score and relevance_score to evaluate interaction effectiveness.
 #
 # The Models module ensures consistency and standardization across different components of the system, facilitating seamless communication and data exchange.
+
+
+# Cache Models
+from context_engine.models.cache_models import (
+    CachedResponse,
+    SemanticCacheEntry,
+    ToolCacheEntry,
+    RequestTiming,
+    CacheStatisticsSnapshot,
+    CompressedHistory,
+    OptimizedContext,
+    ParallelLoadResult,
+    MetricsSnapshot
+)
+
+__all__ = [
+    "CachedResponse",
+    "SemanticCacheEntry",
+    "ToolCacheEntry",
+    "RequestTiming",
+    "CacheStatisticsSnapshot",
+    "CompressedHistory",
+    "OptimizedContext",
+    "ParallelLoadResult",
+    "MetricsSnapshot"
+]

@@ -8,10 +8,19 @@ from context_engine.memory.session_memory.redis_session_memory_store import Redi
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 from context_engine.resources.resource_loader import ResourceLoader
 from context_engine.fusion.prompt_builder import PromptBuilder
+from context_engine.fusion.parallel_context_loader import ParallelContextLoader, ContextPrefetcher
+from context_engine.fusion.smart_context_manager import SmartContextManager
+from context_engine.fusion.streaming_handler import StreamingResponseHandler
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
+from context_engine.memory.adaptive_memory_strategy import AdaptiveMemoryStrategy
 from context_engine.service.context_engine_service import ContextEngineService
 from context_engine.config.validator import ConfigValidator
 from context_engine.exceptions.configuration import ConfigurationError
+from context_engine.metrics.performance_metrics import PerformanceMetrics
+from context_engine.cache.semantic_cache import SemanticCache
+from context_engine.cache.mcp_tool_cache import MCPToolCache
+from context_engine.cache.cache_interceptor import CacheInterceptor
 from shared_layer.core_container import CoreContainer
 from shared_layer.logging.logger import Logger
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
@@ -227,10 +236,21 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         collection_name="static_resources",
     )
 
+    # MCP Tool Cache (for tool result caching) - defined early so it can be passed to MCP container
+    mcp_tool_cache = providers.Singleton(
+        MCPToolCache,
+        redis_client=providers.Callable(
+            lambda c=core: c().aws_clients().redis_client
+        ),
+        default_ttl=config.caching.tool_cache.get('default_ttl', 300),
+        tool_ttl_config=config.caching.tool_cache.get('tool_specific_ttl', {}),
+    )
+
     # Mount the MCP subcontainer (fully pluggable)
     mcp = providers.Container(
         MCPClientContainer,
         config=config.mcp,
+        tool_cache=mcp_tool_cache,
     )
 
     # --- Message builder (system/resources/summaries assembly) ---
@@ -242,6 +262,77 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         message_builder=message_builder,
     )
 
+    # Context Prefetcher (for predictive loading)
+    context_prefetcher = providers.Singleton(
+        ContextPrefetcher,
+        mcp_client=None,  # Can be enhanced to use MCP client for tool prefetching
+    )
+
+    # Parallel Context Loader (for concurrent loading)
+    parallel_context_loader = providers.Singleton(
+        ParallelContextLoader,
+        session_store=session_memory_store,
+        summary_store=summary_store,
+        prefetcher=context_prefetcher,
+        timeout=2.0,  # 2 second timeout for parallel operations
+    )
+
+    # Performance Metrics (for monitoring and observability)
+    performance_metrics = providers.Singleton(
+        PerformanceMetrics,
+        redis_client=providers.Callable(
+            lambda: core.provided.aws_clients().redis_client
+        ),
+        retention_hours=config.performance.get('metrics_retention_hours', 24),
+    )
+
+    # Semantic Cache (for query response caching)
+    semantic_cache = providers.Singleton(
+        SemanticCache,
+        redis_client=providers.Callable(
+            lambda: core.provided.aws_clients().redis_client
+        ),
+        embedding_model_name=config.caching.semantic_cache.get('embedding_model', 'sentence-transformers/all-MiniLM-L6-v2'),
+        similarity_threshold=config.caching.semantic_cache.get('similarity_threshold', 0.92),
+        ttl_seconds=config.caching.semantic_cache.get('ttl_seconds', 3600),
+        max_entries=config.caching.semantic_cache.get('max_entries', 10000),
+    )
+
+    # Intelligent Memory Compressor (for conversation history compression)
+    intelligent_compressor = providers.Singleton(
+        IntelligentMemoryCompressor,
+        llm=mcp.llm,
+        token_counter=None,  # Will use tiktoken by default
+        compression_target=config.caching.memory_compression.get('compression_target', 0.6),
+    )
+
+    # Smart Context Manager (for context window optimization)
+    smart_context_manager = providers.Singleton(
+        SmartContextManager,
+        reranker=None,  # Can be enhanced with a reranker later
+        token_counter=None,  # Will use tiktoken by default
+        max_tokens=config.performance.get('max_context_tokens', 4000),
+    )
+
+    # Streaming Response Handler (for streaming LLM responses)
+    streaming_handler = providers.Singleton(
+        StreamingResponseHandler,
+        llm=mcp.llm,
+        chunk_size=config.caching.streaming.get('chunk_size', 50),
+    )
+
+    # Adaptive Memory Strategy (for dynamic memory store selection)
+    adaptive_memory_strategy = providers.Singleton(
+        AdaptiveMemoryStrategy,
+        redis_store=session_memory_store,
+        inmemory_store=providers.Singleton(
+            InMemorySessionMemoryStore,
+            ttl_seconds=3600,
+            max_messages=40
+        ),
+        turn_threshold=config.caching.adaptive_memory.get('turn_threshold', 5),
+    )
+
     # Final Context Engine Service
     context_engine_service = providers.Singleton(
         ContextEngineService,
@@ -251,4 +342,16 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         session_memory_store=session_memory_store,
         summary_store=summary_store,
         llm_model=mcp.llm,
+        parallel_loader=parallel_context_loader,
+        performance_metrics=performance_metrics,
+        intelligent_compressor=intelligent_compressor,
+        smart_context_manager=smart_context_manager,
+        streaming_handler=streaming_handler,
+    )
+
+    # Cache Interceptor (wraps ContextEngineService with caching)
+    cache_interceptor = providers.Singleton(
+        CacheInterceptor,
+        service=context_engine_service,
+        semantic_cache=semantic_cache,
     )

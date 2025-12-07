@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/di/context_engine_container.py
+# hypothesis_version: 6.148.7
+
+[0.6, 0.92, 2.0, 300, 600, 3600, 4000, 10000, 86400, '.', '..', '86400', 'SESSION_TTL_SECONDS', 'aoss_threshold', 'api_key', 'chunk_size', 'collection_name', 'compression_target', 'config', 'db_name', 'default_ttl', 'embedding_model', 'error', 'llm', 'max_context_tokens', 'max_entries', 'max_messages', 'mcp', 'mcp.timeout', 'model', 'mongo', 'mongo.uri', 'postprocessing', 'servers', 'session_memory', 'similarity_threshold', 'static_resources', 'temperature', 'timeout', 'tool_specific_ttl', 'ttl_seconds', 'turn_threshold', 'uri', 'use_inmemory_store']

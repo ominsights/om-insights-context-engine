@@ -25,27 +25,42 @@ class BusinessSummaryStore:
     def get_summaries(self, business_id: str, data_type: str) -> Dict[str, str]:
         """
         Fetch summaries for a given business and data_type.
+        Falls back to empty dict on MongoDB connection errors.
         """
-        summaries = self.repository.get_summary(self.collection_name, business_id, data_type)
-        logger.info(f"[AI Summaries] Retrieved {len(summaries)} items for {business_id}/{data_type}")
-        return summaries
+        try:
+            summaries = self.repository.get_summary(self.collection_name, business_id, data_type)
+            logger.info(f"[AI Summaries] Retrieved {len(summaries)} items for {business_id}/{data_type}")
+            return summaries
+        except Exception as e:
+            logger.warning(
+                f"[AI Summaries] MongoDB unavailable, skipping business memory loading for {business_id}/{data_type}: {e}",
+                extra={"degraded_mode": True, "component": "business_memory"}
+            )
+            return {}
 
     def update_summaries(self, mcp_context: Any) -> None:
         """
         Write/merge summaries after processing (e.g., after summarizer agent runs).
+        Continues processing with warning on MongoDB connection errors.
         """
-        business_id = mcp_context.request.business_id
-        data_type = mcp_context.request.data_type
-        new_memory = mcp_context.response  # expected to be a dict of summaries
+        try:
+            business_id = mcp_context.request.business_id
+            data_type = mcp_context.request.data_type
+            new_memory = mcp_context.response  # expected to be a dict of summaries
 
-        success = self.repository.upsert_summary(
-            self.collection_name,
-            business_id,
-            data_type,
-            new_memory,
-        )
+            success = self.repository.upsert_summary(
+                self.collection_name,
+                business_id,
+                data_type,
+                new_memory,
+            )
 
-        if success:
-            logger.info(f"[AI Summaries] Upserted summaries for {business_id}/{data_type}")
-        else:
-            logger.error(f"[AI Summaries] Failed to upsert summaries for {business_id}/{data_type}")
+            if success:
+                logger.info(f"[AI Summaries] Upserted summaries for {business_id}/{data_type}")
+            else:
+                logger.error(f"[AI Summaries] Failed to upsert summaries for {business_id}/{data_type}")
+        except Exception as e:
+            logger.warning(
+                f"[AI Summaries] MongoDB unavailable, skipping summary update: {e}",
+                extra={"degraded_mode": True, "component": "business_memory"}
+            )

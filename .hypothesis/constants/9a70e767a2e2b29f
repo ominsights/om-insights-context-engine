@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/shared_layer/aws/adapters/dynamodb_adapter.py
+# hypothesis_version: 6.148.7
+
+['#s', ':new_status', 'AttributeName', 'AttributeType', 'Code', 'Error', 'HASH', 'KeyType', 'PAY_PER_REQUEST', 'RANGE', 'S', 'SET #s = :new_status', 'UPDATED_NEW', 'UnprocessedItems', 'business_id', 'status', 'table_exists', 'upload_timestamp']

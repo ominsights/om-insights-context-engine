@@ -1,11 +1,15 @@
 # context_engine/fusion/prompt_builder.py
 from typing import List, Optional
 from langchain_core.messages import BaseMessage, HumanMessage
+import logging
 
 from context_engine.client.mcp.message_builder import DefaultMessageBuilder
+from context_engine.fusion.smart_context_manager import SmartContextManager
 
 
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class PromptBuilder:
@@ -24,17 +28,23 @@ class PromptBuilder:
     MCP transport operations or LLM invocation.
     """
 
-    def __init__(self, message_builder: DefaultMessageBuilder) -> None:
+    def __init__(
+        self,
+        message_builder: DefaultMessageBuilder,
+        context_manager: Optional[SmartContextManager] = None
+    ) -> None:
         """
         Initialize the Prompt Builder with a message builder component.
         
         Args:
             message_builder: Component for constructing system messages and assembling
                            the final message sequence
+            context_manager: Optional SmartContextManager for intelligent context optimization
         """
         self.message_builder = message_builder
+        self.context_manager = context_manager
 
-    def synthesize(
+    async def synthesize(
         self,
         mcp_context: Any,
         *,
@@ -48,11 +58,14 @@ class PromptBuilder:
         
         Builds the final prompt by assembling all components in the correct order:
         1. System prefix with instructions and context from MCP context
-        2. Conversation history from memory
+        2. Conversation history from memory (optimized if context manager available)
         3. Current user query
         4. Tool selection message (if tools were selected by MCP client)
-        5. Tool result messages (if tools were executed)
-        6. Rolling summary for long-term context awareness
+        5. Tool result messages (if tools were executed, optimized if context manager available)
+        6. Rolling summary for long-term context awareness (optimized if context manager available)
+        
+        If a SmartContextManager is configured, it will optimize the context to fit
+        within token budgets while prioritizing recent messages and relevant content.
         
         The assembled messages are ready for direct invocation by the LLM.
         
@@ -67,6 +80,31 @@ class PromptBuilder:
             List[BaseMessage]: Complete message sequence ready for LLM invocation,
                              ordered appropriately for the conversation flow
         """
+        # Optimize context if context manager is available
+        if self.context_manager:
+            logger.info("Optimizing context with SmartContextManager")
+            
+            # Optimize context to fit within token budget
+            optimized = await self.context_manager.optimize_context(
+                query=mcp_context.request.query,
+                chat_history=chat_history,
+                summaries=summary_memory,
+                tool_results=tool_result_messages,
+                resources=mcp_context.resources
+            )
+            
+            # Use optimized context
+            chat_history = optimized.selected_messages
+            summary_memory = optimized.selected_summaries or ""
+            tool_result_messages = optimized.selected_tool_results
+            mcp_context.resources = optimized.selected_resources
+            
+            logger.info(
+                f"Context optimized: {optimized.total_tokens} tokens, "
+                f"{len(optimized.selected_messages)} messages, "
+                f"{len(optimized.selected_tool_results)} tool results"
+            )
+        
         # Build the system prefix from MCP context to provide instructions and domain knowledge
         # This is separated from the message builder to allow for context-specific customization
         system_prefix = self.message_builder.build_system_prefix(mcp_context)

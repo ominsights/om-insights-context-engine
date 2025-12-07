@@ -49,3 +49,74 @@ mcp:
   postprocessing:
     # AOSS (Amazon OpenSearch Serverless) threshold (default: 80.0, range: 0-100)
     aoss_threshold: 80.0
+
+
+# Caching Configuration
+caching:
+  # Semantic Cache Configuration
+  semantic_cache:
+    # Enable semantic caching (default: true)
+    enabled: true
+    # Similarity threshold for cache hits (default: 0.92, range: 0-1)
+    similarity_threshold: 0.92
+    # Cache entry TTL in seconds (default: 3600 = 1 hour)
+    ttl_seconds: 3600
+    # Maximum number of cache entries (default: 10000)
+    max_entries: 10000
+    # Embedding model for semantic similarity (default: sentence-transformers/all-MiniLM-L6-v2)
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+  
+  # MCP Tool Result Cache Configuration
+  tool_cache:
+    # Enable tool result caching (default: true)
+    enabled: true
+    # Default TTL for tool results in seconds (default: 300 = 5 minutes)
+    default_ttl: 300
+    # Tool-specific TTL overrides (in seconds)
+    tool_specific_ttl:
+      database_query: 600
+      api_call: 180
+      file_read: 900
+  
+  # Memory Compression Configuration
+  memory_compression:
+    # Enable intelligent memory compression (default: true)
+    enabled: true
+    # Token budget threshold to trigger compression (default: 0.8 = 80%)
+    token_threshold: 0.8
+    # Target compression ratio (default: 0.6 = 40% reduction)
+    compression_target: 0.6
+    # Number of recent messages to keep in full (default: 3)
+    keep_recent_messages: 3
+  
+  # Parallel Loading Configuration
+  parallel_loading:
+    # Enable parallel context loading (default: true)
+    enabled: true
+    # Timeout for parallel operations in seconds (default: 2.0)
+    timeout_seconds: 2.0
+  
+  # Streaming Configuration
+  streaming:
+    # Enable streaming responses (default: true)
+    enabled: true
+    # Chunk size for streaming (default: 50)
+    chunk_size: 50
+  
+  # Adaptive Memory Strategy Configuration
+  adaptive_memory:
+    # Enable adaptive memory strategy (default: true)
+    enabled: true
+    # Turn count threshold for Redis migration (default: 5)
+    turn_threshold: 5
+    # Enable automatic migration (default: true)
+    migration_enabled: true
+
+# Performance Configuration
+performance:
+  # Maximum context tokens for LLM (default: 4000)
+  max_context_tokens: 4000
+  # Enable performance metrics collection (default: true)
+  metrics_enabled: true
+  # Metrics retention in hours (default: 24)
+  metrics_retention_hours: 24

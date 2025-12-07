@@ -12,6 +12,8 @@
   },
   "then": {
     "type": "askAgent",
-    "prompt": "A file has been deleted. Please:\n1. Analyze the impact of the deletion on the project structure\n2. Suggest any necessary refactoring to maintain code organization\n3. Recommend consolidation of related modules if applicable\n4. Identify any orphaned code or unused imports that should be cleaned up\n5. Ensure the structure remains aligned with architectural patterns"
-  }
+    "prompt": "A file has been deleted. Please:\n1. Analyze the impact of the deletion on the project structure\n2. Suggest any necessary refactoring to maintain code organization\n3. Recommend consolidation of related modules if applicable\n4. Identify any orphaned code or unused imports that should be cleaned up\n5. Ensure the structure remains aligned with architectural patterns\n"
+  },
+  "workspaceFolderName": "om-insights-context-engine",
+  "shortName": "file-deletion-refactor"
 }

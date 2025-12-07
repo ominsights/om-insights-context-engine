@@ -9,6 +9,7 @@ from context_engine.client.mcp.postprocessors import AOSSThresholdFilter
 from context_engine.client.mcp.tool_executor import DefaultToolExecutor
 from context_engine.client.mcp.tool_loader import MCPToolLoader
 from context_engine.client.mcp.tool_selector import LLMToolSelector
+from context_engine.cache.mcp_tool_cache import MCPToolCache
 # Our pluggable MCP pieces
 from context_engine.client.mcp.transport import MultiServerTransport
 
@@ -36,10 +37,14 @@ class MCPClientContainer(containers.DeclarativeContainer):
         api_key=config.llm.api_key
     )
 
+    # --- Tool cache (optional, can be None if not configured) ---
+    # Note: This will be provided by the parent container
+    tool_cache = providers.Dependency()
+
     # --- Tool loader / selector / executor ---
     tool_loader   = providers.Singleton(MCPToolLoader, transport=transport)
     tool_selector = providers.Singleton(LLMToolSelector, language_model=llm)
-    tool_executor = providers.Singleton(DefaultToolExecutor)
+    tool_executor = providers.Singleton(DefaultToolExecutor, tool_cache=tool_cache)
 
 
     # --- Post-processors (optional chain) ---

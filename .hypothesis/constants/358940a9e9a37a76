@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/shared_layer/logging/langfuse_logger.py
+# hypothesis_version: 6.148.7
+
+[1.0, ',', '0', '1', '1.0', 'LANGFUSE_ENABLED', 'LANGFUSE_HOST', 'LANGFUSE_PUBLIC_KEY', 'LANGFUSE_RELEASE', 'LANGFUSE_SAMPLE_RATE', 'LANGFUSE_SECRET_KEY', 'LANGFUSE_VERSION', 'NUMERIC', 'STRING', '_default_tags', 'callbacks', 'langfuse_session_id', 'langfuse_tags', 'langfuse_user_id', 'last_trace_id', 'metadata', 'trace_context', 'trace_id']

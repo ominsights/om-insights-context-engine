@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/shared_layer/aws/adapters/sqs_adapter.py
+# hypothesis_version: 6.148.7
+
+['Error', 'Message sent', 'queues', 'url']

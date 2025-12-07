@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/config/cache_config.py
+# hypothesis_version: 6.148.7
+
+[0.0, 0.6, 0.8, 0.92, 1.0, 2.0, 300, 3600, 4000, 10000, 'compression_target', 'similarity_threshold', 'token_threshold', 'tool_specific_ttl']

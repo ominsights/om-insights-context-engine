@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/metrics/performance_metrics.py
+# hypothesis_version: 6.148.7
+
+[0.0, 3600, '+inf', '-inf', 'cache_check_time', 'cache_hit', 'hits', 'input', 'input_tokens', 'llm_time', 'memory_load_time', 'metrics', 'misses', 'output', 'output_tokens', 'persistence_time', 'session_id', 'timestamp', 'tool_execution_time', 'total', 'total_time', 'total_tokens']
