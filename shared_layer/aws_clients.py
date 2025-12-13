@@ -1,21 +1,27 @@
 import boto3
-from shared_layer.aws.adapters.dynamodb_adapter import DynamoDBAdapter
+import redis
 from shared_layer.logging.logger import Logger
-from glide import (
-    ClosingError,
-    ConnectionError,
-    GlideClusterClient,
-    GlideClusterClientConfiguration,
-    Logger,
-    LogLevel,
-    NodeAddress,
-    RequestError,
-    TimeoutError,
-)
+
+# Try to import Glide for production use, but fall back to redis-py if not available
+try:
+    from glide import (
+        ClosingError,
+        ConnectionError,
+        GlideClusterClient,
+        GlideClusterClientConfiguration,
+        LogLevel,
+        NodeAddress,
+        RequestError,
+        TimeoutError,
+    )
+    GLIDE_AVAILABLE = True
+except ImportError:
+    GLIDE_AVAILABLE = False
 
 class AWSClientProvider:
     def __init__(self, config):
         self.config = config
+        self._redis_client = None
         self._aws_region = self.config.get("aws_region", "us-east-1")
         self.logger = Logger()
 
@@ -72,12 +78,50 @@ class AWSClientProvider:
 
     @property
     def redis_client(self):
-        #TODO: Change to what ever Redis client library you are using
-        addresses = [
-            NodeAddress("ominisghtscache-zilfkn.serverless.use1.cache.amazonaws.com", 6379)
-        ]
-        config = GlideClusterClientConfiguration(addresses=addresses, use_tls=True)
-        return GlideClusterClient.create(config)
+        """
+        Get Redis client. Uses redis-py for local/test environments,
+        and Glide for production AWS ElastiCache.
+        """
+        if self._redis_client is None:
+            # Check if we should use ElastiCache (production)
+            elasticache_config = self.config.get("elasticache", {})
+            redis_config = self.config.get("redis", {})
+            
+            # Use ElastiCache if endpoint is configured and Glide is available
+            # For now, we'll skip Glide since it requires async initialization
+            # and use redis-py for all environments
+            use_elasticache = elasticache_config.get("endpoint") and GLIDE_AVAILABLE
+            
+            if use_elasticache:
+                # Glide requires async initialization which doesn't work well with
+                # synchronous DI containers. For production, consider using redis-py
+                # with ElastiCache endpoint or refactor to async initialization.
+                self.logger.warning("Glide client requires async initialization. Falling back to redis-py.")
+            
+            # Use redis-py for all environments (works with both local and ElastiCache)
+            if elasticache_config.get("endpoint"):
+                # Production ElastiCache
+                host = elasticache_config.get("endpoint")
+                port = elasticache_config.get("port", 6379)
+                use_tls = elasticache_config.get("use_tls", True)
+                self.logger.info(f"Using redis-py client for ElastiCache: {host}:{port}")
+            else:
+                # Local/test Redis
+                host = redis_config.get("host", "localhost")
+                port = redis_config.get("port", 6379)
+                use_tls = redis_config.get("use_tls", False)
+                self.logger.info(f"Using redis-py client for local Redis: {host}:{port}")
+            
+            self._redis_client = redis.Redis(
+                host=host,
+                port=port,
+                ssl=use_tls,
+                decode_responses=True,
+                socket_connect_timeout=5,
+                socket_timeout=5
+            )
+        
+        return self._redis_client
 
     def close(self):
         """Closes AWS Clients (if needed)."""

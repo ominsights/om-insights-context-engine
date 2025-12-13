@@ -19,7 +19,7 @@ from context_engine.di.container_manager import ContainerManager
 from context_engine.models.request import Request
 
 
-def process_request(request: Request, trace_id: str = None) -> dict:
+async def process_request(request: Request, trace_id: str = None) -> dict:
     """
     Handle the incoming request:
     - Pass to ContextEngineService
@@ -38,7 +38,7 @@ def process_request(request: Request, trace_id: str = None) -> dict:
     """
 
     container = ContainerManager.get_container()
-    service = container.context_engine_service()
+    service = await container.context_engine_service()
 
     response = service.process_request(request, trace_id=trace_id)
 
@@ -66,7 +66,7 @@ async def process_streaming_request(
         by the FastAPI exception handlers
     """
     container = ContainerManager.get_container()
-    service = container.context_engine_service()
+    service = await container.context_engine_service()
     
     # Stream response chunks
     async for chunk in service.process_request_streaming(request, trace_id=trace_id):

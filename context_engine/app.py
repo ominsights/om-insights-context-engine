@@ -267,7 +267,7 @@ async def generic_exception_handler(request: FastAPIRequest, exc: Exception):
 
 
 @app.post("/v1/context-engine", response_model=MCPResponse)
-def context_engine_handler(
+async def context_engine_handler(
     mcp_request: Request,
     request: FastAPIRequest
 ):
@@ -280,7 +280,7 @@ def context_engine_handler(
     trace_id = request.state.trace_id
     logger.info(f"[{trace_id}] Incoming request received")
 
-    response = process_request(mcp_request, trace_id)
+    response = await process_request(mcp_request, trace_id)
 
     return MCPResponse(success=True, data=response)
 

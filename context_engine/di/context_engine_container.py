@@ -32,11 +32,15 @@ logger = Logger()
 def provide_session_memory_store(core, config: dict):
     session_mem_cfg = config.get("session_memory", {})
     if session_mem_cfg.get("use_inmemory_store", False):
-        return InMemorySessionMemoryStore(ttl_seconds=3600, max_messages=40)
+        return InMemorySessionMemoryStore(
+            ttl_seconds=3600,
+            max_messages=40,
+        )
     else:
-        r = core.aws_clients.provided.redis_client
+        # Get the redis_client from the aws_clients provider
+        redis_client = core().aws_clients().redis_client
         return RedisSessionMemoryStore(
-            r,
+            redis_client,
             ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", "86400")),
             max_messages=50,
         )
@@ -236,12 +240,16 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         collection_name="static_resources",
     )
 
+    # Redis client factory (for accessing redis_client from core container)
+    redis_client_factory = providers.Factory(
+        lambda aws_clients: aws_clients().redis_client,
+        aws_clients=core.provided.aws_clients
+    )
+
     # MCP Tool Cache (for tool result caching) - defined early so it can be passed to MCP container
     mcp_tool_cache = providers.Singleton(
         MCPToolCache,
-        redis_client=providers.Callable(
-            lambda c=core: c().aws_clients().redis_client
-        ),
+        redis_client=redis_client_factory,
         default_ttl=config.caching.tool_cache.get('default_ttl', 300),
         tool_ttl_config=config.caching.tool_cache.get('tool_specific_ttl', {}),
     )
@@ -280,18 +288,14 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     # Performance Metrics (for monitoring and observability)
     performance_metrics = providers.Singleton(
         PerformanceMetrics,
-        redis_client=providers.Callable(
-            lambda: core.provided.aws_clients().redis_client
-        ),
+        redis_client=redis_client_factory,
         retention_hours=config.performance.get('metrics_retention_hours', 24),
     )
 
     # Semantic Cache (for query response caching)
     semantic_cache = providers.Singleton(
         SemanticCache,
-        redis_client=providers.Callable(
-            lambda: core.provided.aws_clients().redis_client
-        ),
+        redis_client=redis_client_factory,
         embedding_model_name=config.caching.semantic_cache.get('embedding_model', 'sentence-transformers/all-MiniLM-L6-v2'),
         similarity_threshold=config.caching.semantic_cache.get('similarity_threshold', 0.92),
         ttl_seconds=config.caching.semantic_cache.get('ttl_seconds', 3600),
