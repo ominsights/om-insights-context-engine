@@ -47,7 +47,13 @@ class BusinessSummaryStore:
             business_id = mcp_context.request.business_id
             data_type = mcp_context.request.data_type
             new_memory = mcp_context.response  # expected to be a dict of summaries
-
+            # Skip if response is not a dict (e.g., raw LLM text response)
+            if not isinstance(new_memory, dict):
+                logger.debug(
+                    f"[AI Summaries] Skipping summary update for {business_id}/{data_type}: "
+                    f"response is not a dict (type: {type(new_memory).__name__})"
+                )
+                return
             success = self.repository.upsert_summary(
                 self.collection_name,
                 business_id,

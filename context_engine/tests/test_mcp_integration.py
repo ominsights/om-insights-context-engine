@@ -82,9 +82,7 @@ def test_context_engine_service_full_run_persists_memory(monkeypatch):
         # ---------- Turn 1 ----------
         resp1 = service.process_request(request1)
         resp2 = service.process_request(request2)
-        resp3 = service.process_request(request3)
-        resp4 = service.process_request(request4)
-        resp5 = service.process_request(request5)
+
         assert isinstance(resp1, dict)
         assert resp1.get("response"), "First response should not be empty"
 

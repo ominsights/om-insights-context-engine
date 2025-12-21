@@ -40,7 +40,7 @@ async def process_request(request: Request, trace_id: str = None) -> dict:
     container = ContainerManager.get_container()
     service = await container.context_engine_service()
 
-    response = service.process_request(request, trace_id=trace_id)
+    response =  service.process_request(request, trace_id=trace_id)
 
     return response
 

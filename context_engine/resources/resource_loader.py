@@ -15,13 +15,11 @@ class ResourceLoader:
     Uses BusinessSummaryStore + MongoDB-backed static resources.
     """
 
-    def __init__(self, summary_store: BusinessSummaryStore, repository: Any, collection_name: str = "static_resources") -> None:
+    def __init__(self, repository: Any, collection_name: str = "static_resources") -> None:
         """
-        :param summary_store: BusinessSummaryStore (long-term summaries)
         :param repository: Repository (e.g., MongoDBAdapter)
         :param static_collection: Collection/table for static resources
         """
-        self.summary_store = summary_store
         self.repository = repository
         self.static_collection = collection_name
 
@@ -44,11 +42,11 @@ class ResourceLoader:
 
         return document.get("faqs", []) if document else []
 
-    def load_resources(self, request: Request) -> List[Dict[str, Any]]:
+    def load_resources(self,  business_id: str) -> List[Dict[str, Any]]:
         resources: List[Dict[str, Any]] = []
 
         # 1. Static FAQs (from Mongo)
-        resources += self._get_static_resources(request.business_id)
+        resources += self._get_static_resources(business_id)
 
         # TODO: Future extensibility for long-term summaries, entity-aware lookups, S3, policies, etc.
         # Requires discussion on summarizer agent integration strategy

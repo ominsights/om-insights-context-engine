@@ -8,7 +8,7 @@ from context_engine.memory.session_memory.redis_session_memory_store import Redi
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 from context_engine.resources.resource_loader import ResourceLoader
 from context_engine.fusion.prompt_builder import PromptBuilder
-from context_engine.fusion.parallel_context_loader import ParallelContextLoader, ContextPrefetcher
+from context_engine.fusion.parallel_context_loader import ParallelContextLoader
 from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.fusion.streaming_handler import StreamingResponseHandler
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
@@ -235,7 +235,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     # Static Resources
     static_resource_store = providers.Singleton(
         ResourceLoader,
-        summary_store=summary_store,
         repository=mongo_adapter,
         collection_name="static_resources",
     )
@@ -270,18 +269,13 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         message_builder=message_builder,
     )
 
-    # Context Prefetcher (for predictive loading)
-    context_prefetcher = providers.Singleton(
-        ContextPrefetcher,
-        mcp_client=None,  # Can be enhanced to use MCP client for tool prefetching
-    )
 
     # Parallel Context Loader (for concurrent loading)
     parallel_context_loader = providers.Singleton(
         ParallelContextLoader,
-        session_store=session_memory_store,
+        session_memory_store=session_memory_store,
         summary_store=summary_store,
-        prefetcher=context_prefetcher,
+        resource_loader = static_resource_store,
         timeout=2.0,  # 2 second timeout for parallel operations
     )
 
@@ -342,7 +336,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         ContextEngineService,
         mcp_client=mcp.mcp_client,
         prompt_builder=prompt_builder,
-        resource_loader=static_resource_store,
         session_memory_store=session_memory_store,
         summary_store=summary_store,
         llm_model=mcp.llm,
