@@ -118,7 +118,6 @@ class ContextEngineService:
         # Extract results from parallel loading
         try:
             parallel_result = await parallel_task
-            context = parallel_result.context
             # Log parallel loading metrics
             logger.info(f"[{trace_id}] Parallel loading completed",
                         extra={**log_context, "stage": "parallel_loading_complete",

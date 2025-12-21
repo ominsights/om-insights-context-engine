@@ -145,6 +145,7 @@ The Context Engine is a production-ready service that orchestrates complex AI wo
 - **Redis/Valkey**: For session memory caching (optional, falls back to in-memory)
 - **MongoDB**: For long-term business summaries (optional)
 - **MCP Servers**: One or more MCP servers to integrate with
+- **Docker & Docker Compose**: For running E2E tests with real services (optional, for testing only)
 
 ### Installation
 
@@ -162,8 +163,17 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Install project dependencies
 uv pip install -r requirements.txt
 
-# Or using pyproject.toml
+# Or using pyproject.toml (includes all dependencies)
 uv sync
+
+# Dependencies include:
+# - FastAPI & Uvicorn (web framework)
+# - LangChain & LangGraph (LLM orchestration)
+# - MCP client libraries (Model Context Protocol)
+# - pytest & hypothesis (testing framework)
+# - pymongo & redis (database clients)
+# - AWS SDK (boto3) for cloud services
+# - Langfuse (observability)
 ```
 
 3. **Set up environment variables**
@@ -510,13 +520,25 @@ mcp_servers:
 
 Used for storing long-term business summaries and conversation context.
 
-**Setup:**
+**Setup for Production:**
 ```bash
 # Using Docker
 docker run -d -p 27017:27017 --name mongodb mongo:latest
 
 # Or install locally
 # See: https://docs.mongodb.com/manual/installation/
+```
+
+**Setup for E2E Testing:**
+```bash
+# Use docker-compose.test.yml (includes MongoDB + Redis)
+docker-compose -f docker-compose.test.yml up -d
+
+# This starts MongoDB 7.0 with:
+# - Port: 27017
+# - Database: context_engine_test
+# - Credentials: test_user / test_password
+# - Health checks enabled
 ```
 
 **Configuration:**
@@ -533,17 +555,59 @@ mongodb:
 - `summaries`: Object - Key-value pairs of summary data
 - `updated_at`: DateTime - Last update timestamp
 
+**Testing with MongoDB:**
+The E2E test suite uses real MongoDB to validate:
+- Conversation persistence across requests
+- Business summary updates
+- Long-term memory storage
+- Document queries and updates
+- Connection failure handling
+
+**Inspecting Test Data:**
+```bash
+# Connect to test database
+docker exec -it context_engine_test_mongodb mongosh \
+  -u test_user -p test_password --authenticationDatabase admin
+
+# View collections
+use context_engine_test
+show collections
+
+# Query sessions
+db.sessions.find().pretty()
+
+# Query summaries
+db.summaries.find().pretty()
+
+# Clean test data
+db.sessions.deleteMany({})
+db.summaries.deleteMany({})
+```
+
+See [E2E_TEST_ENVIRONMENT.md](E2E_TEST_ENVIRONMENT.md) for detailed testing setup.
+
 ### Redis/Valkey (Optional)
 
 Used for session memory caching and semantic cache storage.
 
-**Setup:**
+**Setup for Production:**
 ```bash
 # Using Docker (Redis)
 docker run -d -p 6379:6379 --name redis redis:latest
 
 # Or using Valkey (Redis-compatible)
 docker run -d -p 6379:6379 --name valkey valkey/valkey:latest
+```
+
+**Setup for E2E Testing:**
+```bash
+# Use docker-compose.test.yml (includes MongoDB + Redis)
+docker-compose -f docker-compose.test.yml up -d
+
+# This starts:
+# - MongoDB 7.0 on port 27017 (with test credentials)
+# - Valkey 7.2 on port 6379 (Redis-compatible)
+# - Health checks to ensure services are ready
 ```
 
 **Configuration:**
@@ -557,6 +621,16 @@ redis:
 ```
 
 **Fallback:** If Redis is unavailable, the service automatically falls back to in-memory storage.
+
+**Testing with Redis:**
+The E2E test suite uses real Redis to validate:
+- Session memory persistence across requests
+- Cache hit/miss behavior
+- TTL expiration
+- Concurrent access patterns
+- Fallback to in-memory on connection failure
+
+See [E2E_TEST_ENVIRONMENT.md](E2E_TEST_ENVIRONMENT.md) for detailed testing setup.
 
 ### AWS Services (Optional)
 
@@ -623,26 +697,96 @@ export LANGFUSE_HOST="https://cloud.langfuse.com"
 
 ## Testing
 
-The Context Engine includes comprehensive test coverage for all features, including unit tests, integration tests, and property-based tests. Understanding these tests is crucial for developers to grasp how each feature works and to make future enhancements.
+The Context Engine includes comprehensive test coverage for all features, including unit tests, integration tests, property-based tests, and end-to-end tests with real services. Understanding these tests is crucial for developers to grasp how each feature works and to make future enhancements.
 
-### Run All Tests
+### Test Types
+
+1. **Unit Tests**: Test individual components in isolation with mocks
+2. **Integration Tests**: Test component interactions with some mocks
+3. **Property-Based Tests**: Use Hypothesis to verify properties across random inputs
+4. **E2E Tests**: Test complete flows with real MongoDB, Redis, and LLM services
+
+### Quick Test Commands
+
 ```bash
+# Run all tests (unit + integration)
 pytest
-```
 
-### Run with Verbose Output
-```bash
+# Run with verbose output
 pytest -v
-```
 
-### Run Specific Test File
-```bash
+# Run specific test file
 pytest context_engine/tests/test_mcp_integration.py
+
+# Run with coverage report
+pytest --cov=context_engine --cov-report=html
+
+# Run only E2E tests (requires Docker services)
+pytest context_engine/tests/test_e2e_*.py -v
+
+# Run property tests with statistics
+pytest -v --hypothesis-show-statistics
 ```
 
-### Run with Coverage
+### E2E Testing with Real Services
+
+The project includes a comprehensive E2E test suite that uses **real services** (no mocks) to validate production-like scenarios.
+
+**Prerequisites for E2E Tests:**
+- Docker and Docker Compose installed
+- OpenAI API key (or AWS Bedrock credentials)
+- At least 2GB RAM available for Docker containers
+
+**Quick Start:**
 ```bash
-pytest --cov=context_engine --cov-report=html
+# 1. Start real services (MongoDB + Redis)
+docker-compose -f docker-compose.test.yml up -d
+
+# 2. Set API key
+export OPENAI_API_KEY="your-api-key-here"
+
+# 3. Run E2E tests
+pytest context_engine/tests/test_e2e_*.py -v
+
+# 4. Stop services when done
+docker-compose -f docker-compose.test.yml down
+```
+
+**What E2E Tests Validate:**
+- Complete request flow through all layers with real databases
+- Multi-turn conversations with actual Redis persistence
+- Real LLM API calls and response handling
+- MongoDB document persistence and retrieval
+- Streaming responses with real SSE protocol
+- Error handling with actual service failures
+- Cache behavior with real Redis operations
+- Memory compression with actual token counting
+- Performance metrics collection in Redis
+
+**E2E Test Documentation:**
+- Full guide: [context_engine/tests/E2E_TEST_README.md](context_engine/tests/E2E_TEST_README.md)
+- Environment setup: [E2E_TEST_ENVIRONMENT.md](E2E_TEST_ENVIRONMENT.md)
+- Test management script: `./scripts/test_env.sh`
+
+**Using the Test Management Script:**
+```bash
+# Start services and wait for health
+./scripts/test_env.sh start
+
+# Check service status
+./scripts/test_env.sh status
+
+# View logs
+./scripts/test_env.sh logs
+
+# Run tests
+./scripts/test_env.sh test
+
+# Stop services
+./scripts/test_env.sh stop
+
+# Clean up everything
+./scripts/test_env.sh clean
 ```
 
 ### Feature-Specific Testing Guide
@@ -1004,6 +1148,42 @@ pytest context_engine/tests/test_integration_error_handling.py -v
 - Performance under load
 - Error handling in production scenarios
 
+### Testing Dependencies
+
+The project includes several testing-specific dependencies added to `pyproject.toml`:
+
+**pytest-asyncio (>=0.21.0)**
+- Enables async/await support in pytest tests
+- Required for testing async FastAPI endpoints and async service methods
+- Automatically handles event loop management in tests
+
+**hypothesis (>=6.0.0)**
+- Property-based testing framework
+- Generates hundreds of random test cases automatically
+- Finds edge cases developers might miss
+- Provides minimal failing examples when properties are violated
+
+**pymongo (>=4.14.0)**
+- MongoDB Python driver
+- Required for E2E tests to verify data persistence in real MongoDB
+- Allows direct database queries to validate side effects
+- Used in test fixtures to clean up test data
+
+**redis (>=4.0.0)**
+- Redis Python client
+- Required for E2E tests to verify session memory in real Redis
+- Enables direct cache inspection and manipulation in tests
+- Used in test fixtures for data cleanup
+
+**Installation:**
+```bash
+# All testing dependencies are included in pyproject.toml
+uv sync
+
+# Or install individually
+uv pip install pytest-asyncio hypothesis pymongo redis
+```
+
 ### Property-Based Testing with Hypothesis
 
 The project uses [Hypothesis](https://hypothesis.readthedocs.io/) for property-based testing, which generates hundreds of test cases automatically to verify properties hold across a wide range of inputs.
@@ -1050,6 +1230,74 @@ pytest context_engine/tests/test_graceful_degradation_*.py -v
 pytest context_engine/tests/test_integration_*.py -v
 ```
 
+### Understanding Features Through Testing
+
+**For New Developers:** The best way to understand how each feature works is to read and run its tests. Each test demonstrates:
+- What the feature does
+- How to configure it
+- Expected inputs and outputs
+- Edge cases and error handling
+- Integration with other components
+
+**Learning Path:**
+1. **Start with unit tests** to understand individual components
+2. **Read property tests** to see what guarantees the system provides
+3. **Study integration tests** to see how components work together
+4. **Run E2E tests** to see complete production-like flows
+
+**Example: Learning About Semantic Caching**
+```bash
+# 1. Read the unit tests to understand basic behavior
+cat context_engine/tests/test_semantic_cache_unit.py
+
+# 2. Run the tests to see them in action
+pytest context_engine/tests/test_semantic_cache_unit.py -v -s
+
+# 3. Read property tests to understand guarantees
+cat context_engine/tests/test_semantic_cache_properties.py
+
+# 4. Run property tests to see random test generation
+pytest context_engine/tests/test_semantic_cache_properties.py -v --hypothesis-show-statistics
+
+# 5. Modify the code and see which tests fail
+# This teaches you what each test validates
+```
+
+**Example: Learning About Memory Compression**
+```bash
+# 1. Understand the compression algorithm
+cat context_engine/tests/test_intelligent_compressor_unit.py
+
+# 2. See entity extraction in action
+pytest context_engine/tests/test_intelligent_compressor_unit.py::test_entity_extraction -v -s
+
+# 3. Understand compression triggers
+pytest context_engine/tests/test_intelligent_compressor_unit.py::test_compression_trigger -v -s
+
+# 4. See property guarantees
+pytest context_engine/tests/test_intelligent_compressor_properties.py -v
+```
+
+**Example: Learning About E2E Flows**
+```bash
+# 1. Start real services
+docker-compose -f docker-compose.test.yml up -d
+
+# 2. Set API key
+export OPENAI_API_KEY="your-key"
+
+# 3. Run a simple E2E test with verbose output
+pytest context_engine/tests/test_e2e_request_flow.py::test_basic_request -v -s
+
+# 4. Inspect the database to see what was persisted
+docker exec -it context_engine_test_mongodb mongosh \
+  -u test_user -p test_password \
+  --eval "use context_engine_test; db.sessions.find().pretty()"
+
+# 5. Check Redis for session data
+docker exec -it context_engine_test_redis valkey-cli KEYS "*"
+```
+
 ### Test-Driven Development Workflow
 
 When adding new features or making enhancements:
@@ -1058,7 +1306,8 @@ When adding new features or making enhancements:
 2. **Write failing tests** for new functionality
 3. **Implement feature** to make tests pass
 4. **Add property tests** to verify correctness across input space
-5. **Run full test suite** to ensure no regressions
+5. **Add E2E tests** to validate with real services
+6. **Run full test suite** to ensure no regressions
 
 **Example workflow for adding a new cache type:**
 ```bash
@@ -1076,9 +1325,58 @@ pytest context_engine/tests/test_my_cache_unit.py -v
 # 6. Add property tests
 touch context_engine/tests/test_my_cache_properties.py
 
-# 7. Run full suite
+# 7. Add E2E tests with real Redis
+touch context_engine/tests/test_e2e_my_cache.py
+
+# 8. Run full suite
 pytest -v
 ```
+
+### Developer Onboarding Checklist
+
+**Day 1: Environment Setup**
+- [ ] Install Python 3.11+, uv, Docker
+- [ ] Clone repository and install dependencies: `uv sync`
+- [ ] Set up environment variables: `source set_env.sh`
+- [ ] Start Docker services: `docker-compose -f docker-compose.test.yml up -d`
+- [ ] Run basic tests: `pytest context_engine/tests/test_config_validation.py -v`
+
+**Day 2: Understanding Architecture**
+- [ ] Read [structure.md](.kiro/steering/structure.md) for project organization
+- [ ] Read [product.md](.kiro/steering/product.md) for product overview
+- [ ] Read [tech.md](.kiro/steering/tech.md) for tech stack details
+- [ ] Explore `context_engine/` directory structure
+- [ ] Review `context_engine/app.py` for FastAPI setup
+
+**Day 3: Learning Through Tests**
+- [ ] Run all unit tests: `pytest context_engine/tests/test_*_unit.py -v`
+- [ ] Read semantic cache tests to understand caching
+- [ ] Read memory compression tests to understand optimization
+- [ ] Run property tests to see random test generation
+- [ ] Study integration tests for component interactions
+
+**Day 4: E2E Testing**
+- [ ] Read [E2E_TEST_ENVIRONMENT.md](E2E_TEST_ENVIRONMENT.md)
+- [ ] Start Docker services and verify health
+- [ ] Run E2E request flow tests
+- [ ] Inspect MongoDB and Redis to see persisted data
+- [ ] Run streaming tests to understand SSE
+- [ ] Run error handling tests to see resilience
+
+**Day 5: Making Changes**
+- [ ] Pick a small feature or bug fix
+- [ ] Write failing tests first
+- [ ] Implement the change
+- [ ] Run tests until they pass
+- [ ] Add property tests if applicable
+- [ ] Run full test suite: `pytest -v`
+- [ ] Submit pull request with tests
+
+**Ongoing: Feature Deep Dives**
+- [ ] Study each feature's tests (see "Feature-Specific Testing Guide" above)
+- [ ] Modify code and observe which tests fail (teaches dependencies)
+- [ ] Add new test cases for edge cases you discover
+- [ ] Improve test coverage for areas you work on
 
 ## Configuration
 

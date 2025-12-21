@@ -100,28 +100,32 @@ class ParallelContextLoader:
 
         # Build result object
         return ParallelLoadResult(
-                                  business_summary=results.get("business_summaries") or [],
+                                  business_summary=results.get("business_summaries") or {},
                                   business_resources=results.get("business_resources") or [],
                                   load_times=load_times,
                                   errors=errors)
 
     # Create wrapped tasks with timeout and timing
-    async def execute_with_timeout(self, name: str, task):
-            start_time = asyncio.get_running_loop().time()
-            try:
-                result = await asyncio.wait_for(task, timeout=self.timeout)
-                elapsed = asyncio.get_running_loop().time() - start_time
-                return name, result, elapsed, None
-            except asyncio.TimeoutError:
-                task.cancel()
-                error_msg = f"{name} timed out after {self.timeout}s"
-                logger.warning(error_msg)
-                return name, None, self.timeout, error_msg
-            except Exception as e:
-                error_msg = f"{name} failed: {str(e)}"
-                logger.error(error_msg, exc_info=True)
-                elapsed = asyncio.get_running_loop().time() - start_time
-                return name, None, elapsed, error_msg
+    async def execute_with_timeout(self, name: str, coro):
+        loop = asyncio.get_running_loop()
+        start_time = loop.time()
+        task = asyncio.create_task(coro)  # ✅ convert coroutine → Task
+
+        try:
+            result = await asyncio.wait_for(task, timeout=self.timeout)
+            elapsed = loop.time() - start_time
+            return name, result, elapsed, None
+
+        except asyncio.TimeoutError:
+            task.cancel()  # ✅ now valid
+            logger.warning(f"{name} timed out after {self.timeout}s")
+            return name, None, self.timeout, f"{name} timed out after {self.timeout}s"
+
+        except Exception as e:
+            task.cancel()
+            elapsed = loop.time() - start_time
+            logger.error(f"{name} failed: {e}", exc_info=True)
+            return name, None, elapsed, f"{name} failed: {str(e)}"
 
 
     async def _load_business_summaries(self, business_id: str, data_type: str) -> Optional[Dict[str, str]]:
