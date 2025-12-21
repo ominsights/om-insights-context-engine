@@ -10,7 +10,6 @@ from context_engine.resources.resource_loader import ResourceLoader
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.parallel_context_loader import ParallelContextLoader
 from context_engine.fusion.smart_context_manager import SmartContextManager
-from context_engine.fusion.streaming_handler import StreamingResponseHandler
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
 from context_engine.service.context_engine_service import ContextEngineService
@@ -311,12 +310,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         max_tokens=config.performance.get('max_context_tokens', 4000),
     )
 
-    # Streaming Response Handler (for streaming LLM responses)
-    streaming_handler = providers.Singleton(
-        StreamingResponseHandler,
-        llm=mcp.llm,
-        chunk_size=config.caching.streaming.get('chunk_size', 50),
-    )
 
     # Final Context Engine Service
     context_engine_service = providers.Singleton(
@@ -330,7 +323,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         performance_metrics=performance_metrics,
         intelligent_compressor=intelligent_compressor,
         smart_context_manager=smart_context_manager,
-        streaming_handler=streaming_handler,
     )
 
     # Cache Interceptor (wraps ContextEngineService with caching)

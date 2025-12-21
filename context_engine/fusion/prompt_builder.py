@@ -85,9 +85,18 @@ class PromptBuilder:
             tool_result_messages = optimized.selected_tool_results
             mcp_context.resources = optimized.selected_resources
 
-            logger.info(f"Context optimized: {optimized.total_tokens} tokens, "
-                        f"{len(optimized.selected_messages)} messages, "
-                        f"{len(optimized.selected_tool_results)} tool results")
+            # Log optimization metrics for monitoring
+            metrics = optimized.get_metrics()
+            logger.info(
+                f"Context optimized: {optimized.total_tokens} tokens "
+                f"({metrics['budget_utilization_pct']} utilization), "
+                f"{len(optimized.selected_messages)} messages, "
+                f"{len(optimized.selected_tool_results)} tool results, "
+                f"{len(optimized.selected_resources)} resources. "
+                f"Dropped: {metrics['dropped_messages']} messages, "
+                f"{metrics['dropped_tool_results']} tool results, "
+                f"{metrics['dropped_resources']} resources"
+            )
 
         # Build the system prefix from MCP context to provide instructions and domain knowledge
         # This is separated from the message builder to allow for context-specific customization

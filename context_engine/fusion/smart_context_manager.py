@@ -27,6 +27,8 @@ class OptimizedContext:
         selected_resources: Resources selected for inclusion
         total_tokens: Total token count of selected context
         ranking_scores: Relevance scores for each selected element
+        budget_utilization: Percentage of token budget used (0.0 to 1.0)
+        dropped_elements: Count of elements dropped due to budget constraints
     """
     selected_messages: List[BaseMessage]
     selected_summaries: Optional[str]
@@ -34,6 +36,31 @@ class OptimizedContext:
     selected_resources: List[Dict[str, Any]]
     total_tokens: int
     ranking_scores: Dict[str, float]
+    budget_utilization: float = 0.0
+    dropped_elements: Dict[str, int] = None
+
+    def __post_init__(self):
+        """Initialize dropped_elements if not provided."""
+        if self.dropped_elements is None:
+            self.dropped_elements = {}
+
+    def get_metrics(self) -> Dict[str, Any]:
+        """
+        Get optimization metrics for monitoring and debugging.
+        
+        Returns:
+            Dictionary containing optimization metrics including token usage,
+            budget utilization, and counts of dropped elements.
+        """
+        return {"total_tokens": self.total_tokens, "budget_utilization": self.budget_utilization,
+            "budget_utilization_pct": f"{self.budget_utilization * 100:.1f}%",
+            "dropped_messages": self.dropped_elements.get("messages", 0),
+            "dropped_tool_results": self.dropped_elements.get("tool_results", 0),
+            "dropped_resources": self.dropped_elements.get("resources", 0),
+            "summary_truncated": self.dropped_elements.get("summary_truncated", False),
+            "selected_message_count": len(self.selected_messages),
+            "selected_tool_result_count": len(self.selected_tool_results),
+            "selected_resource_count": len(self.selected_resources), }
 
 
 class SmartContextManager:
@@ -82,6 +109,9 @@ class SmartContextManager:
         else:
             self.token_counter = self._count_tokens_tiktoken
 
+        # Token count cache for performance optimization
+        self._token_cache: Dict[str, int] = {}
+
     def _count_tokens_tiktoken(self, text: str) -> int:
         """
         Count tokens using tiktoken encoder.
@@ -98,7 +128,10 @@ class SmartContextManager:
 
     def _count_message_tokens(self, message: BaseMessage) -> int:
         """
-        Count tokens in a message including role overhead.
+        Count tokens in a message including role overhead with caching.
+        
+        Uses a cache to avoid recounting tokens for the same message content.
+        Different message types have different overhead costs.
         
         Args:
             message: Message to count tokens for
@@ -106,14 +139,32 @@ class SmartContextManager:
         Returns:
             Number of tokens including message formatting overhead
         """
+        # Create cache key from message content and type
+        content_str = str(message.content)
+        message_type = message.__class__.__name__
+        cache_key = f"{message_type}:{hash(content_str)}"
+
+        # Check cache first
+        if cache_key in self._token_cache:
+            return self._token_cache[cache_key]
+
         # Count content tokens
-        content_tokens = self.token_counter(str(message.content))
+        content_tokens = self.token_counter(content_str)
 
-        # Add overhead for message formatting (role, formatting tokens)
-        # Typical overhead is ~4 tokens per message for role and formatting
-        overhead = 4
+        # More accurate overhead based on message type
+        # Different message types have different formatting overhead
+        overhead_map = {"SystemMessage": 4, "HumanMessage": 4, "AIMessage": 4, "FunctionMessage": 7,
+            # Function calls have more overhead
+            "ToolMessage": 7,  # Tool messages have more overhead
+        }
+        overhead = overhead_map.get(message_type, 4)
 
-        return content_tokens + overhead
+        total_tokens = content_tokens + overhead
+
+        # Cache the result
+        self._token_cache[cache_key] = total_tokens
+
+        return total_tokens
 
     async def optimize_context(self, query: str, chat_history: List[BaseMessage], summaries: Optional[str],
                                tool_results: List[BaseMessage], resources: List[Dict[str, Any]]) -> OptimizedContext:
@@ -123,9 +174,9 @@ class SmartContextManager:
         Implements prioritization strategy:
         1. Always include recent messages (up to recent_message_count)
         2. Rank and include relevant historical messages
-        3. Include tool results (truncate if needed)
+        3. Include tool results (prioritize recent, truncate if needed)
         4. Include summaries if space permits
-        5. Include resources if space permits
+        5. Include resources (rank by relevance if reranker available)
         
         Args:
             query: Current user query for relevance ranking
@@ -137,9 +188,10 @@ class SmartContextManager:
         Returns:
             OptimizedContext with selected elements within token budget
         """
-        # Track token usage
+        # Track token usage and dropped elements
         used_tokens = 0
         ranking_scores = {}
+        dropped_elements = {"messages": 0, "tool_results": 0, "resources": 0, "summary_truncated": False}
 
         # Count query tokens (always included) with message overhead
         query_tokens = self.token_counter(query) + 4  # Add overhead for message formatting
@@ -161,6 +213,7 @@ class SmartContextManager:
             else:
                 logger.warning(
                     f"Cannot fit all recent messages within budget. Used: {used_tokens}, Needed: {msg_tokens}")
+                dropped_elements["messages"] += 1
                 break
 
         # Step 2: Rank and select relevant historical messages
@@ -175,23 +228,26 @@ class SmartContextManager:
                     used_tokens += msg_tokens
                     ranking_scores[f"historical_msg_{len(selected_messages)}"] = score
                 else:
-                    break
+                    dropped_elements["messages"] += 1
 
-        # Step 3: Include tool results (truncate if needed)
+        # Step 3: Include tool results (prioritize recent, truncate if needed)
         selected_tool_results = []
         if tool_results and used_tokens < self.max_tokens:
             available_tokens = self.max_tokens - used_tokens
-            selected_tool_results = self._truncate_tool_results(tool_results, available_tokens)
+            selected_tool_results, dropped_count = self._prioritize_tool_results(tool_results, available_tokens)
+            dropped_elements["tool_results"] = dropped_count
+
             # Count actual tokens used by selected tool results
             tool_results_tokens = sum(self._count_message_tokens(result) for result in selected_tool_results)
             # Ensure we don't exceed budget (safety check)
             if used_tokens + tool_results_tokens <= self.max_tokens:
                 used_tokens += tool_results_tokens
                 for i in range(len(selected_tool_results)):
-                    ranking_scores[f"tool_result_{i + 1}"] = 0.9
+                    ranking_scores[f"tool_result_{i + 1}"] = 0.9 - (i * 0.05)  # Decay score for older results
             else:
                 # If truncation wasn't perfect, remove tool results
                 logger.warning(f"Tool results truncation exceeded budget, skipping tool results")
+                dropped_elements["tool_results"] = len(tool_results)
                 selected_tool_results = []
 
         # Step 4: Include summaries if space permits
@@ -213,11 +269,14 @@ class SmartContextManager:
                         selected_summaries = truncated_summary
                         used_tokens += truncated_tokens
                         ranking_scores["summaries_truncated"] = 0.6
+                        dropped_elements["summary_truncated"] = True
 
-        # Step 5: Include resources if space permits
+        # Step 5: Include resources (rank by relevance if reranker available)
         selected_resources = []
         if resources and used_tokens < self.max_tokens:
-            for resource in resources:
+            ranked_resources = self._rank_resources(query, resources)
+
+            for resource, score in ranked_resources:
                 resource_text = str(resource.get("content", ""))
                 # Add overhead for resource formatting (similar to messages)
                 resource_tokens = self.token_counter(resource_text) + 2
@@ -225,17 +284,148 @@ class SmartContextManager:
                 if used_tokens + resource_tokens <= self.max_tokens:
                     selected_resources.append(resource)
                     used_tokens += resource_tokens
-                    ranking_scores[f"resource_{len(selected_resources)}"] = 0.5
+                    ranking_scores[f"resource_{len(selected_resources)}"] = score
                 else:
-                    break
+                    dropped_elements["resources"] += 1
 
-        logger.info(f"Context optimization complete. Used {used_tokens}/{self.max_tokens} tokens")
+        # Calculate budget utilization
+        budget_utilization = used_tokens / self.max_tokens if self.max_tokens > 0 else 0.0
+
+        logger.info(f"Context optimization complete. Used {used_tokens}/{self.max_tokens} tokens "
+                    f"({budget_utilization * 100:.1f}% utilization). "
+                    f"Dropped: {dropped_elements['messages']} messages, "
+                    f"{dropped_elements['tool_results']} tool results, "
+                    f"{dropped_elements['resources']} resources")
 
         return OptimizedContext(selected_messages=selected_messages, selected_summaries=selected_summaries,
-                                selected_tool_results=selected_tool_results, selected_resources=selected_resources,
-                                total_tokens=used_tokens, ranking_scores=ranking_scores)
+            selected_tool_results=selected_tool_results, selected_resources=selected_resources,
+            total_tokens=used_tokens, ranking_scores=ranking_scores, budget_utilization=budget_utilization,
+            dropped_elements=dropped_elements)
 
-    def _rank_messages(self, query: str, messages: List[BaseMessage]) -> List[Tuple[BaseMessage, float]]:
+    def _rank_resources(self, query: str, resources: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], float]]:
+        """
+        Rank resources by relevance to current query.
+        
+        If a reranker is available, uses it for semantic relevance scoring based on
+        resource names and summaries. Otherwise, uses original order as relevance proxy.
+        
+        Args:
+            query: Current user query
+            resources: List of resource dictionaries
+            
+        Returns:
+            List of (resource, score) tuples sorted by relevance (highest first)
+        """
+        if not resources:
+            return []
+
+        if self.reranker:
+            # Use reranker for semantic relevance
+            try:
+                # Create searchable text from resource name and content preview
+                resource_texts = []
+                for resource in resources:
+                    name = resource.get("name", "")
+                    content = str(resource.get("content", ""))
+                    # Use name + first 200 chars of content for ranking
+                    preview = f"{name}: {content[:200]}"
+                    resource_texts.append(preview)
+
+                scores = self.reranker.rerank(query, resource_texts)
+
+                # Combine resources with scores
+                ranked = list(zip(resources, scores))
+                ranked.sort(key=lambda x: x[1], reverse=True)
+                return ranked
+            except Exception as e:
+                logger.warning(f"Resource reranker failed, using original order: {e}")
+
+        # Fallback: Use original order with decreasing scores
+        ranked = []
+        for i, resource in enumerate(resources):
+            # Score from 0.5 to 0.3 based on position
+            score = 0.5 - (0.2 * (i / max(len(resources), 1)))
+            ranked.append((resource, score))
+
+        return ranked
+
+    def _prioritize_tool_results(self, tool_results: List[BaseMessage], max_tokens: int) -> Tuple[
+        List[BaseMessage], int]:
+        """
+        Prioritize and truncate tool results to fit token budget.
+        
+        Strategy:
+        1. Most recent tool results are prioritized (usually most relevant)
+        2. Keep recent results in full if possible
+        3. Truncate older results if needed
+        4. Track how many results were dropped
+        
+        Args:
+            tool_results: List of tool result messages
+            max_tokens: Maximum tokens available for tool results
+            
+        Returns:
+            Tuple of (selected tool results, count of dropped results)
+        """
+        if not tool_results:
+            return [], 0
+
+        # Calculate total tokens needed
+        total_tokens = sum(self._count_message_tokens(msg) for msg in tool_results)
+
+        # If all results fit, return them as-is
+        if total_tokens <= max_tokens:
+            return tool_results, 0
+
+        # Otherwise, prioritize recent results
+        selected = []
+        remaining_tokens = max_tokens
+        dropped_count = 0
+
+        # Process in reverse (newest first) to prioritize recent results
+        for result in reversed(tool_results):
+            result_tokens = self._count_message_tokens(result)
+
+            if result_tokens <= remaining_tokens:
+                # Result fits, include as-is
+                selected.insert(0, result)  # Maintain chronological order
+                remaining_tokens -= result_tokens
+            elif remaining_tokens > 100:  # Truncate if we have meaningful space
+                # Truncate this result and stop
+                truncated_content = self._truncate_text(str(result.content), remaining_tokens)
+                truncated_msg = self._create_message_from_type(result, truncated_content)
+                selected.insert(0, truncated_msg)
+                dropped_count += 1
+                break  # Stop after first truncation
+            else:
+                # No more space, count as dropped
+                dropped_count += 1
+
+        # Count remaining unprocessed results as dropped
+        dropped_count += len(tool_results) - len(selected) - (1 if dropped_count > 0 else 0)
+
+        return selected, dropped_count
+
+    def _create_message_from_type(self, original: BaseMessage, content: str) -> BaseMessage:
+        """
+        Create a new message of the same type as the original with new content.
+        
+        Args:
+            original: Original message to copy type from
+            content: New content for the message
+            
+        Returns:
+            New message with same type but different content
+        """
+        if isinstance(original, HumanMessage):
+            return HumanMessage(content=content)
+        elif isinstance(original, AIMessage):
+            return AIMessage(content=content)
+        elif isinstance(original, SystemMessage):
+            return SystemMessage(content=content)
+        else:
+            # Default to AIMessage for unknown types
+            return AIMessage(content=content)
         """
         Rank messages by relevance to current query.
         

@@ -9,7 +9,6 @@ from langchain_core.messages import HumanMessage
 
 from context_engine.client.mcp.client import MCPClient
 from context_engine.fusion.prompt_builder import PromptBuilder
-from context_engine.fusion.streaming_handler import StreamingResponseHandler
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.memory_coordinator import MemoryCoordinator
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
@@ -40,8 +39,6 @@ class ContextEngineService:
 
     def __init__(self, mcp_client: MCPClient, prompt_builder: PromptBuilder, session_memory_store: SessionMemoryStore,
                  summary_store: BusinessSummaryStore, llm_model: BaseLanguageModel, parallel_loader=None,
-                 # Optional parallel loader for enhanced performance
-                 streaming_handler: Optional[StreamingResponseHandler] = None,  # Optional streaming handler
                  performance_metrics=None,  # Optional performance metrics collector
                  intelligent_compressor=None,  # Optional intelligent memory compressor
                  smart_context_manager=None,  # Optional smart context manager
@@ -68,7 +65,6 @@ class ContextEngineService:
         self.summary_store = summary_store
         self.llm_model = llm_model
         self.parallel_loader = parallel_loader
-        self.streaming_handler = streaming_handler or StreamingResponseHandler(llm_model)
         self.performance_metrics = performance_metrics
         self.intelligent_compressor = intelligent_compressor
         self.smart_context_manager = smart_context_manager
