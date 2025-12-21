@@ -13,7 +13,6 @@ from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.fusion.streaming_handler import StreamingResponseHandler
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
-from context_engine.memory.adaptive_memory_strategy import AdaptiveMemoryStrategy
 from context_engine.service.context_engine_service import ContextEngineService
 from context_engine.config.validator import ConfigValidator
 from context_engine.exceptions.configuration import ConfigurationError
@@ -317,18 +316,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         StreamingResponseHandler,
         llm=mcp.llm,
         chunk_size=config.caching.streaming.get('chunk_size', 50),
-    )
-
-    # Adaptive Memory Strategy (for dynamic memory store selection)
-    adaptive_memory_strategy = providers.Singleton(
-        AdaptiveMemoryStrategy,
-        redis_store=session_memory_store,
-        inmemory_store=providers.Singleton(
-            InMemorySessionMemoryStore,
-            ttl_seconds=3600,
-            max_messages=40
-        ),
-        turn_threshold=config.caching.adaptive_memory.get('turn_threshold', 5),
     )
 
     # Final Context Engine Service

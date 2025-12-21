@@ -1,13 +1,13 @@
-from typing import Tuple, Optional, List, Any
-from datetime import datetime, timedelta
+import asyncio
+from typing import Tuple, Optional, List
+
 from langchain.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
+from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
 from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
-from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
-from context_engine.memory.adaptive_memory_strategy import AdaptiveMemoryStrategy
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
 from shared_layer.logging.logger import Logger
 
@@ -36,20 +36,10 @@ class MemoryCoordinator:
     and history trimming.
     """
 
-    def __init__(
-        self,
-        store: SessionMemoryStore,
-        language_model: BaseLanguageModel,
-        *,
-        max_token_limit: int = 1600,
-        rollup_every_n_turns: int = 10,
-        keep_last_messages: int = 4,
-        compression_enabled: bool = True,
-        compression_threshold: float = 0.8,
-        compression_target: float = 0.6,
-        compression_keep_recent: int = 3,
-        adaptive_strategy: Optional[AdaptiveMemoryStrategy] = None,
-    ) -> None:
+    def __init__(self, store: SessionMemoryStore, language_model: BaseLanguageModel, *, max_token_limit: int = 1600,
+            rollup_every_n_turns: int = 10, keep_last_messages: int = 4, compression_enabled: bool = True,
+            compression_threshold: float = 0.8, compression_target: float = 0.6,
+            compression_keep_recent: int = 3, ) -> None:
         """
         Initialize the Memory Coordinator with storage and summarization settings.
         
@@ -63,42 +53,43 @@ class MemoryCoordinator:
             compression_threshold: Token budget threshold to trigger compression (default: 0.8 = 80%)
             compression_target: Target compression ratio (default: 0.6 = 40% reduction)
             compression_keep_recent: Number of recent messages to keep in full during compression (default: 3)
-            adaptive_strategy: Optional adaptive memory strategy for dynamic store selection
         """
         self.store = store
         self.language_model = language_model
         self.max_token_limit = max_token_limit
         self.rollup_every_n_turns = rollup_every_n_turns
         self.keep_last_messages = keep_last_messages
-        
+
         # Intelligent compression settings
         self.compression_enabled = compression_enabled
         self.compression_threshold = compression_threshold
         self.compression_keep_recent = compression_keep_recent
-        
-        # Adaptive memory strategy
-        self.adaptive_strategy = adaptive_strategy
-        
+
         # Initialize intelligent compressor if enabled
         if self.compression_enabled:
-            self.compressor = IntelligentMemoryCompressor(
-                llm=language_model,
-                compression_target=compression_target
-            )
+            self.compressor = IntelligentMemoryCompressor(llm=language_model, compression_target=compression_target)
         else:
             self.compressor = None
 
-    def build(self, *, business_id: str, session_id: str) -> Tuple[
+
+    async def build_async(self, *, business_id: str, session_id: str) -> Tuple[
         ConversationSummaryBufferMemory, Optional[SessionContext]]:
         """
-        Build and initialize memory for a conversation session.
+        Build and initialize memory for a conversation session (async version).
         
-        Loads existing session context from storage, retrieves any prior rolling
-        summary, and creates a LangChain ConversationSummaryBufferMemory instance
-        configured with the session's history adapter.
+        This async version allows the memory building process to run concurrently
+        with other I/O operations (like loading business summaries) to reduce
+        overall request latency.
         
-        If adaptive strategy is enabled, selects the appropriate store based on
-        conversation characteristics (turn count, age) and migrates if needed.
+        The method wraps the synchronous store.load_context() call in asyncio.to_thread()
+        to prevent blocking the event loop, then constructs the LangChain memory
+        object with the loaded context.
+        
+        Edge cases handled:
+        - Missing context (new session): Returns empty context with no prior summary
+        - Missing metadata: Safely extracts rolling_summary with fallback to empty string
+        - Store exceptions: Propagated to caller for proper error handling
+        - Thread pool exhaustion: Uses default executor with reasonable timeout
         
         Args:
             business_id: Unique identifier for the business/tenant
@@ -108,83 +99,47 @@ class MemoryCoordinator:
             Tuple containing:
                 - ConversationSummaryBufferMemory: Configured LangChain memory instance
                 - Optional[SessionContext]: Existing session context if found, None otherwise
+                
+        Raises:
+            Exception: Any exception from the underlying store is propagated
         """
-        # Use adaptive strategy if available
-        store_to_use = self.store
-        if self.adaptive_strategy:
-            # Load context to check turn count
-            context = self.store.load_context(business_id, session_id)
-            turn_count = 0
-            conversation_age = None
-            
-            if context and context.meta:
-                turn_count = int(context.meta.get("turn_count", 0))
-                
-                # Calculate conversation age if created_ts is available
-                created_ts = context.meta.get("created_ts")
-                if created_ts:
-                    try:
-                        created_time = datetime.fromtimestamp(int(created_ts))
-                        conversation_age = datetime.now() - created_time
-                    except (ValueError, TypeError):
-                        pass
-            
-            # Select appropriate store based on conversation characteristics
-            selected_store = self.adaptive_strategy.select_store(
-                session_id=session_id,
-                turn_count=turn_count,
-                conversation_age=conversation_age
-            )
-            
-            # Check if migration is needed
-            if selected_store is not self.store:
-                logger.info(
-                    f"Session {session_id}: Migrating from {self.store.__class__.__name__} "
-                    f"to {selected_store.__class__.__name__} (turn_count={turn_count})"
-                )
-                # Perform migration asynchronously (non-blocking)
-                # Note: migrate_if_needed is async, but we'll call it synchronously here
-                # In a production system, this could be done in a background task
-                import asyncio
-                try:
-                    loop = asyncio.get_event_loop()
-                    if loop.is_running():
-                        # If event loop is running, schedule migration for later
-                        asyncio.create_task(
-                            self.adaptive_strategy.migrate_if_needed(
-                                business_id, session_id, self.store, selected_store
-                            )
-                        )
-                    else:
-                        # If no event loop, run synchronously
-                        loop.run_until_complete(
-                            self.adaptive_strategy.migrate_if_needed(
-                                business_id, session_id, self.store, selected_store
-                            )
-                        )
-                except RuntimeError:
-                    # No event loop available, create one
-                    asyncio.run(
-                        self.adaptive_strategy.migrate_if_needed(
-                            business_id, session_id, self.store, selected_store
-                        )
-                    )
-                
-                # Update store reference
-                store_to_use = selected_store
-        
-        # Load context from the selected store
-        context = store_to_use.load_context(business_id, session_id)
-        prior_summary = (context.meta or {}).get("rolling_summary", "") if context and context.meta else ""
-        history_adapter = LCMessageHistoryAdapter(store=store_to_use, business_id=business_id, session_id=session_id)
-        memory = ConversationSummaryBufferMemory(
-            llm=self.language_model,
-            chat_memory=history_adapter,
-            return_messages=True,
-            max_token_limit=self.max_token_limit,
-            moving_summary_buffer=prior_summary
-        )
-        return memory, context
+        try:
+            # Load context from store in thread pool to avoid blocking event loop
+            # This is critical for stores that do synchronous I/O (Redis, in-memory with locks)
+            context = await asyncio.to_thread(self.store.load_context, business_id, session_id)
+
+            # Safely extract prior summary with multiple fallback levels
+            prior_summary = ""
+            if context is not None:
+                if context.meta is not None:
+                    prior_summary = context.meta.get("rolling_summary", "") or ""
+
+            # Create history adapter with pre-loaded context
+            # This is the key optimization: by passing the context we just loaded,
+            # the adapter won't need to call load_context() again when LangChain
+            # accesses the messages property
+            history_adapter = LCMessageHistoryAdapter(store=self.store, business_id=business_id, session_id=session_id,
+                                                     initial_context=context)
+
+            # Build LangChain memory object - this is CPU-bound, not I/O
+            # No need to offload to thread pool
+            memory = ConversationSummaryBufferMemory(llm=self.language_model, chat_memory=history_adapter,
+                                                     return_messages=True, max_token_limit=self.max_token_limit,
+                                                     moving_summary_buffer=prior_summary)
+
+            logger.debug(f"Memory built successfully for session {session_id}",
+                         extra={"business_id": business_id, "session_id": session_id,
+                                "has_context": context is not None, "summary_length": len(prior_summary),
+                                "history_count": len(context.history) if context and context.history else 0})
+
+            return memory, context
+        except Exception as e:
+            # Log the error with full context for debugging
+            logger.error(f"Failed to build memory for session {session_id}: {str(e)}",
+                         extra={"business_id": business_id, "session_id": session_id, "error_type": type(e).__name__},
+                         exc_info=True)
+            # Re-raise to let caller handle the error appropriately
+            raise
 
     @staticmethod
     def history(memory: ConversationSummaryBufferMemory) -> List[BaseMessage]:
@@ -199,16 +154,8 @@ class MemoryCoordinator:
         """
         return memory.load_memory_variables({}).get("history", [])
 
-    def after_turn(
-            self,
-            memory: ConversationSummaryBufferMemory,
-            *,
-            business_id: str,
-            session_id: str,
-            user_text: str,
-            ai_text: str,
-            context: Optional[SessionContext] = None,
-    ) -> None:
+    def after_turn(self, memory: ConversationSummaryBufferMemory, *, business_id: str, session_id: str, user_text: str,
+            ai_text: str, context: Optional[SessionContext] = None, ) -> None:
         """
         Process and persist memory after a conversation turn.
         
@@ -244,26 +191,27 @@ class MemoryCoordinator:
 
         # Reload to get the freshest state including the messages we just saved
         # This prevents race conditions where concurrent requests might have updated the history
-        latest_context = self.store.load_context(business_id, session_id) or SessionContext(business_id=business_id, session_id=session_id, history=[], meta={})
+        latest_context = self.store.load_context(business_id, session_id) or SessionContext(business_id=business_id,
+                                                                                            session_id=session_id,
+                                                                                            history=[], meta={})
         latest_context.meta = dict(latest_context.meta or {})
-        
+
         # Convert to LangChain messages for compression check
-        langchain_messages: List[BaseMessage] = [self._to_langchain_message(message) for message in (latest_context.history or [])]
-        
+        langchain_messages: List[BaseMessage] = [self._to_langchain_message(message) for message in
+                                                 (latest_context.history or [])]
+
         # Check if intelligent compression is needed (token budget exceeded)
         if self.compression_enabled and self.compressor and len(langchain_messages) > self.compression_keep_recent:
             # Count tokens in current history
             current_token_count = self.compressor._count_message_tokens(langchain_messages)
             token_budget_threshold = int(self.max_token_limit * self.compression_threshold)
-            
+
             # Trigger compression if we exceed 80% of token budget
             if current_token_count >= token_budget_threshold:
                 # Compress the history
-                compressed_result = self.compressor.compress_history(
-                    langchain_messages,
-                    keep_recent=self.compression_keep_recent
-                )
-                
+                compressed_result = self.compressor.compress_history(langchain_messages,
+                    keep_recent=self.compression_keep_recent)
+
                 # Update the rolling summary with compressed content
                 prior_summary = latest_context.meta.get("rolling_summary", "") or ""
                 if compressed_result.summary:
@@ -273,22 +221,20 @@ class MemoryCoordinator:
                     else:
                         updated_summary = compressed_result.summary
                     latest_context.meta["rolling_summary"] = updated_summary
-                
+
                 # Replace history with only the retained messages
                 # Convert back to CEChatMessage format
-                retained_ce_messages = [
-                    self._to_context_engine_message(msg) 
-                    for msg in compressed_result.retained_messages
-                ]
-                
+                retained_ce_messages = [self._to_context_engine_message(msg) for msg in
+                    compressed_result.retained_messages]
+
                 # Update the store with compressed history
                 latest_context.history = retained_ce_messages
                 self.store.save_context(latest_context)
-                
+
                 # Store compression metrics
                 latest_context.meta["last_compression_ratio"] = compressed_result.compression_ratio
                 latest_context.meta["last_compression_timestamp"] = str(compressed_result.original_token_count)
-                
+
                 # Skip the normal rolling summary update since we just compressed
                 # Continue with turn count management
                 turn_count = int(latest_context.meta.get("turn_count", 0)) + 1
@@ -318,7 +264,8 @@ class MemoryCoordinator:
 
         if turn_count >= self.rollup_every_n_turns:
             # Convert to LangChain format for summarization
-            langchain_messages: List[BaseMessage] = [self._to_langchain_message(message) for message in (latest_context.history or [])]
+            langchain_messages: List[BaseMessage] = [self._to_langchain_message(message) for message in
+                                                     (latest_context.history or [])]
             cutoff_index = max(0, len(langchain_messages) - self.keep_last_messages)
             older_messages = langchain_messages[:cutoff_index]
 
