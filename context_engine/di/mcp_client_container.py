@@ -42,8 +42,17 @@ class MCPClientContainer(containers.DeclarativeContainer):
     tool_cache = providers.Dependency()
 
     # --- Tool loader / selector / executor ---
-    tool_loader   = providers.Singleton(MCPToolLoader, transport=transport)
-    tool_selector = providers.Singleton(LLMToolSelector, language_model=llm)
+    tool_loader = providers.Singleton(MCPToolLoader, transport=transport)
+    
+    # Enhanced tool selector with conversation context awareness
+    # Configurable parameters for context window and summary inclusion
+    tool_selector = providers.Singleton(
+        LLMToolSelector,
+        language_model=llm,
+        max_history_messages=config.tool_selection.get('max_history_messages', 6),
+        include_summary=config.tool_selection.get('include_summary', True)
+    )
+    
     tool_executor = providers.Singleton(DefaultToolExecutor, tool_cache=tool_cache)
 
 

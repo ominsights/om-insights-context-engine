@@ -62,6 +62,9 @@ class MCPClient:
         and post-processing results. It wraps the async implementation for
         synchronous callers.
         
+        Note: This creates a new event loop with asyncio.run(), which blocks.
+        For async contexts, use run_tools_async() instead for better performance.
+        
         Args:
             mcp_context: Context object containing request, session info, and resources
             
@@ -73,6 +76,26 @@ class MCPClient:
                 - debug_logs: Optional debug information if errors occurred
         """
         return asyncio.run(self._run_tools_async(mcp_context))
+
+    async def run_tools_async(self, mcp_context) -> ToolStageResult:
+        """
+        Asynchronous entry point for running the complete MCP tool stage.
+        
+        This is the preferred method for async contexts (like FastAPI handlers)
+        as it doesn't block the event loop. It delegates to the internal
+        _run_tools_async implementation.
+        
+        Args:
+            mcp_context: Context object containing request, session info, and resources
+            
+        Returns:
+            ToolStageResult containing:
+                - selection_message: LLM's tool selection reasoning
+                - tool_calls: List of tools that were called
+                - tool_result_messages: Results from tool execution
+                - debug_logs: Optional debug information if errors occurred
+        """
+        return await self._run_tools_async(mcp_context)
 
     async def _run_tools_async(self, mcp_context) -> ToolStageResult:
         """
@@ -113,11 +136,18 @@ class MCPClient:
                 # This is done dynamically to support hot-reloading of tool definitions
                 tools = await self.tool_loader.load()
 
+                # Extract conversation context from mcp_context for context-aware tool selection
+                # This enables the LLM to understand follow-up questions and maintain continuity
+                conversation_history = getattr(mcp_context, "history", None) or []
+                conversation_summary = getattr(mcp_context, "summary_memory", None) or ""
+
                 # Use LLM to intelligently select which tools to call based on the query
-                # This avoids hardcoded tool routing logic and enables natural language tool discovery
-                #TODO: Add businessId and business_type as context variables in kwargs
+                # Now enhanced with conversation context for better accuracy on follow-up questions
                 selection = await self.tool_selector.select_tool(
-                    mcp_context.request.query, tools,
+                    mcp_context.request.query, 
+                    tools,
+                    conversation_history=conversation_history,  # NEW: Pass conversation history
+                    conversation_summary=conversation_summary,  # NEW: Pass conversation summary
                     config=getattr(mcp_context, "langchain_config", None),
                     business_id=mcp_context.request.business_id,
                     session_id=mcp_context.session_id,

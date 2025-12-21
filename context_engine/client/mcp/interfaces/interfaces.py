@@ -17,18 +17,6 @@ class ToolSelector(Protocol):
 class ToolExecutor(Protocol):
     async def execute(self, calls: List[Dict[str, Any]], tools: List[BaseTool], **kwargs) -> List[BaseMessage]: ...
 
-class MessageBuilder(Protocol):
-    def build_system_prefix(self, mcp_context) -> List[BaseMessage]: ...
-    def assemble_final(
-        self,
-        system_prefix: List[BaseMessage],
-        chat_history: List[BaseMessage],
-        current_user_turn: BaseMessage,
-        tool_selection_msg: Optional[BaseMessage],
-        tool_result_msgs: List[BaseMessage],
-        summary_memory: str
-    ) -> List[BaseMessage]: ...
-
 class PostProcessor(Protocol):
     def process_tool_messages(self, messages: List[BaseMessage]) -> List[BaseMessage]: ...
 

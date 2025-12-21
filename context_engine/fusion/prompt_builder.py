@@ -3,9 +3,8 @@ from typing import List, Optional
 from langchain_core.messages import BaseMessage, HumanMessage
 import logging
 
-from context_engine.client.mcp.message_builder import DefaultMessageBuilder
+from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.smart_context_manager import SmartContextManager
-
 
 from typing import Any
 
@@ -28,11 +27,8 @@ class PromptBuilder:
     MCP transport operations or LLM invocation.
     """
 
-    def __init__(
-        self,
-        message_builder: DefaultMessageBuilder,
-        context_manager: Optional[SmartContextManager] = None
-    ) -> None:
+    def __init__(self, message_builder: DefaultMessageBuilder,
+            context_manager: Optional[SmartContextManager] = None) -> None:
         """
         Initialize the Prompt Builder with a message builder component.
         
@@ -44,15 +40,9 @@ class PromptBuilder:
         self.message_builder = message_builder
         self.context_manager = context_manager
 
-    async def synthesize(
-        self,
-        mcp_context: Any,
-        *,
-        chat_history: List[BaseMessage],
-        selection_message: Optional[BaseMessage],
-        tool_result_messages: List[BaseMessage],
-        summary_memory: str,
-    ) -> List[BaseMessage]:
+    async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
+            selection_message: Optional[BaseMessage], tool_result_messages: List[BaseMessage], summary_memory: str, ) -> \
+    List[BaseMessage]:
         """
         Synthesize the complete message sequence for LLM invocation.
         
@@ -83,41 +73,30 @@ class PromptBuilder:
         # Optimize context if context manager is available
         if self.context_manager:
             logger.info("Optimizing context with SmartContextManager")
-            
+
             # Optimize context to fit within token budget
-            optimized = await self.context_manager.optimize_context(
-                query=mcp_context.request.query,
-                chat_history=chat_history,
-                summaries=summary_memory,
-                tool_results=tool_result_messages,
-                resources=mcp_context.resources
-            )
-            
+            optimized = await self.context_manager.optimize_context(query=mcp_context.request.query,
+                chat_history=chat_history, summaries=summary_memory, tool_results=tool_result_messages,
+                resources=mcp_context.resources)
+
             # Use optimized context
             chat_history = optimized.selected_messages
             summary_memory = optimized.selected_summaries or ""
             tool_result_messages = optimized.selected_tool_results
             mcp_context.resources = optimized.selected_resources
-            
-            logger.info(
-                f"Context optimized: {optimized.total_tokens} tokens, "
-                f"{len(optimized.selected_messages)} messages, "
-                f"{len(optimized.selected_tool_results)} tool results"
-            )
-        
+
+            logger.info(f"Context optimized: {optimized.total_tokens} tokens, "
+                        f"{len(optimized.selected_messages)} messages, "
+                        f"{len(optimized.selected_tool_results)} tool results")
+
         # Build the system prefix from MCP context to provide instructions and domain knowledge
         # This is separated from the message builder to allow for context-specific customization
         system_prefix = self.message_builder.build_system_prefix(mcp_context)
-        
+
         # Delegate to message builder for final assembly to maintain separation of concerns
         # The message builder handles the complex ordering logic and ensures proper message formatting
         # This allows for easy modification of prompt structure without changing synthesis logic
-        messages = self.message_builder.assemble_final(
-            system_prefix=system_prefix,
-            chat_history=chat_history,
-            current_user_turn=HumanMessage(content=mcp_context.request.query),
-            tool_selection_message=selection_message,
-            tool_result_messages=tool_result_messages,
-            summary_memory=summary_memory,
-        )
+        messages = self.message_builder.assemble_final(system_prefix=system_prefix, chat_history=chat_history,
+            current_user_turn=HumanMessage(content=mcp_context.request.query), tool_selection_message=selection_message,
+            tool_result_messages=tool_result_messages, summary_memory=summary_memory, )
         return messages

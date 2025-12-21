@@ -120,8 +120,7 @@ class ContextEngineService:
             parallel_task = self.parallel_loader.load_all(business_id=request.business_id,
                                                           session_id=request.session_id,
                                                           data_type=getattr(request, 'data_type', 'default'))
-            memory_task = memory_coordinator.build_async(business_id=request.business_id,
-                                                         session_id=request.session_id)
+            memory_task = memory_coordinator.build_async(business_id=request.business_id, session_id=request.session_id)
 
             # Wait for both to complete
             parallel_result, (langchain_summary_memory, context) = await asyncio.gather(parallel_task, memory_task,
@@ -134,7 +133,7 @@ class ContextEngineService:
         except Exception as e:
             # Fallback to synchronous loading on any error
             logger.warning(f"[{trace_id}] Parallel loading failed, falling back to synchronous: {str(e)}",
-                extra={**log_context, "error_type": type(e).__name__}, exc_info=True)
+                           extra={**log_context, "error_type": type(e).__name__}, exc_info=True)
 
         # Record memory load time
         stage_timings["memory_load_time"] = time.time() - memory_load_start
@@ -151,19 +150,20 @@ class ContextEngineService:
         mcp_context = MCPContext(request=request, session_id=request.session_id,
                                  conversation_id=request.conversation_id,
                                  history=[m for m in langchain_summary_memory.chat_memory.messages if
-                                          isinstance(m, HumanMessage)], # memory supplies history downstream
+                                          isinstance(m, HumanMessage)],  # memory supplies history downstream
                                  summary_memory=langchain_summary_memory.moving_summary_buffer)
 
         logger.info(f"[{trace_id}] MCP context assembled",
                     extra={**log_context, "stage": "context_assembled", "resource_count": len(mcp_context.resources), })
 
-        # MCP tool stage (MCP-only)
+        # MCP tool stage (context-aware tool selection and execution)
         logger.info(f"[{trace_id}] Executing MCP tool selection and execution",
                     extra={**log_context, "stage": "tool_execution_start"})
 
         # Track tool execution time
         tool_exec_start = time.time()
-        tool_stage = self.mcp_client.run_tools(mcp_context)
+        # Use async method to avoid blocking the event loop
+        tool_stage = await self.mcp_client.run_tools_async(mcp_context)
         stage_timings["tool_execution_time"] = time.time() - tool_exec_start
 
         logger.info(f"[{trace_id}] MCP tool execution completed",
@@ -173,17 +173,15 @@ class ContextEngineService:
                             tool_stage.tool_result_messages) if tool_stage.tool_result_messages else 0, })
 
         logger.info(f"[{trace_id}] Building LLM prompt", extra={**log_context, "stage": "prompt_building"})
-        # Import asyncio for running async synthesize method
-        import asyncio
+
         # Track context optimization time (prompt building)
         context_opt_start = time.time()
 
-        # Run the async synthesize method
-        messages = asyncio.run(
-            self.prompt_builder.synthesize(mcp_context, chat_history=langchain_summary_memory.chat_memory.messages,
-                                           selection_message=tool_stage.selection_message,
-                                           tool_result_messages=tool_stage.tool_result_messages,
-                                           summary_memory=langchain_summary_memory.moving_summary_buffer))
+        # Use await instead of asyncio.run() to avoid blocking the event loop
+        messages = await self.prompt_builder.synthesize(mcp_context,
+            chat_history=langchain_summary_memory.chat_memory.messages, selection_message=tool_stage.selection_message,
+            tool_result_messages=tool_stage.tool_result_messages,
+            summary_memory=langchain_summary_memory.moving_summary_buffer)
 
         stage_timings["context_optimization_time"] = time.time() - context_opt_start
 
@@ -193,7 +191,12 @@ class ContextEngineService:
 
         # Track LLM invocation time
         llm_start = time.time()
-        final_resp = self.llm_model.invoke(messages, config=getattr(mcp_context, "langchain_config", None), )
+
+        # Use asyncio.to_thread to avoid blocking the event loop during LLM API call
+        # This is critical as LLM invocations can take 1-5 seconds
+        final_resp = await asyncio.to_thread(self.llm_model.invoke, messages,
+            config=getattr(mcp_context, "langchain_config", None))
+
         stage_timings["llm_time"] = time.time() - llm_start
 
         text = getattr(final_resp, "content", str(final_resp))
@@ -252,151 +255,3 @@ class ContextEngineService:
                            "total_time": stage_timings["total_time"], })
         return {"response": text, "response_mode": getattr(mcp_context, "response_mode", None),
                 "debug_logs": tool_stage.debug_logs if request.debug else [], }
-
-
-async def process_request_streaming(self, request: Request, trace_id: str = None) -> AsyncGenerator[str, None]:
-    """
-    Process an incoming request with streaming response generation.
-
-    This method follows the same pipeline as process_request but streams
-    the LLM response as it's generated. The full response is still collected
-    for memory persistence after streaming completes.
-
-    Args:
-        request: The incoming request containing query and metadata
-        trace_id: Optional trace ID for request tracking across layers
-
-    Yields:
-        str: Response chunks as they're generated by the LLM
-
-    Raises:
-        Exception: If any stage of processing fails
-    """
-    # Use "unknown" if trace_id is not provided
-    trace_id = trace_id or "unknown"
-
-    # Structured logging context
-    log_context = {"trace_id": trace_id, "session_id": request.session_id, "business_id": request.business_id,
-                   "conversation_id": request.conversation_id, }
-
-    logger.info(f"[{trace_id}] Starting Context Engine streaming request processing",
-                extra={**log_context, "query_length": len(request.query) if request.query else 0,
-                       "debug_mode": request.debug, "streaming_enabled": True, })
-
-    # Memory loading - use parallel loader if available
-    logger.info(f"[{trace_id}] Loading session memory and summaries", extra={**log_context, "stage": "memory_loading"})
-
-    # Initialize memory coordinator
-    memory_coordinator = MemoryCoordinator(self.session_memory_store, self.llm_model, max_token_limit=400)
-
-    # Use parallel loading with async memory builder for optimal performance
-    try:
-        if self.parallel_loader:
-            # Run both parallel loader and memory builder concurrently
-            parallel_task = self.parallel_loader.load_all(business_id=request.business_id,
-                session_id=request.session_id, data_type=getattr(request, 'data_type', 'default'))
-            memory_task = memory_coordinator.build_async(business_id=request.business_id, session_id=request.session_id)
-
-            # Wait for both to complete
-            parallel_result, (langchain_summary_memory, context) = await asyncio.gather(parallel_task, memory_task,
-                return_exceptions=False)
-
-            logger.info(f"[{trace_id}] Parallel loading completed",
-                        extra={**log_context, "stage": "parallel_loading_complete",
-                               "load_times": parallel_result.load_times})
-        else:
-            # No parallel loader, just use async memory builder
-            langchain_summary_memory, context = await memory_coordinator.build_async(business_id=request.business_id,
-                session_id=request.session_id)
-    except Exception as e:
-        # Fall back to synchronous loading on error
-        logger.warning(f"[{trace_id}] Parallel loading failed, falling back to synchronous: {str(e)}",
-            extra={**log_context, "error": str(e), "error_type": type(e).__name__}, exc_info=True)
-
-    logger.info(f"[{trace_id}] Session memory loaded successfully",
-                extra={**log_context, "stage": "memory_loaded", "has_prior_context": context is not None, })
-
-    # Context assembly
-    logger.info(f"[{trace_id}] Assembling MCP context", extra={**log_context, "stage": "context_assembly"})
-    mcp_context = MCPContext(request=request, session_id=request.session_id, conversation_id=request.conversation_id,
-                             history=[m for m in langchain_summary_memory.chat_memory.messages if
-                                      isinstance(m, HumanMessage)],
-                             summary_memory=langchain_summary_memory.moving_summary_buffer)
-    mcp_context.resources.extend(self.resource_loader.load_resources(request))
-
-    # MCP tool execution
-    logger.info(f"[{trace_id}] Executing MCP tool selection and execution",
-                extra={**log_context, "stage": "tool_execution_start"})
-    tool_stage = self.mcp_client.run_tools(mcp_context)
-
-    logger.info(f"[{trace_id}] MCP tool execution completed", extra={**log_context, "stage": "tool_execution_complete"})
-
-    # Build prompt
-    logger.info(f"[{trace_id}] Building LLM prompt", extra={**log_context, "stage": "prompt_building"})
-
-    messages = await self.prompt_builder.synthesize(mcp_context,
-                                                    chat_history=langchain_summary_memory.chat_memory.messages,
-                                                    selection_message=tool_stage.selection_message,
-                                                    tool_result_messages=tool_stage.tool_result_messages,
-                                                    summary_memory=langchain_summary_memory.moving_summary_buffer)
-
-    logger.info(f"[{trace_id}] Prompt built, starting streaming LLM invocation",
-                extra={**log_context, "stage": "llm_streaming_start",
-                       "message_count": len(messages) if messages else 0, })
-
-    # Stream response using streaming handler
-    try:
-        async for chunk in self.streaming_handler.stream_response(messages,
-                                                                  config=getattr(mcp_context, "langchain_config",
-                                                                                 None)):
-            yield chunk
-
-        # Get full response for persistence
-        text = self.streaming_handler.get_collected_response()
-
-        logger.info(f"[{trace_id}] LLM streaming completed", extra={**log_context, "stage": "llm_streaming_complete",
-                                                                    "response_length": len(text) if text else 0, })
-
-        # Persist memory after streaming completes
-        logger.info(f"[{trace_id}] Persisting session memory",
-                    extra={**log_context, "stage": "memory_persistence_start"})
-        memory_coordinator.after_turn(langchain_summary_memory, business_id=request.business_id,
-                                      session_id=request.session_id, user_text=request.query, ai_text=text,
-                                      context=context, )
-
-        logger.info(f"[{trace_id}] Session memory persisted successfully",
-                    extra={**log_context, "stage": "memory_persistence_complete"})
-
-        # Update long-term summaries
-        logger.info(f"[{trace_id}] Updating long-term business summaries",
-                    extra={**log_context, "stage": "summary_update_start"})
-        mcp_context.response = text
-        self.summary_store.update_summaries(mcp_context)
-
-        logger.info(f"[{trace_id}] Long-term summaries updated successfully",
-                    extra={**log_context, "stage": "summary_update_complete"})
-
-        logger.info(f"[{trace_id}] Context Engine streaming request completed successfully",
-                    extra={**log_context, "stage": "complete", "response_length": len(text) if text else 0, })
-
-    except GeneratorExit:
-        # Client disconnected during streaming
-        logger.warning(f"[{trace_id}] Client disconnected during streaming",
-                       extra={**log_context, "stage": "client_disconnect"})
-        # Still try to persist partial response if available
-        partial_text = self.streaming_handler.get_collected_response()
-        if partial_text:
-            try:
-                memory_coordinator.after_turn(langchain_summary_memory, business_id=request.business_id,
-                                              session_id=request.session_id, user_text=request.query,
-                                              ai_text=partial_text, context=context, )
-                logger.info(f"[{trace_id}] Partial response persisted after disconnect",
-                            extra={**log_context, "partial_length": len(partial_text)})
-            except Exception as persist_error:
-                logger.error(f"[{trace_id}] Failed to persist partial response: {persist_error}", extra={**log_context})
-        raise
-
-    except Exception as e:
-        logger.error(f"[{trace_id}] Error during streaming: {str(e)}",
-                     extra={**log_context, "error_type": type(e).__name__, "stage": "streaming_error"})
-        raise

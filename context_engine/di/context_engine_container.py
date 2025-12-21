@@ -1,9 +1,9 @@
 # context_engine/di/context_engine_container.py
 import os
-from typing import Any, Dict
+from typing import Any
 from dependency_injector import containers, providers
 
-from context_engine.client.mcp.message_builder import DefaultMessageBuilder
+from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 from context_engine.resources.resource_loader import ResourceLoader
