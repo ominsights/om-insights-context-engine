@@ -14,6 +14,23 @@ session_memory:
   # Maximum number of messages to keep in session memory (default: 50)
   max_messages: 50
 
+# Memory Management Configuration
+memory:
+  # Maximum token limit for LangChain buffer memory (default: 1600)
+  max_token_limit: 1600
+  # Number of turns before triggering history rollup (default: 10)
+  rollup_every_n_turns: 10
+  # Number of recent messages to keep after rollup (default: 4)
+  keep_last_messages: 4
+  # Enable intelligent memory compression (default: true)
+  compression_enabled: true
+  # Token budget threshold to trigger compression (default: 0.8 = 80%)
+  compression_threshold: 0.8
+  # Target compression ratio (default: 0.6 = 40% reduction)
+  compression_target: 0.6
+  # Number of recent messages to keep in full during compression (default: 3)
+  compression_keep_recent: 3
+
 # MongoDB Configuration (required)
 mongo:
   # MongoDB connection URI (required)

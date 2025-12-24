@@ -2,16 +2,15 @@
 
 import logging
 import time
-from typing import Dict, AsyncGenerator, Optional
+from typing import Dict
 
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import HumanMessage
 
 from context_engine.client.mcp.client import MCPClient
 from context_engine.fusion.prompt_builder import PromptBuilder
-from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.memory.memory_coordinator import MemoryCoordinator
-from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
+from context_engine.memory.context_loader import ContextLoader
+from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.request import Request
 
@@ -23,50 +22,62 @@ class ContextEngineService:
     Main orchestration service for the Context Engine.
     
     This service coordinates the entire request processing lifecycle including:
-    - Loading and managing session memory and business summaries (with parallel loading)
+    - Loading session memory and business summaries (with parallel loading)
     - Assembling MCP context with resources
     - Executing MCP tool selection and execution
     - Building LLM prompts with context and tool results
     - Invoking the LLM to generate responses
-    - Persisting session memory and updating long-term summaries
+    - Persisting session memory and updating long-term summaries (in parallel)
     
     The service acts as the business logic layer, orchestrating between
-    memory management, MCP client operations, prompt building, and LLM invocation.
+    context loading, MCP client operations, prompt building, LLM invocation,
+    and persistence coordination.
     
-    Enhanced with parallel context loading to reduce latency by loading session memory,
-    business summaries, and prefetched data concurrently.
+    Architecture:
+    - ContextLoader: Handles all READ operations (session memory, summaries)
+    - PersistenceCoordinator: Handles all WRITE operations (session memory, business summaries)
+    - This separation enables parallel execution and clear separation of concerns
     """
 
-    def __init__(self, mcp_client: MCPClient, prompt_builder: PromptBuilder, session_memory_store: SessionMemoryStore,
-                 summary_store: BusinessSummaryStore, llm_model: BaseLanguageModel, parallel_loader=None,
-                 performance_metrics=None,  # Optional performance metrics collector
-                 intelligent_compressor=None,  # Optional intelligent memory compressor
-                 smart_context_manager=None,  # Optional smart context manager
-                 ):
+    def __init__(self, mcp_client: MCPClient, prompt_builder: PromptBuilder, context_loader: ContextLoader,
+            persistence_coordinator: PersistenceCoordinator, llm_model: BaseLanguageModel, parallel_loader=None,
+            performance_metrics=None, smart_context_manager=None, ):
         """
         Initialize the Context Engine Service with required dependencies.
+        Service Layer Request Processing:
+        1. LOAD PHASE (Parallel)
+           ├─→ ContextLoader.load_session_context() → Returns LangChain memory + context
+           └─→ ParallelLoader.load_all() → Returns business summaries + resources
+
+        2. PROCESS PHASE
+           ├─→ MCP Tool Selection & Execution
+           ├─→ Prompt Building
+           └─→ LLM Invocation
+
+        3. PERSIST PHASE (Parallel)
+           └─→ PersistenceCoordinator.persist_turn()
+               ├─→ Session memory → Redis/in-memory
+               ├─→ Rolling summaries → Session metadata
+               └─→ Business summaries → MongoDB (if needed)
+
         
         Args:
             mcp_client: Client for MCP tool loading, selection, and execution
             prompt_builder: Builder for assembling LLM prompts from context
-            resource_loader: Loader for static resources and context data
-            session_memory_store: Store for short-term session memory (Redis or in-memory)
-            summary_store: Store for long-term business summaries (MongoDB)
+            context_loader: Loader for session context and memory (READ operations)
+            persistence_coordinator: Coordinator for persisting all data (WRITE operations)
             llm_model: Language model for generating responses and summaries
             parallel_loader: Optional ParallelContextLoader for concurrent loading (default: None)
-            streaming_handler: Optional StreamingResponseHandler for streaming responses (default: None)
             performance_metrics: Optional PerformanceMetrics for metrics collection (default: None)
-            intelligent_compressor: Optional IntelligentMemoryCompressor for history compression (default: None)
             smart_context_manager: Optional SmartContextManager for context optimization (default: None)
         """
         self.mcp_client = mcp_client
         self.prompt_builder = prompt_builder
-        self.session_memory_store = session_memory_store
-        self.summary_store = summary_store
+        self.context_loader = context_loader
+        self.persistence_coordinator = persistence_coordinator
         self.llm_model = llm_model
         self.parallel_loader = parallel_loader
         self.performance_metrics = performance_metrics
-        self.intelligent_compressor = intelligent_compressor
         self.smart_context_manager = smart_context_manager
 
     async def process_request(self, request: Request, trace_id: str = None) -> Dict:
@@ -83,9 +94,6 @@ class ContextEngineService:
         Returns:
             Dictionary containing response, response_mode, and optional debug logs
         """
-        # Initialize memory etc
-        memory_coordinator = MemoryCoordinator(self.session_memory_store, self.llm_model, max_token_limit=400)
-
         trace_id = trace_id or "unknown"
         # Initialize timing tracking
         start_time = time.time()
@@ -109,27 +117,28 @@ class ContextEngineService:
         # Track memory load time
         memory_load_start = time.time()
 
-        # Execute parallel loading: business context + session memory building
+        # Execute parallel loading: business context + session memory loading
         # Both operations involve I/O and can benefit from concurrent execution
         try:
             import asyncio
             parallel_task = self.parallel_loader.load_all(business_id=request.business_id,
-                                                          session_id=request.session_id,
-                                                          data_type=getattr(request, 'data_type', 'default'))
-            memory_task = memory_coordinator.build_async(business_id=request.business_id, session_id=request.session_id)
+                session_id=request.session_id, data_type=getattr(request, 'data_type', 'default'))
+            memory_task = self.context_loader.load_session_context(business_id=request.business_id,
+                session_id=request.session_id)
 
             # Wait for both to complete
             parallel_result, (langchain_summary_memory, context) = await asyncio.gather(parallel_task, memory_task,
-                                                                                        return_exceptions=False)
+                return_exceptions=False)
+
             # Log parallel loading metrics
             logger.info(f"[{trace_id}] Parallel loading completed",
-                        extra={**log_context, "stage": "parallel_loading_complete",
-                               "load_times": parallel_result.load_times, "errors": parallel_result.errors})
+                extra={**log_context, "stage": "parallel_loading_complete", "load_times": parallel_result.load_times,
+                    "errors": parallel_result.errors})
 
         except Exception as e:
             # Fallback to synchronous loading on any error
             logger.warning(f"[{trace_id}] Parallel loading failed, falling back to synchronous: {str(e)}",
-                           extra={**log_context, "error_type": type(e).__name__}, exc_info=True)
+                extra={**log_context, "error_type": type(e).__name__}, exc_info=True)
 
         # Record memory load time
         stage_timings["memory_load_time"] = time.time() - memory_load_start
@@ -175,9 +184,10 @@ class ContextEngineService:
 
         # Use await instead of asyncio.run() to avoid blocking the event loop
         messages = await self.prompt_builder.synthesize(mcp_context,
-            chat_history=langchain_summary_memory.chat_memory.messages, selection_message=tool_stage.selection_message,
-            tool_result_messages=tool_stage.tool_result_messages,
-            summary_memory=langchain_summary_memory.moving_summary_buffer)
+                                                        chat_history=langchain_summary_memory.chat_memory.messages,
+                                                        selection_message=tool_stage.selection_message,
+                                                        tool_result_messages=tool_stage.tool_result_messages,
+                                                        summary_memory=langchain_summary_memory.moving_summary_buffer)
 
         stage_timings["context_optimization_time"] = time.time() - context_opt_start
 
@@ -191,7 +201,7 @@ class ContextEngineService:
         # Use asyncio.to_thread to avoid blocking the event loop during LLM API call
         # This is critical as LLM invocations can take 1-5 seconds
         final_resp = await asyncio.to_thread(self.llm_model.invoke, messages,
-            config=getattr(mcp_context, "langchain_config", None))
+                                             config=getattr(mcp_context, "langchain_config", None))
 
         stage_timings["llm_time"] = time.time() - llm_start
 
@@ -204,32 +214,25 @@ class ContextEngineService:
             token_usage["output"] = getattr(usage, "output_tokens", 0)
             token_usage["total"] = getattr(usage, "total_tokens", 0)
 
-        logger.info(f"[{trace_id}] LLM invocation completed", extra={**log_context, "stage": "llm_invocation_complete",
-                                                                     "response_length": len(text) if text else 0, })
+        logger.info(f"[{trace_id}] LLM invocation completed",
+            extra={**log_context, "stage": "llm_invocation_complete", "response_length": len(text) if text else 0, })
 
-        # Save memory (turn) + persist rolling summary
-        logger.info(f"[{trace_id}] Persisting session memory",
-                    extra={**log_context, "stage": "memory_persistence_start"})
+        # Persist all data (session memory + business summaries) in parallel
+        logger.info(f"[{trace_id}] Persisting session memory and business summaries",
+            extra={**log_context, "stage": "persistence_start"})
 
         # Track persistence time
         persistence_start = time.time()
 
-        memory_coordinator.after_turn(langchain_summary_memory, business_id=request.business_id,
-                                      session_id=request.session_id, user_text=request.query, ai_text=text,
-                                      context=context, )
-        logger.info(f"[{trace_id}] Session memory persisted successfully",
-                    extra={**log_context, "stage": "memory_persistence_complete"})
-
-        # Long-term summaries
-        logger.info(f"[{trace_id}] Updating long-term business summaries",
-                    extra={**log_context, "stage": "summary_update_start"})
-        mcp_context.response = text
-        self.summary_store.update_summaries(mcp_context)
+        # Use PersistenceCoordinator to handle all persistence in parallel
+        persistence_result = await self.persistence_coordinator.persist_turn_async(business_id=request.business_id,
+            session_id=request.session_id, user_query=request.query, ai_response=text,
+            langchain_memory=langchain_summary_memory, mcp_context=mcp_context, session_context=context)
 
         stage_timings["persistence_time"] = time.time() - persistence_start
 
-        logger.info(f"[{trace_id}] Long-term summaries updated successfully",
-                    extra={**log_context, "stage": "summary_update_complete"})
+        logger.info(f"[{trace_id}] Persistence completed successfully",
+            extra={**log_context, "stage": "persistence_complete", "persistence_result": persistence_result})
 
         # Calculate total time
         stage_timings["total_time"] = time.time() - start_time

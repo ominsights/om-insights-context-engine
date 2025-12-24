@@ -31,9 +31,8 @@ class ParallelContextLoader:
     Loads multiple context sources in parallel to reduce latency.
 
     This loader implements concurrent loading of:
-    - Session memory (conversation history)
     - Business summaries (long-term context)
-    - Prefetched data (predictive loading)
+    - Resources (static data)
 
     All operations are performed asynchronously with configurable timeouts
     to prevent slow operations from blocking the request.

@@ -6,12 +6,13 @@ from dependency_injector import containers, providers
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
+from context_engine.memory.context_loader import ContextLoader
+from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.resources.resource_loader import ResourceLoader
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.parallel_context_loader import ParallelContextLoader
 from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
 from context_engine.service.context_engine_service import ContextEngineService
 from context_engine.config.validator import ConfigValidator
 from context_engine.exceptions.configuration import ConfigurationError
@@ -294,14 +295,6 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         max_entries=config.caching.semantic_cache.get('max_entries', 10000),
     )
 
-    # Intelligent Memory Compressor (for conversation history compression)
-    intelligent_compressor = providers.Singleton(
-        IntelligentMemoryCompressor,
-        llm=mcp.llm,
-        token_counter=None,  # Will use tiktoken by default
-        compression_target=config.caching.memory_compression.get('compression_target', 0.6),
-    )
-
     # Smart Context Manager (for context window optimization)
     smart_context_manager = providers.Singleton(
         SmartContextManager,
@@ -310,18 +303,39 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         max_tokens=config.performance.get('max_context_tokens', 4000),
     )
 
+    # Context Loader (for loading session context and memory)
+    context_loader = providers.Singleton(
+        ContextLoader,
+        store=session_memory_store,
+        language_model=mcp.llm,
+        max_token_limit=config.memory.get('max_token_limit', 1600),
+    )
+
+    # Persistence Coordinator (for persisting session memory and business summaries)
+    persistence_coordinator = providers.Singleton(
+        PersistenceCoordinator,
+        session_memory_store=session_memory_store,
+        summary_store=summary_store,
+        language_model=mcp.llm,
+        max_token_limit=config.memory.get('max_token_limit', 1600),
+        rollup_every_n_turns=config.memory.get('rollup_every_n_turns', 10),
+        keep_last_messages=config.memory.get('keep_last_messages', 4),
+        compression_enabled=config.memory.get('compression_enabled', True),
+        compression_threshold=config.memory.get('compression_threshold', 0.8),
+        compression_target=config.memory.get('compression_target', 0.6),
+        compression_keep_recent=config.memory.get('compression_keep_recent', 3),
+    )
 
     # Final Context Engine Service
     context_engine_service = providers.Singleton(
         ContextEngineService,
         mcp_client=mcp.mcp_client,
         prompt_builder=prompt_builder,
-        session_memory_store=session_memory_store,
-        summary_store=summary_store,
+        context_loader=context_loader,
+        persistence_coordinator=persistence_coordinator,
         llm_model=mcp.llm,
         parallel_loader=parallel_context_loader,
         performance_metrics=performance_metrics,
-        intelligent_compressor=intelligent_compressor,
         smart_context_manager=smart_context_manager,
     )
 
