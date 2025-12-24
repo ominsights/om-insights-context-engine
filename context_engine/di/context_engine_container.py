@@ -26,23 +26,34 @@ from shared_layer.logging.logger import Logger
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from context_engine.di.mcp_client_container import MCPClientContainer
 
+# LLM imports
+from langchain_openai import ChatOpenAI
+
 logger = Logger()
 
 
 def provide_session_memory_store(core, config: dict):
+    """
+    Provide session memory store based on configuration.
+    
+    Uses in-memory store if configured, otherwise uses Redis from core container.
+    """
     session_mem_cfg = config.get("session_memory", {})
+    
     if session_mem_cfg.get("use_inmemory_store", False):
+        logger.info("Using InMemorySessionMemoryStore")
         return InMemorySessionMemoryStore(
-            ttl_seconds=3600,
-            max_messages=40,
+            ttl_seconds=session_mem_cfg.get("ttl_seconds", 3600),
+            max_messages=session_mem_cfg.get("max_messages", 40),
         )
     else:
-        # Get the redis_client from the aws_clients provider
+        # Get the redis_client from the aws_clients provider (reuses existing logic)
         redis_client = core().aws_clients().redis_client
+        logger.info("Using RedisSessionMemoryStore with shared Redis client")
         return RedisSessionMemoryStore(
             redis_client,
-            ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", "86400")),
-            max_messages=50,
+            ttl_seconds=session_mem_cfg.get("ttl_seconds", 86400),
+            max_messages=session_mem_cfg.get("max_messages", 50),
         )
 
 
@@ -253,11 +264,23 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         tool_ttl_config=config.caching.tool_cache.get('tool_specific_ttl', {}),
     )
 
+    # --- Shared LLM (used by service, memory, and MCP) ---
+    # This is the single source of truth for LLM configuration
+    # Both the service layer and MCP client will use this same instance
+    llm = providers.Singleton(
+        ChatOpenAI,
+        model=config.llm.model,
+        temperature=config.llm.temperature,
+        api_key=config.llm.api_key
+    )
+
     # Mount the MCP subcontainer (fully pluggable)
+    # Pass the shared LLM to MCP container
     mcp = providers.Container(
         MCPClientContainer,
         config=config.mcp,
         tool_cache=mcp_tool_cache,
+        shared_llm=llm,  # Pass shared LLM to MCP
     )
 
     # --- Message builder (system/resources/summaries assembly) ---
@@ -308,7 +331,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     context_loader = providers.Singleton(
         ContextLoader,
         store=session_memory_store,
-        language_model=mcp.llm,
+        language_model=llm,  # Use shared LLM
         max_token_limit=config.memory.get('max_token_limit', 1600),
     )
 
@@ -317,7 +340,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         PersistenceCoordinator,
         session_memory_store=session_memory_store,
         summary_store=summary_store,
-        language_model=mcp.llm,
+        language_model=llm,  # Use shared LLM
         max_token_limit=config.memory.get('max_token_limit', 1600),
         rollup_every_n_turns=config.memory.get('rollup_every_n_turns', 10),
         keep_last_messages=config.memory.get('keep_last_messages', 4),
@@ -340,11 +363,9 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         ContextEngineService,
         mcp_client=mcp.mcp_client,
         prompt_builder=prompt_builder,
-        #Difference between context loader and parallel_context_loader is one loads the session memory
-        # and other loads the business and statis context of that business together
         context_loader=context_loader,
         persistence_coordinator=persistence_coordinator,
-        llm_model=mcp.llm,
+        llm_model=llm,  # Use shared LLM (not from MCP!)
         telemetry=telemetry_coordinator,
         parallel_loader=parallel_context_loader,
         smart_context_manager=smart_context_manager,

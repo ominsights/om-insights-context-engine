@@ -1,7 +1,5 @@
 # context_engine/client/mcp/mcp_client_container.py
 from dependency_injector import containers, providers
-# LLM + memory
-from langchain_openai import ChatOpenAI  # swap with Bedrock wrapper later
 
 from context_engine.client.mcp.client import MCPClient
 from context_engine.client.mcp.observability.tracer_adapter import LangfuseTracer
@@ -28,14 +26,10 @@ class MCPClientContainer(containers.DeclarativeContainer):
         servers=config.servers,   # e.g., {"default": {"url": "...", "transport": "sse"}}
     )
 
-    # --- LLM (swap here: OpenAI/Bedrock/etc.) ---
-    #TODO: config driven based on your needs
-    llm = providers.Singleton(
-        ChatOpenAI,
-        model=config.llm.model,
-        temperature=config.llm.temperature.as_int(),  # or .as_float()
-        api_key=config.llm.api_key
-    )
+    # --- LLM (provided by parent container) ---
+    # This is a dependency injected from the main container
+    # The parent container creates a single shared LLM instance
+    shared_llm = providers.Dependency()
 
     # --- Tool cache (optional, can be None if not configured) ---
     # Note: This will be provided by the parent container
@@ -45,10 +39,10 @@ class MCPClientContainer(containers.DeclarativeContainer):
     tool_loader = providers.Singleton(MCPToolLoader, transport=transport)
     
     # Enhanced tool selector with conversation context awareness
-    # Configurable parameters for context window and summary inclusion
+    # Uses shared LLM from parent container
     tool_selector = providers.Singleton(
         LLMToolSelector,
-        language_model=llm,
+        language_model=shared_llm,
         max_history_messages=config.tool_selection.get('max_history_messages', 6),
         include_summary=config.tool_selection.get('include_summary', True)
     )
@@ -66,10 +60,11 @@ class MCPClientContainer(containers.DeclarativeContainer):
     tracer = providers.Singleton(LangfuseTracer)
 
     # --- Orchestrator (final MCP client) ---
+    # Uses shared LLM from parent container
     mcp_client = providers.Singleton(
         MCPClient,
         transport=transport,
-        language_model_client=llm,
+        language_model_client=shared_llm,
         tool_loader=tool_loader,
         tool_selector=tool_selector,
         tool_executor=tool_executor,

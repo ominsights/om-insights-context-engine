@@ -81,11 +81,27 @@ class AWSClientProvider:
         """
         Get Redis client. Uses redis-py for local/test environments,
         and Glide for production AWS ElastiCache.
+        
+        Configuration priority:
+        1. Check context_engine_config.yaml (if available)
+        2. Fall back to common_config.yaml
         """
         if self._redis_client is None:
+            # Try to load context_engine config first (if available)
+            context_engine_config = self._try_load_context_engine_config()
+            
             # Check if we should use ElastiCache (production)
-            elasticache_config = self.config.get("elasticache", {})
-            redis_config = self.config.get("redis", {})
+            elasticache_config = {}
+            redis_config = {}
+            
+            if context_engine_config:
+                # Use context_engine_config.yaml (priority)
+                elasticache_config = context_engine_config.get("elasticache", {})
+                redis_config = context_engine_config.get("redis", {})
+            else:
+                # Fall back to common_config.yaml
+                elasticache_config = self.config.get("elasticache", {})
+                redis_config = self.config.get("redis", {})
             
             # Use ElastiCache if endpoint is configured and Glide is available
             # For now, we'll skip Glide since it requires async initialization
@@ -116,12 +132,39 @@ class AWSClientProvider:
                 host=host,
                 port=port,
                 ssl=use_tls,
-                decode_responses=True,
-                socket_connect_timeout=5,
-                socket_timeout=5
+                decode_responses=redis_config.get("decode_responses", True),
+                socket_connect_timeout=redis_config.get("socket_connect_timeout", 5),
+                socket_timeout=redis_config.get("socket_timeout", 5)
             )
         
         return self._redis_client
+    
+    def _try_load_context_engine_config(self):
+        """
+        Try to load context_engine_config.yaml if it exists.
+        This allows Redis config to be centralized in context_engine_config.yaml.
+        """
+        try:
+            import os
+            import yaml
+            
+            # Try to find context_engine_config.yaml
+            possible_paths = [
+                os.path.join(os.path.dirname(__file__), '..', 'context_engine', 'config', 'context_engine_config.yaml'),
+                'context_engine/config/context_engine_config.yaml',
+            ]
+            
+            for path in possible_paths:
+                if os.path.exists(path):
+                    with open(path, 'r') as f:
+                        config = yaml.safe_load(f)
+                        self.logger.info(f"Loaded Redis config from context_engine_config.yaml")
+                        return config
+            
+            return None
+        except Exception as e:
+            self.logger.debug(f"Could not load context_engine_config.yaml: {e}")
+            return None
 
     def close(self):
         """Closes AWS Clients (if needed)."""
