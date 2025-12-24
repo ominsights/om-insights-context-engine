@@ -17,6 +17,7 @@ from context_engine.service.context_engine_service import ContextEngineService
 from context_engine.config.validator import ConfigValidator
 from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.metrics.performance_metrics import PerformanceMetrics
+from context_engine.observability import TelemetryCoordinator
 from context_engine.cache.semantic_cache import SemanticCache
 from context_engine.cache.mcp_tool_cache import MCPToolCache
 from context_engine.cache.cache_interceptor import CacheInterceptor
@@ -326,6 +327,14 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         compression_keep_recent=config.memory.get('compression_keep_recent', 3),
     )
 
+    # Telemetry Coordinator (centralized logging, metrics, and tracing)
+    telemetry_coordinator = providers.Singleton(
+        TelemetryCoordinator,
+        performance_metrics=performance_metrics,
+        langfuse_enabled=config.observability.get('langfuse_enabled', True),
+        min_log_level=config.observability.get('min_log_level', 'INFO'),
+    )
+
     # Final Context Engine Service
     context_engine_service = providers.Singleton(
         ContextEngineService,
@@ -336,8 +345,8 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         context_loader=context_loader,
         persistence_coordinator=persistence_coordinator,
         llm_model=mcp.llm,
+        telemetry=telemetry_coordinator,
         parallel_loader=parallel_context_loader,
-        performance_metrics=performance_metrics,
         smart_context_manager=smart_context_manager,
     )
 

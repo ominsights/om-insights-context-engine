@@ -137,3 +137,12 @@ performance:
   metrics_enabled: true
   # Metrics retention in hours (default: 24)
   metrics_retention_hours: 24
+
+# Observability Configuration
+observability:
+  # Enable Langfuse tracing (default: true)
+  langfuse_enabled: false
+  # Minimum log level (DEBUG, INFO, WARNING, ERROR)
+  min_log_level: "INFO"
+  # Enable structured logging (default: true)
+  structured_logging: true
