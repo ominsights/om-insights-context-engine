@@ -3,13 +3,9 @@
 import asyncio
 import logging
 from typing import Optional, Dict, List, Any
-from datetime import datetime
 from pydantic import BaseModel, Field
 
-from context_engine.memory.memory_coordinator import MemoryCoordinator
-from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.models.session import SessionContext
 from context_engine.resources.resource_loader import ResourceLoader
 
 logger = logging.getLogger(__name__)
@@ -38,17 +34,15 @@ class ParallelContextLoader:
     to prevent slow operations from blocking the request.
     """
 
-    def __init__(self, session_memory_store: SessionMemoryStore, summary_store: BusinessSummaryStore,resource_loader: ResourceLoader, timeout: float = 2.0):
+    def __init__(self, summary_store: BusinessSummaryStore,resource_loader: ResourceLoader, timeout: float = 2.0):
         """
         Initialize the parallel context loader.
 
         Args:
-            session_memory_store: Store for session memory
             summary_store: Store for business summaries
             prefetcher: Optional prefetcher for predictive loading
             timeout: Timeout in seconds for each load operation (default: 2.0)
         """
-        self.session_memory_store = session_memory_store
         self.summary_store = summary_store
         self.resource_loader= resource_loader
         self.timeout = timeout

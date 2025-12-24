@@ -3,13 +3,12 @@
 import asyncio
 import pytest
 from hypothesis import given, settings, strategies as st
-from unittest.mock import Mock, AsyncMock
+from unittest.mock import Mock
 from typing import Optional
 
-from context_engine.fusion.parallel_context_loader import (
+from context_engine.memory.parallel_context_loader import (
     ParallelContextLoader,
-    ContextPrefetcher,
-    ParallelLoadResult
+    ContextPrefetcher
 )
 from context_engine.models.session import SessionContext
 

@@ -108,6 +108,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
                 business_id=business_id,
                 session_id=session_id,
                 history=messages,
+                meta=meta or {}
             )
         except Exception as e:
             logger.error(f"Error loading context from Redis: {e}, falling back to in-memory")

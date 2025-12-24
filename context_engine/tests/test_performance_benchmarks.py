@@ -23,13 +23,10 @@ import asyncio
 import time
 import statistics
 from typing import List, Dict, Any
-from datetime import datetime
-import json
 
 from context_engine.cache.semantic_cache import SemanticCache
 from context_engine.cache.mcp_tool_cache import MCPToolCache
 from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
-from context_engine.fusion.parallel_context_loader import ParallelContextLoader
 from langchain_core.messages import HumanMessage, AIMessage
 from langchain_openai import ChatOpenAI
 from redis.asyncio import Redis as AsyncRedis

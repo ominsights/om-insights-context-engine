@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage
 from context_engine.client.mcp.client import MCPClient
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.memory.context_loader import ContextLoader
+from context_engine.memory.parallel_context_loader import ParallelLoadResult
 from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.request import Request
@@ -34,7 +35,7 @@ class ContextEngineService:
     and persistence coordination.
     
     Architecture:
-    - ContextLoader: Handles all READ operations (session memory, summaries)
+    - ContextLoader: Handles all READ operations (session memory, summaries, static resources of that business)
     - PersistenceCoordinator: Handles all WRITE operations (session memory, business summaries)
     - This separation enables parallel execution and clear separation of concerns
     """
@@ -117,23 +118,23 @@ class ContextEngineService:
         # Track memory load time
         memory_load_start = time.time()
 
-        # Execute parallel loading: business context + session memory loading
+        # Execute parallel loading: business context + static memory loading + Session memory
         # Both operations involve I/O and can benefit from concurrent execution
         try:
             import asyncio
             parallel_task = self.parallel_loader.load_all(business_id=request.business_id,
                 session_id=request.session_id, data_type=getattr(request, 'data_type', 'default'))
-            memory_task = self.context_loader.load_session_context(business_id=request.business_id,
+            session_memory_task = self.context_loader.load_session_context(business_id=request.business_id,
                 session_id=request.session_id)
 
             # Wait for both to complete
-            parallel_result, (langchain_summary_memory, context) = await asyncio.gather(parallel_task, memory_task,
+            parallel_business_resource_result, (langchain_summary_memory, session_context) = await asyncio.gather(parallel_task, session_memory_task,
                 return_exceptions=False)
 
             # Log parallel loading metrics
             logger.info(f"[{trace_id}] Parallel loading completed",
-                extra={**log_context, "stage": "parallel_loading_complete", "load_times": parallel_result.load_times,
-                    "errors": parallel_result.errors})
+                extra={**log_context, "stage": "parallel_loading_complete", "load_times": parallel_business_resource_result.load_times,
+                    "errors": parallel_business_resource_result.errors})
 
         except Exception as e:
             # Fallback to synchronous loading on any error
@@ -144,7 +145,7 @@ class ContextEngineService:
         stage_timings["memory_load_time"] = time.time() - memory_load_start
 
         logger.info(f"[{trace_id}] Session memory loaded successfully",
-                    extra={**log_context, "stage": "memory_loaded", "has_prior_context": context is not None,
+                    extra={**log_context, "stage": "memory_loaded", "has_prior_context": session_context is not None,
                            "summary_length": len(
                                langchain_summary_memory.moving_summary_buffer) if langchain_summary_memory.moving_summary_buffer else 0,
                            "history_message_count": len(langchain_summary_memory.chat_memory.messages),
@@ -156,7 +157,8 @@ class ContextEngineService:
                                  conversation_id=request.conversation_id,
                                  history=[m for m in langchain_summary_memory.chat_memory.messages if
                                           isinstance(m, HumanMessage)],  # memory supplies history downstream
-                                 summary_memory=langchain_summary_memory.moving_summary_buffer)
+                                 summary_memory=langchain_summary_memory.moving_summary_buffer,
+                                 resources=parallel_business_resource_result.resources if parallel_business_resource_result.resources else [])
 
         logger.info(f"[{trace_id}] MCP context assembled",
                     extra={**log_context, "stage": "context_assembled", "resource_count": len(mcp_context.resources), })
@@ -168,14 +170,14 @@ class ContextEngineService:
         # Track tool execution time
         tool_exec_start = time.time()
         # Use async method to avoid blocking the event loop
-        tool_stage = await self.mcp_client.run_tools_async(mcp_context)
+        mcp_tool_call_result = await self.mcp_client.run_tools_async(mcp_context)
         stage_timings["tool_execution_time"] = time.time() - tool_exec_start
 
         logger.info(f"[{trace_id}] MCP tool execution completed",
                     extra={**log_context, "stage": "tool_execution_complete",
-                           "tool_calls_count": len(tool_stage.tool_calls) if tool_stage.tool_calls else 0,
-                           "has_selection_message": tool_stage.selection_message is not None, "tool_result_count": len(
-                            tool_stage.tool_result_messages) if tool_stage.tool_result_messages else 0, })
+                           "tool_calls_count": len(mcp_tool_call_result.tool_calls) if mcp_tool_call_result.tool_calls else 0,
+                           "has_selection_message": mcp_tool_call_result.selection_message is not None, "tool_result_count": len(
+                            mcp_tool_call_result.tool_result_messages) if mcp_tool_call_result.tool_result_messages else 0, })
 
         logger.info(f"[{trace_id}] Building LLM prompt", extra={**log_context, "stage": "prompt_building"})
 
@@ -183,39 +185,39 @@ class ContextEngineService:
         context_opt_start = time.time()
 
         # Use await instead of asyncio.run() to avoid blocking the event loop
-        messages = await self.prompt_builder.synthesize(mcp_context,
+        final_assemble_messages = await self.prompt_builder.synthesize(mcp_context,
                                                         chat_history=langchain_summary_memory.chat_memory.messages,
-                                                        selection_message=tool_stage.selection_message,
-                                                        tool_result_messages=tool_stage.tool_result_messages,
+                                                        selection_message=mcp_tool_call_result.selection_message,
+                                                        tool_result_messages=mcp_tool_call_result.tool_result_messages,
                                                         summary_memory=langchain_summary_memory.moving_summary_buffer)
 
         stage_timings["context_optimization_time"] = time.time() - context_opt_start
 
         logger.info(f"[{trace_id}] Prompt built, invoking LLM", extra={**log_context, "stage": "llm_invocation_start",
                                                                        "message_count": len(
-                                                                           messages) if messages else 0, })
+                                                                           final_assemble_messages) if final_assemble_messages else 0, })
 
         # Track LLM invocation time
         llm_start = time.time()
 
         # Use asyncio.to_thread to avoid blocking the event loop during LLM API call
         # This is critical as LLM invocations can take 1-5 seconds
-        final_resp = await asyncio.to_thread(self.llm_model.invoke, messages,
+        final_llm_resp = await asyncio.to_thread(self.llm_model.invoke, final_assemble_messages,
                                              config=getattr(mcp_context, "langchain_config", None))
 
         stage_timings["llm_time"] = time.time() - llm_start
 
-        text = getattr(final_resp, "content", str(final_resp))
+        final_llm_resp_text = getattr(final_llm_resp, "content", str(final_llm_resp))
 
         # Track token usage if available
-        if hasattr(final_resp, "usage_metadata"):
-            usage = final_resp.usage_metadata
+        if hasattr(final_llm_resp, "usage_metadata"):
+            usage = final_llm_resp.usage_metadata
             token_usage["input"] = getattr(usage, "input_tokens", 0)
             token_usage["output"] = getattr(usage, "output_tokens", 0)
             token_usage["total"] = getattr(usage, "total_tokens", 0)
 
         logger.info(f"[{trace_id}] LLM invocation completed",
-            extra={**log_context, "stage": "llm_invocation_complete", "response_length": len(text) if text else 0, })
+            extra={**log_context, "stage": "llm_invocation_complete", "response_length": len(final_llm_resp_text) if final_llm_resp_text else 0, })
 
         # Persist all data (session memory + business summaries) in parallel
         logger.info(f"[{trace_id}] Persisting session memory and business summaries",
@@ -226,8 +228,8 @@ class ContextEngineService:
 
         # Use PersistenceCoordinator to handle all persistence in parallel
         persistence_result = await self.persistence_coordinator.persist_turn_async(business_id=request.business_id,
-            session_id=request.session_id, user_query=request.query, ai_response=text,
-            langchain_memory=langchain_summary_memory, mcp_context=mcp_context, session_context=context)
+            session_id=request.session_id, user_query=request.query, ai_response=final_llm_resp_text,
+            langchain_memory=langchain_summary_memory, mcp_context=mcp_context, session_context=session_context)
 
         stage_timings["persistence_time"] = time.time() - persistence_start
 
@@ -250,7 +252,7 @@ class ContextEngineService:
                 logger.warning(f"[{trace_id}] Failed to record metrics: {e}")
 
         logger.info(f"[{trace_id}] Context Engine request processing completed successfully",
-                    extra={**log_context, "stage": "complete", "response_length": len(text) if text else 0,
+                    extra={**log_context, "stage": "complete", "response_length": len(final_llm_resp_text) if final_llm_resp_text else 0,
                            "total_time": stage_timings["total_time"], })
-        return {"response": text, "response_mode": getattr(mcp_context, "response_mode", None),
-                "debug_logs": tool_stage.debug_logs if request.debug else [], }
+        return {"response": final_llm_resp_text, "response_mode": getattr(mcp_context, "response_mode", None),
+                "debug_logs": mcp_tool_call_result.debug_logs if request.debug else [], }

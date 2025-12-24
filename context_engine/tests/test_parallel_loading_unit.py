@@ -1,14 +1,11 @@
 # context_engine/tests/test_parallel_loading_unit.py
 
-import asyncio
 import pytest
-from unittest.mock import Mock, AsyncMock
-from typing import Optional
+from unittest.mock import Mock
 
-from context_engine.fusion.parallel_context_loader import (
+from context_engine.memory.parallel_context_loader import (
     ParallelContextLoader,
     ContextPrefetcher,
-    ParallelLoadResult,
     PrefetchedContext
 )
 from context_engine.models.session import SessionContext

@@ -1,12 +1,13 @@
 # context_engine/fusion/prompt_builder.py
-from typing import List, Optional
-from langchain_core.messages import BaseMessage, HumanMessage
 import logging
+from typing import Any
+from typing import List, Optional
+
+from langchain_core.messages import BaseMessage, HumanMessage
 
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.smart_context_manager import SmartContextManager
-
-from typing import Any
+from context_engine.models.mcp_context import MCPContext
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ class PromptBuilder:
     """
 
     def __init__(self, message_builder: DefaultMessageBuilder,
-            context_manager: Optional[SmartContextManager] = None) -> None:
+                 context_manager: Optional[SmartContextManager] = None) -> None:
         """
         Initialize the Prompt Builder with a message builder component.
         
@@ -40,9 +41,9 @@ class PromptBuilder:
         self.message_builder = message_builder
         self.context_manager = context_manager
 
-    async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
-            selection_message: Optional[BaseMessage], tool_result_messages: List[BaseMessage], summary_memory: str, ) -> \
-    List[BaseMessage]:
+    async def synthesize(self, mcp_context: MCPContext, *, chat_history: List[BaseMessage],
+                         selection_message: Optional[BaseMessage], tool_result_messages: List[BaseMessage],
+                         summary_memory: str, ) -> List[BaseMessage]:
         """
         Synthesize the complete message sequence for LLM invocation.
         
@@ -76,8 +77,9 @@ class PromptBuilder:
 
             # Optimize context to fit within token budget
             optimized = await self.context_manager.optimize_context(query=mcp_context.request.query,
-                chat_history=chat_history, summaries=summary_memory, tool_results=tool_result_messages,
-                resources=mcp_context.resources)
+                                                                    chat_history=chat_history, summaries=summary_memory,
+                                                                    tool_results=tool_result_messages,
+                                                                    resources=mcp_context.resources)
 
             # Use optimized context
             chat_history = optimized.selected_messages
@@ -87,16 +89,14 @@ class PromptBuilder:
 
             # Log optimization metrics for monitoring
             metrics = optimized.get_metrics()
-            logger.info(
-                f"Context optimized: {optimized.total_tokens} tokens "
-                f"({metrics['budget_utilization_pct']} utilization), "
-                f"{len(optimized.selected_messages)} messages, "
-                f"{len(optimized.selected_tool_results)} tool results, "
-                f"{len(optimized.selected_resources)} resources. "
-                f"Dropped: {metrics['dropped_messages']} messages, "
-                f"{metrics['dropped_tool_results']} tool results, "
-                f"{metrics['dropped_resources']} resources"
-            )
+            logger.info(f"Context optimized: {optimized.total_tokens} tokens "
+                        f"({metrics['budget_utilization_pct']} utilization), "
+                        f"{len(optimized.selected_messages)} messages, "
+                        f"{len(optimized.selected_tool_results)} tool results, "
+                        f"{len(optimized.selected_resources)} resources. "
+                        f"Dropped: {metrics['dropped_messages']} messages, "
+                        f"{metrics['dropped_tool_results']} tool results, "
+                        f"{metrics['dropped_resources']} resources")
 
         # Build the system prefix from MCP context to provide instructions and domain knowledge
         # This is separated from the message builder to allow for context-specific customization
@@ -106,6 +106,9 @@ class PromptBuilder:
         # The message builder handles the complex ordering logic and ensures proper message formatting
         # This allows for easy modification of prompt structure without changing synthesis logic
         messages = self.message_builder.assemble_final(system_prefix=system_prefix, chat_history=chat_history,
-            current_user_turn=HumanMessage(content=mcp_context.request.query), tool_selection_message=selection_message,
-            tool_result_messages=tool_result_messages, summary_memory=summary_memory, )
+                                                       current_user_turn=HumanMessage(
+                                                           content=mcp_context.request.query),
+                                                       tool_selection_message=selection_message,
+                                                       tool_result_messages=tool_result_messages,
+                                                       summary_memory=summary_memory, )
         return messages

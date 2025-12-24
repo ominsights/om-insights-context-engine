@@ -10,7 +10,7 @@ from context_engine.memory.context_loader import ContextLoader
 from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.resources.resource_loader import ResourceLoader
 from context_engine.fusion.prompt_builder import PromptBuilder
-from context_engine.fusion.parallel_context_loader import ParallelContextLoader
+from context_engine.memory.parallel_context_loader import ParallelContextLoader
 from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.service.context_engine_service import ContextEngineService
@@ -331,6 +331,8 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         ContextEngineService,
         mcp_client=mcp.mcp_client,
         prompt_builder=prompt_builder,
+        #Difference between context loader and parallel_context_loader is one loads the session memory
+        # and other loads the business and statis context of that business together
         context_loader=context_loader,
         persistence_coordinator=persistence_coordinator,
         llm_model=mcp.llm,
