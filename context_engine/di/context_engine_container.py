@@ -47,8 +47,9 @@ def provide_session_memory_store(core, config: dict):
             max_messages=session_mem_cfg.get("max_messages", 40),
         )
     else:
-        # Get the redis_client from the aws_clients provider (reuses existing logic)
-        redis_client = core().aws_clients().redis_client
+        # Get the redis_client from the aws_clients provider
+        # core is already the container instance (not a callable)
+        redis_client = core.aws_clients().redis_client
         logger.info("Using RedisSessionMemoryStore with shared Redis client")
         return RedisSessionMemoryStore(
             redis_client,
@@ -172,14 +173,14 @@ def validate_container_configuration(container: containers.DeclarativeContainer)
                 'db_name': container.config.mongo.db_name(),
                 'collection_name': container.config.mongo.collection_name(),
             },
+            'llm': {
+                'model': container.config.llm.model(),
+                'temperature': container.config.llm.temperature(),
+                'api_key': container.config.llm.api_key(),
+            },
             'mcp': {
                 'timeout': container.config.mcp.timeout(),
                 'servers': container.config.mcp.servers(),
-                'llm': {
-                    'model': container.config.mcp.llm.model(),
-                    'temperature': container.config.mcp.llm.temperature(),
-                    'api_key': container.config.mcp.llm.api_key(),
-                },
                 'postprocessing': {
                     'aoss_threshold': container.config.mcp.postprocessing.aoss_threshold(),
                 }
@@ -260,8 +261,8 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     mcp_tool_cache = providers.Singleton(
         MCPToolCache,
         redis_client=redis_client_factory,
-        default_ttl=config.caching.tool_cache.get('default_ttl', 300),
-        tool_ttl_config=config.caching.tool_cache.get('tool_specific_ttl', {}),
+        default_ttl=config.caching.tool_cache.default_ttl,
+        tool_ttl_config=config.caching.tool_cache.tool_specific_ttl,
     )
 
     # --- Shared LLM (used by service, memory, and MCP) ---
@@ -296,9 +297,8 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     # Parallel Context Loader (for concurrent loading)
     parallel_context_loader = providers.Singleton(
         ParallelContextLoader,
-        session_memory_store=session_memory_store,
         summary_store=summary_store,
-        resource_loader = static_resource_store,
+        resource_loader=static_resource_store,
         timeout=2.0,  # 2 second timeout for parallel operations
     )
 
@@ -306,7 +306,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     performance_metrics = providers.Singleton(
         PerformanceMetrics,
         redis_client=redis_client_factory,
-        retention_hours=config.performance.get('metrics_retention_hours', 24),
+        retention_hours=config.performance.metrics_retention_hours,
     )
 
     # Semantic Cache (for query response caching)
@@ -324,7 +324,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         SmartContextManager,
         reranker=None,  # Can be enhanced with a reranker later
         token_counter=None,  # Will use tiktoken by default
-        max_tokens=config.performance.get('max_context_tokens', 4000),
+        max_tokens=config.performance.max_context_tokens,
     )
 
     # Context Loader (for loading session context and memory)
@@ -332,7 +332,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         ContextLoader,
         store=session_memory_store,
         language_model=llm,  # Use shared LLM
-        max_token_limit=config.memory.get('max_token_limit', 1600),
+        max_token_limit=config.memory.max_token_limit,
     )
 
     # Persistence Coordinator (for persisting session memory and business summaries)
@@ -341,21 +341,21 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         session_memory_store=session_memory_store,
         summary_store=summary_store,
         language_model=llm,  # Use shared LLM
-        max_token_limit=config.memory.get('max_token_limit', 1600),
-        rollup_every_n_turns=config.memory.get('rollup_every_n_turns', 10),
-        keep_last_messages=config.memory.get('keep_last_messages', 4),
-        compression_enabled=config.memory.get('compression_enabled', True),
-        compression_threshold=config.memory.get('compression_threshold', 0.8),
-        compression_target=config.memory.get('compression_target', 0.6),
-        compression_keep_recent=config.memory.get('compression_keep_recent', 3),
+        max_token_limit=config.memory.max_token_limit,
+        rollup_every_n_turns=config.memory.rollup_every_n_turns,
+        keep_last_messages=config.memory.keep_last_messages,
+        compression_enabled=config.memory.compression_enabled,
+        compression_threshold=config.memory.compression_threshold,
+        compression_target=config.memory.compression_target,
+        compression_keep_recent=config.memory.compression_keep_recent,
     )
 
     # Telemetry Coordinator (centralized logging, metrics, and tracing)
     telemetry_coordinator = providers.Singleton(
         TelemetryCoordinator,
         performance_metrics=performance_metrics,
-        langfuse_enabled=config.observability.get('langfuse_enabled', True),
-        min_log_level=config.observability.get('min_log_level', 'INFO'),
+        langfuse_enabled=config.observability.langfuse_enabled,
+        min_log_level=config.observability.min_log_level,
     )
 
     # Final Context Engine Service

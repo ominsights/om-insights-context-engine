@@ -44,7 +44,8 @@ class PerformanceMetrics:
             retention_hours: How long to retain metrics (default: 24 hours)
         """
         self.redis_client = redis_client
-        self.retention_hours = retention_hours
+        # Ensure retention_hours is an int, not a provider or None
+        self.retention_hours = int(retention_hours) if retention_hours is not None else 24
         
         # Redis key prefixes
         self.metrics_prefix = "metrics"

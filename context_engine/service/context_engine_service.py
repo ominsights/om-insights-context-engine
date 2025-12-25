@@ -111,7 +111,7 @@ class ContextEngineService:
                     "summary_length": len(
                         langchain_summary_memory.moving_summary_buffer) if langchain_summary_memory.moving_summary_buffer else 0,
                     "history_message_count": len(langchain_summary_memory.chat_memory.messages), "resource_count": len(
-                        parallel_business_resource_result.resources) if parallel_business_resource_result.resources else 0,
+                        parallel_business_resource_result.business_resources) if parallel_business_resource_result.business_resources else 0,
                     "load_errors": parallel_business_resource_result.errors})
 
                 # Phase 2: MCP Context Assembly
@@ -121,7 +121,7 @@ class ContextEngineService:
                     conversation_id=request.conversation_id,
                     history=[m for m in langchain_summary_memory.chat_memory.messages if isinstance(m, HumanMessage)],
                     summary_memory=langchain_summary_memory.moving_summary_buffer,
-                    resources=parallel_business_resource_result.resources if parallel_business_resource_result.resources else [])
+                    resources=parallel_business_resource_result.business_resources if parallel_business_resource_result.business_resources else [])
 
                 tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources)})
 

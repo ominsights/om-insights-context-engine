@@ -77,7 +77,7 @@ mcp:
   servers:
     default:
       # Server URL (required)
-      url: "http://localhost:8000/mcp"
+      url: "http://localhost:8000/sse"
       # Transport protocol (default: sse)
       transport: "sse"
   

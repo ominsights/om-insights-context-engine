@@ -27,8 +27,8 @@ class ConfigValidator:
         "mongo.db_name",
         "mongo.collection_name",
         "mcp.servers",
-        "mcp.llm.model",
-        "mcp.llm.api_key",
+        "llm.model",  # Changed from mcp.llm.model
+        "llm.api_key",  # Changed from mcp.llm.api_key
     ]
     
     # Optional configuration keys with default values
@@ -37,7 +37,7 @@ class ConfigValidator:
         "session_memory.ttl_seconds": 86400,
         "session_memory.max_messages": 50,
         "mcp.timeout": 600,
-        "mcp.llm.temperature": 0.0,
+        "llm.temperature": 0.0,  # Changed from mcp.llm.temperature
         "mcp.postprocessing.aoss_threshold": 80.0,
     }
     
@@ -195,11 +195,11 @@ class ConfigValidator:
             )
         
         # Validate temperature
-        temperature = cls._get_nested_value(config, "mcp.llm.temperature")
+        temperature = cls._get_nested_value(config, "llm.temperature")
         if temperature is not None and (not isinstance(temperature, (int, float)) or temperature < 0 or temperature > 2):
             raise ConfigurationError(
                 "LLM temperature must be between 0 and 2",
-                config_key="mcp.llm.temperature",
+                config_key="llm.temperature",
                 details={"value": temperature}
             )
         

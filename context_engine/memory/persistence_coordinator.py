@@ -266,7 +266,7 @@ class PersistenceCoordinator:
 
         # Check if we've hit the rollup threshold to prevent unbounded history growth
         # Using a deterministic turn count ensures predictable behavior across instances
-        turn_count = int(latest_context.meta.get("turn_count", 0)) + 1
+        turn_count = int((latest_context.meta or {}).get("turn_count", 0)) + 1
         rolled_summary: Optional[str] = None
 
         if turn_count >= self.rollup_every_n_turns:
