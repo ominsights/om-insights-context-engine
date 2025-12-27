@@ -32,6 +32,17 @@ from langchain_openai import ChatOpenAI
 logger = StructuredLogger.get_logger("context-engine")
 
 
+def provide_async_redis_client(core):
+    """
+    Provide async Redis client from core container.
+    
+    Returns the async_redis_client from AWSClientProvider for use with
+    async caching components (PerformanceMetrics, MCPToolCache, SemanticCache).
+    """
+    aws_clients_instance = core.aws_clients()
+    return aws_clients_instance.async_redis_client
+
+
 def provide_session_memory_store(core, config: dict):
     """
     Provide session memory store based on configuration.
@@ -251,16 +262,17 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         collection_name="static_resources",
     )
 
-    # Redis client factory (for accessing redis_client from core container)
-    redis_client_factory = providers.Factory(
-        lambda aws_clients: aws_clients().redis_client,
-        aws_clients=core.provided.aws_clients
+    # Async Redis client from core container (for caching components)
+    # Use a provider function to properly resolve the async_redis_client
+    async_redis_client = providers.Singleton(
+        provide_async_redis_client,
+        core=core
     )
 
     # MCP Tool Cache (for tool result caching) - defined early so it can be passed to MCP container
     mcp_tool_cache = providers.Singleton(
         MCPToolCache,
-        redis_client=redis_client_factory,
+        redis_client=async_redis_client,
         default_ttl=config.caching.tool_cache.default_ttl,
         tool_ttl_config=config.caching.tool_cache.tool_specific_ttl,
     )
@@ -305,14 +317,14 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     # Performance Metrics (for monitoring and observability)
     performance_metrics = providers.Singleton(
         PerformanceMetrics,
-        redis_client=redis_client_factory,
+        redis_client=async_redis_client,
         retention_hours=config.performance.metrics_retention_hours,
     )
 
     # Semantic Cache (for query response caching)
     semantic_cache = providers.Singleton(
         SemanticCache,
-        redis_client=redis_client_factory,
+        redis_client=async_redis_client,
         embedding_model_name=config.caching.semantic_cache.get('embedding_model', 'sentence-transformers/all-MiniLM-L6-v2'),
         similarity_threshold=config.caching.semantic_cache.get('similarity_threshold', 0.92),
         ttl_seconds=config.caching.semantic_cache.get('ttl_seconds', 3600),
