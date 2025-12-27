@@ -15,17 +15,31 @@ from .external import (
     RedisError,
     BedrockError,
 )
+from .registration import (
+    CE_ERROR_CODES,
+    register_context_engine_errors,
+    get_context_engine_error_codes,
+)
 
 __all__ = [
+    # Base exception
     "ContextEngineException",
+    # Validation
     "ValidationError",
+    # Configuration
     "ConfigurationError",
+    # Service layer
     "ServiceError",
     "MCPExecutionError",
     "MemoryError",
     "PromptBuildingError",
+    # External services
     "ExternalServiceError",
     "MongoDBError",
     "RedisError",
     "BedrockError",
+    # Registration
+    "CE_ERROR_CODES",
+    "register_context_engine_errors",
+    "get_context_engine_error_codes",
 ]

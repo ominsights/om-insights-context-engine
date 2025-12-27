@@ -1,7 +1,8 @@
 from typing import Dict, Any
-import logging
 
-logger = logging.getLogger(__name__)
+from shared_layer.logging import StructuredLogger
+
+logger = StructuredLogger.get_logger("business-memory")
 
 
 class BusinessSummaryStore:

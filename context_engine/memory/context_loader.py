@@ -15,9 +15,9 @@ from langchain_core.language_models import BaseLanguageModel
 from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.session import SessionContext
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger, log_operation
 
-logger = Logger()
+logger = StructuredLogger.get_logger("context-engine")
 
 
 class ContextLoader:
@@ -52,6 +52,7 @@ class ContextLoader:
         self.language_model = language_model
         self.max_token_limit = max_token_limit
 
+    @log_operation(component="ContextLoader")
     async def load_session_context(self, *, business_id: str, session_id: str) -> Tuple[
         ConversationSummaryBufferMemory, Optional[SessionContext]]:
         """

@@ -22,14 +22,14 @@ from context_engine.cache.semantic_cache import SemanticCache
 from context_engine.cache.mcp_tool_cache import MCPToolCache
 from context_engine.cache.cache_interceptor import CacheInterceptor
 from shared_layer.core_container import CoreContainer
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from context_engine.di.mcp_client_container import MCPClientContainer
 
 # LLM imports
 from langchain_openai import ChatOpenAI
 
-logger = Logger()
+logger = StructuredLogger.get_logger("context-engine")
 
 
 def provide_session_memory_store(core, config: dict):

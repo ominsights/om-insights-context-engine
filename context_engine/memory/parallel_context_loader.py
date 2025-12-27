@@ -1,14 +1,15 @@
 # context_engine/fusion/parallel_context_loader.py
 
 import asyncio
-import logging
 from typing import Optional, Dict, List, Any
 from pydantic import BaseModel, Field
+
+from shared_layer.logging import StructuredLogger
 
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.resources.resource_loader import ResourceLoader
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("parallel-loader")
 
 
 class ParallelLoadResult(BaseModel):

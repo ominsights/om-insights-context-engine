@@ -1,5 +1,4 @@
 # context_engine/fusion/prompt_builder.py
-import logging
 from typing import Any
 from typing import List, Optional
 
@@ -8,8 +7,9 @@ from langchain_core.messages import BaseMessage, HumanMessage
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.models.mcp_context import MCPContext
+from shared_layer.logging import log_operation, StructuredLogger
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("prompt-builder")
 
 
 class PromptBuilder:
@@ -41,6 +41,7 @@ class PromptBuilder:
         self.message_builder = message_builder
         self.context_manager = context_manager
 
+    @log_operation(component="PromptBuilder")
     async def synthesize(self, mcp_context: MCPContext, *, chat_history: List[BaseMessage],
                          selection_message: Optional[BaseMessage], tool_result_messages: List[BaseMessage],
                          summary_memory: str, ) -> List[BaseMessage]:

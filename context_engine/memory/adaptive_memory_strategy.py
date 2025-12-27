@@ -13,12 +13,12 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 from typing import Optional
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.session import SessionContext
 
-logger = Logger()
+logger = StructuredLogger.get_logger("memory-strategy")
 
 
 class AdaptiveMemoryStrategy:

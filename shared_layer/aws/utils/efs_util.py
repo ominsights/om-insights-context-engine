@@ -3,9 +3,11 @@ import shutil
 import subprocess
 import logging
 
+from shared_layer.logging import StructuredLogger
+
 # Configure Logging
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("efs-util")
 
 
 def clean_up_efs(efs_path="/mnt/efs/"):

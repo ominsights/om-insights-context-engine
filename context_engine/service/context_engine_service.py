@@ -12,6 +12,7 @@ from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.request import Request
 from context_engine.observability import TelemetryCoordinator
+from shared_layer.logging import log_operation
 
 
 class ContextEngineService:
@@ -77,6 +78,7 @@ class ContextEngineService:
         self.parallel_loader = parallel_loader
         self.smart_context_manager = smart_context_manager
 
+    @log_operation(component="ContextEngineService")
     async def process_request(self, request: Request, trace_id: str = None) -> Dict:
         """
         Process an incoming request through the Context Engine.

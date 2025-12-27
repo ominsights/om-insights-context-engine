@@ -18,9 +18,9 @@ from context_engine.memory.intelligent_compressor import IntelligentMemoryCompre
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger, log_operation
 
-logger = Logger()
+logger = StructuredLogger.get_logger("context-engine")
 
 
 class PersistenceCoordinator:
@@ -86,6 +86,7 @@ class PersistenceCoordinator:
         else:
             self.compressor = None
 
+    @log_operation(component="PersistenceCoordinator")
     async def persist_turn_async(self, *, business_id: str, session_id: str, user_query: str, ai_response: str,
             langchain_memory: ConversationSummaryBufferMemory, mcp_context: MCPContext,
             session_context: Optional[SessionContext] = None) -> Dict[str, Any]:

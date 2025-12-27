@@ -1,9 +1,9 @@
 import json
 import boto3
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 from shared_layer.model.response import Response
 
-logger = Logger()
+logger = StructuredLogger.get_logger("sqs-adapter")
 
 
 class SQSAdapter:

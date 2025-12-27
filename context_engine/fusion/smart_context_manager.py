@@ -5,14 +5,15 @@ This module provides the SmartContextManager class that optimizes context
 to fit within token budgets while maximizing relevance to the current query.
 """
 
-import logging
 from dataclasses import dataclass
 from typing import List, Optional, Dict, Any, Tuple, Callable
+
+from shared_layer.logging import StructuredLogger
 
 import tiktoken
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("context-manager")
 
 
 @dataclass

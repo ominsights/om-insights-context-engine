@@ -1,8 +1,47 @@
 """
 Langfuse v3 tracing utilities for LangChain/LangGraph
 
-Usage patterns:
---------------
+.. deprecated::
+    This module is deprecated and will be removed in a future version.
+    The OmInsights platform has moved to a simpler centralized logging framework
+    that does not depend on Langfuse for core functionality.
+    
+    Please migrate to the new centralized logging framework:
+    
+    # Old usage (deprecated):
+    from shared_layer.logging.langfuse_logger import LangfuseTracing
+    LangfuseTracing.init_from_env()
+    with LangfuseTracing.start_trace(name="my-trace") as span:
+        ...
+    
+    # New usage (recommended):
+    from shared_layer.logging import StructuredLogger, LogContext, log_operation
+    
+    # Set context for automatic trace correlation
+    LogContext.set(trace_id="my-trace-id", business_id="biz-1")
+    
+    # Use structured logger
+    logger = StructuredLogger.get_logger("my-service")
+    logger.info("Processing request", extra_field="value")
+    
+    # Or use decorator for automatic entry/exit logging
+    @log_operation(component="MyComponent")
+    async def my_function():
+        ...
+
+The new StructuredLogger provides:
+- Automatic trace_id, business_id, session_id context propagation
+- JSON structured output for log aggregation (CloudWatch, ELK, etc.)
+- Sensitive data filtering
+- Operation logging decorator (@log_operation)
+- FastAPI middleware integration (LoggingMiddleware)
+- No external service dependencies
+
+If Langfuse tracing is needed in the future, it should be added as an optional
+plugin rather than a core dependency.
+
+Legacy Usage patterns (deprecated):
+----------------------------------
 1) App startup (once):
     LangfuseTracing.init_from_env()
 
@@ -36,11 +75,21 @@ Usage patterns:
 
 from __future__ import annotations
 import os
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 from langfuse import Langfuse, get_client
 from langfuse.langchain import CallbackHandler
 import logging
+
+# Emit deprecation warning when this module is imported
+warnings.warn(
+    "shared_layer.logging.langfuse_logger is deprecated and will be removed in a future version. "
+    "Use 'from shared_layer.logging import StructuredLogger, LogContext, log_operation' instead. "
+    "See module docstring for migration guide.",
+    DeprecationWarning,
+    stacklevel=2
+)
 
 logger = logging.getLogger(__name__)
 

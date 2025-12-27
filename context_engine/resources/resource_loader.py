@@ -1,10 +1,11 @@
 from typing import List, Dict, Any
-import logging
+
+from shared_layer.logging import StructuredLogger
 
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.models.request import Request
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("resource-loader")
 
 
 class ResourceLoader:

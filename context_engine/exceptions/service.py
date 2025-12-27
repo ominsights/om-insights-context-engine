@@ -1,5 +1,7 @@
 """Service layer exceptions."""
 
+from typing import Any, Dict, Optional
+
 from .base import ContextEngineException
 
 
@@ -32,18 +34,35 @@ class MCPExecutionError(ServiceError):
         - Tool selection failed
     """
     
-    def __init__(self, message: str, tool_name: str = None, details: dict = None):
+    def __init__(
+        self,
+        message: str,
+        tool_name: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None,
+        stage: Optional[str] = None,
+        component: Optional[str] = None,
+        cause: Optional[Exception] = None
+    ):
         """Initialize MCP execution error.
         
         Args:
             message: Human-readable error message
             tool_name: Optional name of the tool that failed
             details: Optional dictionary containing additional error context
+            stage: Processing stage where error occurred
+            component: Component name where error originated
+            cause: Original exception that caused this error
         """
-        error_details = details or {}
+        error_details = details.copy() if details else {}
         if tool_name:
             error_details["tool_name"] = tool_name
-        super().__init__(message, error_details)
+        super().__init__(
+            message=message,
+            details=error_details,
+            stage=stage,
+            component=component,
+            cause=cause
+        )
 
 
 class MemoryError(ServiceError):
@@ -59,18 +78,35 @@ class MemoryError(ServiceError):
         - Memory store unavailable
     """
     
-    def __init__(self, message: str, memory_type: str = None, details: dict = None):
+    def __init__(
+        self,
+        message: str,
+        memory_type: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None,
+        stage: Optional[str] = None,
+        component: Optional[str] = None,
+        cause: Optional[Exception] = None
+    ):
         """Initialize memory error.
         
         Args:
             message: Human-readable error message
             memory_type: Optional type of memory (e.g., 'session', 'business')
             details: Optional dictionary containing additional error context
+            stage: Processing stage where error occurred
+            component: Component name where error originated
+            cause: Original exception that caused this error
         """
-        error_details = details or {}
+        error_details = details.copy() if details else {}
         if memory_type:
             error_details["memory_type"] = memory_type
-        super().__init__(message, error_details)
+        super().__init__(
+            message=message,
+            details=error_details,
+            stage=stage,
+            component=component,
+            cause=cause
+        )
 
 
 class PromptBuildingError(ServiceError):
@@ -86,15 +122,32 @@ class PromptBuildingError(ServiceError):
         - Prompt exceeds token limit
     """
     
-    def __init__(self, message: str, component: str = None, details: dict = None):
+    def __init__(
+        self,
+        message: str,
+        prompt_component: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None,
+        stage: Optional[str] = None,
+        component: Optional[str] = None,
+        cause: Optional[Exception] = None
+    ):
         """Initialize prompt building error.
         
         Args:
             message: Human-readable error message
-            component: Optional component that failed (e.g., 'context_fusion', 'reranking')
+            prompt_component: Optional component that failed (e.g., 'context_fusion', 'reranking')
             details: Optional dictionary containing additional error context
+            stage: Processing stage where error occurred
+            component: Component name where error originated
+            cause: Original exception that caused this error
         """
-        error_details = details or {}
-        if component:
-            error_details["component"] = component
-        super().__init__(message, error_details)
+        error_details = details.copy() if details else {}
+        if prompt_component:
+            error_details["prompt_component"] = prompt_component
+        super().__init__(
+            message=message,
+            details=error_details,
+            stage=stage,
+            component=component,
+            cause=cause
+        )

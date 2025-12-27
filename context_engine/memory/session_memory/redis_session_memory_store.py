@@ -1,15 +1,21 @@
 # context_engine/memory/redis_session_memory_store.py
+"""Redis-backed session memory store with graceful fallback.
+
+This module provides RedisSessionMemoryStore for short-term session memory
+with sliding TTL. Uses StructuredLogger for consistent JSON logging with
+automatic trace_id correlation.
+"""
 from __future__ import annotations
 import json, time
 from typing import List, Optional, Dict, Any
 from glide import GlideClusterClient
-import logging
 
+from shared_layer.logging.structured_logger import StructuredLogger
 from context_engine.models.session import SessionContext, ChatMessage
 from .session_memory_store import SessionMemoryStore
 from .inmemory_session_memory_store import InMemorySessionMemoryStore
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger()
 
 class RedisSessionMemoryStore(SessionMemoryStore):
     """
@@ -17,6 +23,9 @@ class RedisSessionMemoryStore(SessionMemoryStore):
     Keys per session:
       - <prefix>:sess:{biz}:{sid}:history  (Redis LIST of JSON messages)
       - <prefix>:sess:{biz}:{sid}:meta     (Redis HASH with last_access_ts, created_ts)
+    
+    Uses StructuredLogger for consistent JSON logging with trace_id correlation.
+    Includes graceful fallback to in-memory store when Redis is unavailable.
     """
 
     def __init__(
@@ -63,12 +72,21 @@ class RedisSessionMemoryStore(SessionMemoryStore):
             # Simple ping to check connectivity
             self.r.ping()
             if not self._redis_available:
-                logger.info("Redis connection restored for session memory, switching from fallback mode")
+                logger.info(
+                    "Redis connection restored for session memory, switching from fallback mode",
+                    component="RedisSessionMemoryStore",
+                    operation="health_check"
+                )
             self._redis_available = True
             return True
         except Exception as e:
             if self._redis_available:
-                logger.warning(f"Redis unavailable for session memory, switching to in-memory fallback: {e}")
+                logger.warning(
+                    f"Redis unavailable for session memory, switching to in-memory fallback: {e}",
+                    component="RedisSessionMemoryStore",
+                    operation="health_check",
+                    error_type=type(e).__name__
+                )
             self._redis_available = False
             return False
     
@@ -76,7 +94,14 @@ class RedisSessionMemoryStore(SessionMemoryStore):
     def load_context(self, business_id: str, session_id: str) -> Optional[SessionContext]:
         # Check Redis health and use fallback if needed
         if not self._check_redis_health():
-            logger.info(f"Using fallback store to load context for {business_id}/{session_id}")
+            logger.info(
+                f"Using fallback store to load context",
+                component="RedisSessionMemoryStore",
+                operation="load_context",
+                business_id=business_id,
+                session_id=session_id,
+                fallback=True
+            )
             return self._fallback_store.load_context(business_id, session_id)
         
         try:
@@ -111,13 +136,28 @@ class RedisSessionMemoryStore(SessionMemoryStore):
                 meta=meta or {}
             )
         except Exception as e:
-            logger.error(f"Error loading context from Redis: {e}, falling back to in-memory")
+            logger.error(
+                f"Error loading context from Redis: {e}, falling back to in-memory",
+                exc_info=e,
+                component="RedisSessionMemoryStore",
+                operation="load_context",
+                business_id=business_id,
+                session_id=session_id,
+                error_type=type(e).__name__
+            )
             return self._fallback_store.load_context(business_id, session_id)
 
     def save_context(self, context: SessionContext) -> None:
         # Check Redis health and use fallback if needed
         if not self._check_redis_health():
-            logger.info(f"Using fallback store to save context for {context.business_id}/{context.session_id}")
+            logger.info(
+                f"Using fallback store to save context",
+                component="RedisSessionMemoryStore",
+                operation="save_context",
+                business_id=context.business_id,
+                session_id=context.session_id,
+                fallback=True
+            )
             self._fallback_store.save_context(context)
             return
         
@@ -137,7 +177,15 @@ class RedisSessionMemoryStore(SessionMemoryStore):
             pipe.expire(mk, self.ttl)
             pipe.execute()
         except Exception as e:
-            logger.error(f"Error saving context to Redis: {e}, falling back to in-memory")
+            logger.error(
+                f"Error saving context to Redis: {e}, falling back to in-memory",
+                exc_info=e,
+                component="RedisSessionMemoryStore",
+                operation="save_context",
+                business_id=context.business_id,
+                session_id=context.session_id,
+                error_type=type(e).__name__
+            )
             self._fallback_store.save_context(context)
 
     def clear_context(self, business_id: str, session_id: str) -> None:
@@ -148,7 +196,15 @@ class RedisSessionMemoryStore(SessionMemoryStore):
                 self.r.delete(hk)
                 self.r.delete(mk)
             except Exception as e:
-                logger.error(f"Error clearing context from Redis: {e}")
+                logger.error(
+                    f"Error clearing context from Redis: {e}",
+                    exc_info=e,
+                    component="RedisSessionMemoryStore",
+                    operation="clear_context",
+                    business_id=business_id,
+                    session_id=session_id,
+                    error_type=type(e).__name__
+                )
         
         # Also clear from fallback
         self._fallback_store.clear_context(business_id, session_id)
@@ -157,7 +213,14 @@ class RedisSessionMemoryStore(SessionMemoryStore):
         """Merge-only update to meta; do not touch history."""
         # Check Redis health and use fallback if needed
         if not self._check_redis_health():
-            logger.info(f"Using fallback store to update meta for {business_id}/{session_id}")
+            logger.info(
+                f"Using fallback store to update meta",
+                component="RedisSessionMemoryStore",
+                operation="update_meta",
+                business_id=business_id,
+                session_id=session_id,
+                fallback=True
+            )
             self._fallback_store.update_meta(business_id, session_id, meta_patch)
             return
         
@@ -172,14 +235,29 @@ class RedisSessionMemoryStore(SessionMemoryStore):
             pipe.expire(mk, self.ttl)
             pipe.execute()
         except Exception as e:
-            logger.error(f"Error updating meta in Redis: {e}, falling back to in-memory")
+            logger.error(
+                f"Error updating meta in Redis: {e}, falling back to in-memory",
+                exc_info=e,
+                component="RedisSessionMemoryStore",
+                operation="update_meta",
+                business_id=business_id,
+                session_id=session_id,
+                error_type=type(e).__name__
+            )
             self._fallback_store.update_meta(business_id, session_id, meta_patch)
 
     def trim_history_keep_last(self, business_id: str, session_id: str, keep_last: int) -> None:
         """Keep only last N messages in history."""
         # Check Redis health and use fallback if needed
         if not self._check_redis_health():
-            logger.info(f"Using fallback store to trim history for {business_id}/{session_id}")
+            logger.info(
+                f"Using fallback store to trim history",
+                component="RedisSessionMemoryStore",
+                operation="trim_history",
+                business_id=business_id,
+                session_id=session_id,
+                fallback=True
+            )
             self._fallback_store.trim_history_keep_last(business_id, session_id, keep_last)
             return
         
@@ -194,14 +272,29 @@ class RedisSessionMemoryStore(SessionMemoryStore):
             pipe.expire(hk, self.ttl)
             pipe.execute()
         except Exception as e:
-            logger.error(f"Error trimming history in Redis: {e}, falling back to in-memory")
+            logger.error(
+                f"Error trimming history in Redis: {e}, falling back to in-memory",
+                exc_info=e,
+                component="RedisSessionMemoryStore",
+                operation="trim_history",
+                business_id=business_id,
+                session_id=session_id,
+                error_type=type(e).__name__
+            )
             self._fallback_store.trim_history_keep_last(business_id, session_id, keep_last)
 
     def append_messages(self, business_id: str, session_id: str, msgs: List[ChatMessage]) -> None:
         """Efficient append with maxlen enforcement."""
         # Check Redis health and use fallback if needed
         if not self._check_redis_health():
-            logger.info(f"Using fallback store to append messages for {business_id}/{session_id}")
+            logger.info(
+                f"Using fallback store to append messages",
+                component="RedisSessionMemoryStore",
+                operation="append_messages",
+                business_id=business_id,
+                session_id=session_id,
+                fallback=True
+            )
             self._fallback_store.append_messages(business_id, session_id, msgs)
             return
         
@@ -225,7 +318,15 @@ class RedisSessionMemoryStore(SessionMemoryStore):
             pipe.expire(mk, self.ttl)
             pipe.execute()
         except Exception as e:
-            logger.error(f"Error appending messages in Redis: {e}, falling back to in-memory")
+            logger.error(
+                f"Error appending messages in Redis: {e}, falling back to in-memory",
+                exc_info=e,
+                component="RedisSessionMemoryStore",
+                operation="append_messages",
+                business_id=business_id,
+                session_id=session_id,
+                error_type=type(e).__name__
+            )
             self._fallback_store.append_messages(business_id, session_id, msgs)
 
     # ---------- helpers ----------

@@ -1,6 +1,6 @@
 import boto3
 import redis
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 
 # Try to import Glide for production use, but fall back to redis-py if not available
 try:
@@ -23,7 +23,7 @@ class AWSClientProvider:
         self.config = config
         self._redis_client = None
         self._aws_region = self.config.get("aws_region", "us-east-1")
-        self.logger = Logger()
+        self.logger = StructuredLogger.get_logger("aws-clients")
 
         # ✅ Use profile directly for now (hardcoded)
         self._session = boto3.Session()

@@ -1,15 +1,16 @@
 """
 Cache interceptor for wrapping ContextEngineService with semantic caching.
 """
-import logging
 import time
 from typing import Dict, Optional
+
+from shared_layer.logging import StructuredLogger
 
 from context_engine.cache.semantic_cache import SemanticCache
 from context_engine.service.context_engine_service import ContextEngineService
 from context_engine.models.request import Request
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("cache-interceptor")
 
 
 class CacheInterceptor:

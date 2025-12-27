@@ -1,13 +1,29 @@
+"""Bedrock embedding adapter for AWS Bedrock integration.
+
+This module provides the BedrockEmbeddingAdapter for generating embeddings
+using Amazon Titan. Uses StructuredLogger for consistent JSON logging with
+automatic trace_id correlation.
+"""
+
 import json
 from typing import List
 from hashlib import sha256
 
-from shared_layer.repository.bedrock_repository import BedRockRepository
-from shared_layer.logging.logger import Logger
+from botocore.exceptions import BotoCoreError, ClientError
 
-logger = Logger()
+from shared_layer.repository.bedrock_repository import BedRockRepository
+from shared_layer.logging.structured_logger import StructuredLogger
+
+logger = StructuredLogger.get_logger()
 
 class BedrockEmbeddingAdapter(BedRockRepository):
+    """
+    Adapter for generating embeddings using Amazon Titan via AWS Bedrock.
+    
+    Uses StructuredLogger for consistent JSON logging with trace_id correlation.
+    Logs API errors with detailed context for debugging.
+    """
+    
     def __init__(self, bedrock_client, config, batch_size: int = 10):
         super().__init__(bedrock_client, config)
         self.client = bedrock_client  # Titan client
@@ -30,25 +46,49 @@ class BedrockEmbeddingAdapter(BedRockRepository):
         """
         embeddings = []
 
-        for text in input_texts:
+        for idx, text in enumerate(input_texts):
             payload = {
                 "inputText": text
             }
 
-            response = self.client.invoke_model(
-                modelId=self.model_id,
-                body=json.dumps(payload).encode("utf-8"),
-                accept="application/json",
-                contentType="application/json"
-            )
+            try:
+                response = self.client.invoke_model(
+                    modelId=self.model_id,
+                    body=json.dumps(payload).encode("utf-8"),
+                    accept="application/json",
+                    contentType="application/json"
+                )
 
-            body = json.loads(response["body"].read())
-            embedding = body.get("embedding")
+                body = json.loads(response["body"].read())
+                embedding = body.get("embedding")
 
-            if not embedding:
-                raise ValueError("Titan response missing 'embedding' key.")
+                if not embedding:
+                    raise ValueError("Titan response missing 'embedding' key.")
 
-            embeddings.append(embedding)
+                embeddings.append(embedding)
+                
+            except (BotoCoreError, ClientError) as e:
+                logger.error(
+                    f"Bedrock API error during embedding generation",
+                    exc_info=e,
+                    component="BedrockEmbeddingAdapter",
+                    operation="embed_batch",
+                    model_id=self.model_id,
+                    batch_index=idx,
+                    error_type=type(e).__name__
+                )
+                raise
+            except ValueError as e:
+                logger.error(
+                    f"Invalid response from Bedrock: {e}",
+                    exc_info=e,
+                    component="BedrockEmbeddingAdapter",
+                    operation="embed_batch",
+                    model_id=self.model_id,
+                    batch_index=idx,
+                    error_type="InvalidResponse"
+                )
+                raise
 
         return embeddings
 
@@ -62,7 +102,12 @@ class BedrockEmbeddingAdapter(BedRockRepository):
         Returns:
             List[dict]: Enriched with `embedding` field per chunk.
         """
-        logger.info("🔍 Starting batch embedding enrichment using Amazon Titan...")
+        logger.info(
+            "Starting batch embedding enrichment using Amazon Titan",
+            component="BedrockEmbeddingAdapter",
+            operation="enrich_with_embeddings",
+            batch_count=len(spacy_batches)
+        )
 
         texts_to_embed = []
         batch_refs = []
@@ -78,22 +123,61 @@ class BedrockEmbeddingAdapter(BedRockRepository):
             batch_texts = texts_to_embed[i:i + self.batch_size]
             ref_slice = batch_refs[i:i + self.batch_size]
 
-            embeddings = self.embed_batch(batch_texts)
+            try:
+                embeddings = self.embed_batch(batch_texts)
+            except Exception as e:
+                logger.error(
+                    f"Failed to generate embeddings for batch starting at index {i}",
+                    exc_info=e,
+                    component="BedrockEmbeddingAdapter",
+                    operation="enrich_with_embeddings",
+                    batch_start_index=i,
+                    batch_size=len(batch_texts),
+                    error_type=type(e).__name__
+                )
+                raise
 
             if len(embeddings) != len(batch_texts):
-                raise RuntimeError(f"❌ Titan returned {len(embeddings)} embeddings for {len(batch_texts)} inputs")
+                error_msg = f"Titan returned {len(embeddings)} embeddings for {len(batch_texts)} inputs"
+                logger.error(
+                    error_msg,
+                    component="BedrockEmbeddingAdapter",
+                    operation="enrich_with_embeddings",
+                    expected_count=len(batch_texts),
+                    actual_count=len(embeddings)
+                )
+                raise RuntimeError(error_msg)
 
             for (batch_idx, expected_hash), embedding in zip(ref_slice, embeddings):
                 original_text = " ".join(spacy_batches[batch_idx]["sentences"])
                 actual_hash = self._hash_text(original_text)
 
                 if expected_hash != actual_hash:
-                    raise ValueError(f"❌ Hash mismatch on chunk {batch_idx}. Embedding mismatch risk!")
+                    error_msg = f"Hash mismatch on chunk {batch_idx}. Embedding mismatch risk!"
+                    logger.error(
+                        error_msg,
+                        component="BedrockEmbeddingAdapter",
+                        operation="enrich_with_embeddings",
+                        batch_index=batch_idx
+                    )
+                    raise ValueError(error_msg)
 
                 if not isinstance(embedding, list) or not all(isinstance(x, (float, int)) for x in embedding):
-                    raise ValueError(f"❌ Invalid embedding format in batch {batch_idx}")
+                    error_msg = f"Invalid embedding format in batch {batch_idx}"
+                    logger.error(
+                        error_msg,
+                        component="BedrockEmbeddingAdapter",
+                        operation="enrich_with_embeddings",
+                        batch_index=batch_idx
+                    )
+                    raise ValueError(error_msg)
 
                 spacy_batches[batch_idx]["embedding"] = embedding
 
-        logger.info("✅ All embeddings added successfully.")
+        logger.info(
+            "All embeddings added successfully",
+            component="BedrockEmbeddingAdapter",
+            operation="enrich_with_embeddings",
+            total_embeddings=len(spacy_batches)
+        )
         return spacy_batches

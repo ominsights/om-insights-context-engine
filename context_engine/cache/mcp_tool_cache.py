@@ -12,9 +12,9 @@ import asyncio
 
 from shared_layer.cache import BaseCache
 from context_engine.models.cache_models import ToolCacheEntry
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 
-logger = Logger()
+logger = StructuredLogger.get_logger("mcp-tool-cache")
 
 
 class MCPToolCache(BaseCache):

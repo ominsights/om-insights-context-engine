@@ -6,11 +6,12 @@ configuration is present and valid at application startup.
 """
 
 from typing import Any, Dict, List, Optional
-import logging
+
+from shared_layer.logging import StructuredLogger
 
 from context_engine.exceptions.configuration import ConfigurationError
 
-logger = logging.getLogger(__name__)
+logger = StructuredLogger.get_logger("config-validator")
 
 
 class ConfigValidator:

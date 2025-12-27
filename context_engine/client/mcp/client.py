@@ -4,6 +4,7 @@ from context_engine.client.mcp.interfaces.interfaces import (
     ToolLoader, ToolSelector, ToolExecutor, PostProcessor, Tracer, MCPTransport, LLMClient
 )
 from .models import ToolStageResult
+from shared_layer.logging import log_operation
 
 class MCPClient:
     """
@@ -77,6 +78,7 @@ class MCPClient:
         """
         return asyncio.run(self._run_tools_async(mcp_context))
 
+    @log_operation(component="MCPClient")
     async def run_tools_async(self, mcp_context) -> ToolStageResult:
         """
         Asynchronous entry point for running the complete MCP tool stage.

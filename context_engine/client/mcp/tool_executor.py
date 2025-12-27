@@ -4,9 +4,9 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from context_engine.client.mcp.interfaces.interfaces import ToolExecutor
 from context_engine.cache.mcp_tool_cache import MCPToolCache
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 
-logger = Logger()
+logger = StructuredLogger.get_logger("mcp-client")
 
 class DefaultToolExecutor(ToolExecutor):
     def __init__(self, tool_cache: Optional[MCPToolCache] = None):

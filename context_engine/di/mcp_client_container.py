@@ -2,7 +2,7 @@
 from dependency_injector import containers, providers
 
 from context_engine.client.mcp.client import MCPClient
-from context_engine.client.mcp.observability.tracer_adapter import LangfuseTracer
+from context_engine.client.mcp.observability.tracer_adapter import StructuredLogTracer
 from context_engine.client.mcp.postprocessors import AOSSThresholdFilter
 from context_engine.client.mcp.tool_executor import DefaultToolExecutor
 from context_engine.client.mcp.tool_loader import MCPToolLoader
@@ -56,8 +56,8 @@ class MCPClientContainer(containers.DeclarativeContainer):
         providers.Singleton(AOSSThresholdFilter, threshold=config.postprocessing.aoss_threshold.as_float())
     )
 
-    # --- Tracing (Langfuse adapter; swap with OTel later) ---
-    tracer = providers.Singleton(LangfuseTracer)
+    # --- Tracing (StructuredLogTracer using centralized logging framework) ---
+    tracer = providers.Singleton(StructuredLogTracer)
 
     # --- Orchestrator (final MCP client) ---
     # Uses shared LLM from parent container

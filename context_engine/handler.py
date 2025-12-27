@@ -14,9 +14,9 @@
 #   • Format and return the final response back to the frontend, ensuring it meets the expected format and content.
 # context_engine/mcp_server/client/handler.py
 
-from typing import AsyncGenerator
 from context_engine.di.container_manager import ContainerManager
 from context_engine.models.request import Request
+from shared_layer.logging import setup_request_context
 
 
 async def process_request(request: Request, trace_id: str = None) -> dict:
@@ -36,6 +36,13 @@ async def process_request(request: Request, trace_id: str = None) -> dict:
         Domain-specific exceptions that will be translated to HTTP responses
         by the FastAPI exception handlers
     """
+    # Set request context for logging (trace_id, business_id, session_id)
+    # This ensures all subsequent logs include these values automatically
+    setup_request_context(
+        trace_id=trace_id,
+        business_id=request.business_id,
+        session_id=request.session_id
+    )
 
     container = ContainerManager.get_container()
     service = container.context_engine_service()
@@ -43,31 +50,3 @@ async def process_request(request: Request, trace_id: str = None) -> dict:
     response = await service.process_request(request, trace_id=trace_id)
 
     return response
-
-
-async def process_streaming_request(
-    request: Request,
-    trace_id: str = None
-) -> AsyncGenerator[str, None]:
-    """
-    Handle the incoming streaming request:
-    - Pass to ContextEngineService with streaming enabled
-    - Yields response chunks as they're generated
-    
-    Args:
-        request: The incoming request model
-        trace_id: Optional trace ID for request tracking
-        
-    Yields:
-        str: Response chunks as they're generated
-        
-    Raises:
-        Domain-specific exceptions that will be translated to HTTP responses
-        by the FastAPI exception handlers
-    """
-    container = ContainerManager.get_container()
-    service = await container.context_engine_service()
-    
-    # Stream response chunks
-    async for chunk in service.process_request_streaming(request, trace_id=trace_id):
-        yield chunk

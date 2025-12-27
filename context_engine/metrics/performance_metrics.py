@@ -13,9 +13,9 @@ from context_engine.models.cache_models import (
     MetricsSnapshot,
     CacheStatisticsSnapshot
 )
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 
-logger = Logger()
+logger = StructuredLogger.get_logger("performance-metrics")
 
 
 class PerformanceMetrics:
