@@ -35,8 +35,7 @@ class BusinessSummaryStore:
         except Exception as e:
             logger.warning(
                 f"[AI Summaries] MongoDB unavailable, skipping business memory loading for {business_id}/{data_type}: {e}",
-                extra={"degraded_mode": True, "component": "business_memory"}
-            )
+                extra={"degraded_mode": True, "component": "business_memory"})
             return {}
 
     def update_summaries(self, mcp_context: Any) -> None:
@@ -50,24 +49,15 @@ class BusinessSummaryStore:
             new_memory = mcp_context.response  # expected to be a dict of summaries
             # Skip if response is not a dict (e.g., raw LLM text response)
             if not isinstance(new_memory, dict):
-                logger.debug(
-                    f"[AI Summaries] Skipping summary update for {business_id}/{data_type}: "
-                    f"response is not a dict (type: {type(new_memory).__name__})"
-                )
+                logger.debug(f"[AI Summaries] Skipping summary update for {business_id}/{data_type}: "
+                             f"response is not a dict (type: {type(new_memory).__name__})")
                 return
-            success = self.repository.upsert_summary(
-                self.collection_name,
-                business_id,
-                data_type,
-                new_memory,
-            )
+            success = self.repository.upsert_summary(self.collection_name, business_id, data_type, new_memory, )
 
             if success:
                 logger.info(f"[AI Summaries] Upserted summaries for {business_id}/{data_type}")
             else:
                 logger.error(f"[AI Summaries] Failed to upsert summaries for {business_id}/{data_type}")
         except Exception as e:
-            logger.warning(
-                f"[AI Summaries] MongoDB unavailable, skipping summary update: {e}",
-                extra={"degraded_mode": True, "component": "business_memory"}
-            )
+            logger.warning(f"[AI Summaries] MongoDB unavailable, skipping summary update: {e}",
+                extra={"degraded_mode": True, "component": "business_memory"})

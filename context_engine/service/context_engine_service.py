@@ -38,8 +38,8 @@ class ContextEngineService:
     """
 
     def __init__(self, mcp_client: MCPClient, prompt_builder: PromptBuilder, context_loader: ContextLoader,
-            persistence_coordinator: PersistenceCoordinator, llm_model: BaseLanguageModel,
-            telemetry: TelemetryCoordinator, parallel_loader=None, smart_context_manager=None, ):
+                 persistence_coordinator: PersistenceCoordinator, llm_model: BaseLanguageModel,
+                 telemetry: TelemetryCoordinator, parallel_loader=None, smart_context_manager=None, ):
         """
         Initialize the Context Engine Service with required dependencies.
         
@@ -101,29 +101,33 @@ class ContextEngineService:
 
                 import asyncio
                 parallel_task = self.parallel_loader.load_all(business_id=request.business_id,
-                    session_id=request.session_id, data_type=getattr(request, 'data_type', 'default'))
+                                                              session_id=request.session_id,
+                                                              data_type=getattr(request, 'data_type', 'default'))
                 session_memory_task = self.context_loader.load_session_context(business_id=request.business_id,
-                    session_id=request.session_id)
+                                                                               session_id=request.session_id)
 
                 # Wait for both to complete
                 parallel_business_resource_result, (langchain_summary_memory, session_context) = await asyncio.gather(
                     parallel_task, session_memory_task, return_exceptions=False)
 
                 tracker.end_stage("context_loading", metadata={"has_prior_context": session_context is not None,
-                    "summary_length": len(
-                        langchain_summary_memory.moving_summary_buffer) if langchain_summary_memory.moving_summary_buffer else 0,
-                    "history_message_count": len(langchain_summary_memory.chat_memory.messages), "resource_count": len(
-                        parallel_business_resource_result.business_resources) if parallel_business_resource_result.business_resources else 0,
-                    "load_errors": parallel_business_resource_result.errors})
+                                                               "summary_length": len(
+                                                                   langchain_summary_memory.moving_summary_buffer) if langchain_summary_memory.moving_summary_buffer else 0,
+                                                               "history_message_count": len(
+                                                                   langchain_summary_memory.chat_memory.messages),
+                                                               "resource_count": len(
+                                                                   parallel_business_resource_result.business_resources) if parallel_business_resource_result.business_resources else 0,
+                                                               "load_errors": parallel_business_resource_result.errors})
 
                 # Phase 2: MCP Context Assembly
                 tracker.start_stage("context_assembly")
 
                 mcp_context = MCPContext(request=request, session_id=request.session_id,
-                    conversation_id=request.conversation_id,
-                    history=[m for m in langchain_summary_memory.chat_memory.messages if isinstance(m, HumanMessage)],
-                    summary_memory=langchain_summary_memory.moving_summary_buffer,
-                    resources=parallel_business_resource_result.business_resources if parallel_business_resource_result.business_resources else [])
+                                         conversation_id=request.conversation_id,
+                                         history=[m for m in langchain_summary_memory.chat_memory.messages if
+                                                  isinstance(m, HumanMessage)],
+                                         summary_memory=langchain_summary_memory.moving_summary_buffer,
+                                         resources=parallel_business_resource_result.business_resources if parallel_business_resource_result.business_resources else [])
 
                 tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources)})
 
@@ -142,10 +146,10 @@ class ContextEngineService:
                 tracker.start_stage("prompt_building")
 
                 final_assemble_messages = await self.prompt_builder.synthesize(mcp_context,
-                    chat_history=langchain_summary_memory.chat_memory.messages,
-                    selection_message=mcp_tool_call_result.selection_message,
-                    tool_result_messages=mcp_tool_call_result.tool_result_messages,
-                    summary_memory=langchain_summary_memory.moving_summary_buffer)
+                                                                               chat_history=langchain_summary_memory.chat_memory.messages,
+                                                                               selection_message=mcp_tool_call_result.selection_message,
+                                                                               tool_result_messages=mcp_tool_call_result.tool_result_messages,
+                                                                               summary_memory=langchain_summary_memory.moving_summary_buffer)
 
                 tracker.end_stage("prompt_building", metadata={
                     "message_count": len(final_assemble_messages) if final_assemble_messages else 0})
@@ -154,7 +158,7 @@ class ContextEngineService:
                 tracker.start_stage("llm_invocation")
 
                 final_llm_resp = await asyncio.to_thread(self.llm_model.invoke, final_assemble_messages,
-                    config=getattr(mcp_context, "langchain_config", None))
+                                                         config=getattr(mcp_context, "langchain_config", None))
 
                 final_llm_resp_text = getattr(final_llm_resp, "content", str(final_llm_resp))
 
@@ -170,35 +174,58 @@ class ContextEngineService:
 
                 tracker.end_stage("llm_invocation",
                                   metadata={"response_length": len(final_llm_resp_text) if final_llm_resp_text else 0,
-                                      "token_usage": token_usage})
+                                            "token_usage": token_usage})
 
-                # Phase 6: Persistence
-                tracker.start_stage("persistence")
+                # Phase 6: Persistence (ASYNC - Don't block response)
+                # Schedule persistence in background - user doesn't need to wait
+                tracker.start_stage("persistence_scheduled")
 
-                persistence_result = await self.persistence_coordinator.persist_turn_async(
-                    business_id=request.business_id, session_id=request.session_id, user_query=request.query,
-                    ai_response=final_llm_resp_text, langchain_memory=langchain_summary_memory, mcp_context=mcp_context,
-                    session_context=session_context)
+                # Fire and forget - persistence happens after response is returned
+                import asyncio
+                asyncio.create_task(
+                    self._persist_turn_background(business_id=request.business_id, session_id=request.session_id,
+                        user_query=request.query, ai_response=final_llm_resp_text,
+                        langchain_memory=langchain_summary_memory, mcp_context=mcp_context,
+                        session_context=session_context))
 
-                # Track compression if it occurred
-                if persistence_result.get("compression_applied"):
-                    tracker.record_metric("compression_ratio", persistence_result.get("compression_ratio", 0.6))
-
-                tracker.end_stage("persistence",
-                                  metadata={"session_persisted": persistence_result.get("session_persisted", False),
-                                      "summaries_updated": persistence_result.get("summaries_updated", False),
-                                      "compression_applied": persistence_result.get("compression_applied", False),
-                                      "rollup_applied": persistence_result.get("rollup_applied", False)})
+                tracker.end_stage("persistence_scheduled", metadata={"async": True})
 
                 # Complete request tracking
                 tracker.complete(response=final_llm_resp_text, status="success",
-                    metadata={"response_mode": getattr(mcp_context, "response_mode", None)})
+                                 metadata={"response_mode": getattr(mcp_context, "response_mode", None)})
 
                 return {"response": final_llm_resp_text, "response_mode": getattr(mcp_context, "response_mode", None),
-                    "debug_logs": mcp_tool_call_result.debug_logs if request.debug else []}
+                        "debug_logs": mcp_tool_call_result.debug_logs if request.debug else []}
 
             except Exception as e:
                 # Log error and re-raise
                 tracker.log_error(e, stage="request_processing")
                 tracker.complete(status="error")
                 raise
+
+    async def _persist_turn_background(self, business_id: str, session_id: str, user_query: str, ai_response: str,
+                                       langchain_memory, mcp_context, session_context):
+        """
+        Background task for persisting turn data without blocking HTTP response.
+        
+        This runs after the response is returned to the user, accepting eventual
+        consistency trade-off for better user experience.
+        """
+        from shared_layer.logging import StructuredLogger
+        logger = StructuredLogger.get_logger("context-engine")
+
+        try:
+            persistence_result = await self.persistence_coordinator.persist_turn_async(business_id=business_id,
+                session_id=session_id, user_query=user_query, ai_response=ai_response,
+                langchain_memory=langchain_memory, mcp_context=mcp_context, session_context=session_context)
+
+            logger.info(f"Background persistence completed for session {session_id}",
+                extra={"business_id": business_id, "session_id": session_id,
+                    "timings": persistence_result.get("timings", {}),
+                    "compression_applied": persistence_result.get("compression_applied", False),
+                    "rollup_applied": persistence_result.get("rollup_applied", False)})
+        except Exception as e:
+            # Log but don't raise - user already got their response
+            logger.error(f"Background persistence failed for session {session_id}: {str(e)}",
+                extra={"business_id": business_id, "session_id": session_id, "error_type": type(e).__name__},
+                exc_info=True)
