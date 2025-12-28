@@ -961,6 +961,7 @@ redis-cli INFO memory | grep used_memory_human
 
 # List all session keys
 redis-cli KEYS "ctxeng:sess:*"
+redis-cli KEYS "*" | head -20
 
 # Check specific session size
 redis-cli MEMORY USAGE "ctxeng:sess:drunken_monkey_hyd_001:abc123:history"

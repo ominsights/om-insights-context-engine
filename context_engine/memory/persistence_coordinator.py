@@ -142,12 +142,13 @@ class PersistenceCoordinator:
             session_result = await asyncio.to_thread(self._persist_session_memory, langchain_memory, business_id,
                                                      session_id, user_query, ai_response, session_context)
 
-            # Get turn count and conversation history for business summary
-            turn_count = session_result.get("turn_count", 0)
+            # Get actual_turn_for_mongo (never resets) for business summary tracking
+            # This is the true cumulative turn count, not affected by rollup resets
+            actual_turn_for_mongo = session_result.get("actual_turn_for_mongo", session_result.get("total_turns", 0))
             conversation_history = langchain_memory.chat_memory.messages
 
-            # Now persist business summaries with turn count and history
-            summary_result = await asyncio.to_thread(self._persist_business_summaries, mcp_context, turn_count,
+            # Now persist business summaries with actual turn count and history
+            summary_result = await asyncio.to_thread(self._persist_business_summaries, mcp_context, actual_turn_for_mongo,
                                                      conversation_history)
 
             persist_total_ms = (time.time() - persist_start) * 1000
@@ -279,15 +280,19 @@ class PersistenceCoordinator:
                 # Skip the normal rolling summary update since we just compressed
                 # Continue with turn count management
                 turn_count = int(latest_context.meta.get("turn_count", 0)) + 1
+                total_turns = int(latest_context.meta.get("total_turns", 0)) + 1  # Never resets
+                actual_turn_for_mongo = total_turns  # For MongoDB tracking
 
                 # Timer: Redis metadata update
                 redis_meta_start = time.time()
                 latest_context.meta["turn_count"] = turn_count
+                latest_context.meta["total_turns"] = total_turns
                 self.session_memory_store.update_meta(business_id, session_id, latest_context.meta)
                 timings["redis_meta_update_ms"] = (time.time() - redis_meta_start) * 1000
 
                 return {"compression_applied": compression_applied, "rollup_applied": rollup_applied,
-                        "turn_count": turn_count, "timings": timings}
+                        "turn_count": turn_count, "total_turns": total_turns, 
+                        "actual_turn_for_mongo": actual_turn_for_mongo, "timings": timings}
 
         # SMART SUMMARY: Only generate every N turns to save 4+ seconds
         # Skip summary generation for most turns - only do it periodically
@@ -321,7 +326,11 @@ class PersistenceCoordinator:
         # Check if we've hit the rollup threshold to prevent unbounded history growth
         # Using a deterministic turn count ensures predictable behavior across instances
         turn_count = int((latest_context.meta or {}).get("turn_count", 0)) + 1
+        total_turns = int((latest_context.meta or {}).get("total_turns", 0)) + 1  # Never resets - for MongoDB tracking
         rolled_summary: Optional[str] = None
+        
+        # Store the actual turn number BEFORE any rollup reset
+        actual_turn_for_mongo = total_turns
 
         if turn_count >= self.rollup_every_n_turns:
             # Timer: Rollup generation
@@ -347,7 +356,7 @@ class PersistenceCoordinator:
         meta_update_start = time.time()
         # Persist only the metadata changes to avoid expensive full history rewrites
         # The history itself was already saved via the LangChain adapter
-        meta_patch = {"turn_count": turn_count}
+        meta_patch = {"turn_count": turn_count, "total_turns": total_turns}
         if rollup_applied and rolled_summary is not None:
             meta_patch["rolling_summary"] = str(rolled_summary)
         else:
@@ -364,9 +373,10 @@ class PersistenceCoordinator:
             timings["redis_trim_history_ms"] = (time.time() - trim_start) * 1000
 
         return {"compression_applied": compression_applied, "rollup_applied": rollup_applied, "turn_count": turn_count,
+                "total_turns": total_turns, "actual_turn_for_mongo": actual_turn_for_mongo, 
                 "summary_skipped": summary_skipped, "timings": timings}
 
-    def _persist_business_summaries(self, mcp_context: MCPContext, turn_count: int,
+    def _persist_business_summaries(self, mcp_context: MCPContext, total_turns: int,
                                     conversation_history: List[BaseMessage]) -> Dict[str, Any]:
         """
         Persist business summaries to long-term storage (MongoDB).
@@ -380,7 +390,7 @@ class PersistenceCoordinator:
         
         Args:
             mcp_context: MCP context containing request, response, and metadata
-            turn_count: Current turn count for the session
+            total_turns: Total cumulative turn count for the session (never resets)
             conversation_history: Full conversation history for intent analysis
             
         Returns:
@@ -394,7 +404,7 @@ class PersistenceCoordinator:
         summary_generated = False
 
         # Only generate business summaries every 5 turns (same cadence as rolling summaries)
-        should_generate_business_summary = (turn_count % 5 == 0)
+        should_generate_business_summary = (total_turns % 5 == 0)
 
         if should_generate_business_summary and conversation_history:
             # Timer: Business summary generation
@@ -403,9 +413,9 @@ class PersistenceCoordinator:
             # Generate user intent summary from conversation history
             intent_summary = self._generate_user_intent_summary(conversation_history)
 
-            # Prepare summary dict for MongoDB
+            # Prepare summary dict for MongoDB - use total_turns (never resets)
             mcp_context.response = {"user_intent_summary": intent_summary, "session_id": mcp_context.session_id,
-                                    "turn_count": turn_count, "last_updated": time.time()}
+                                    "turn_count": total_turns, "last_updated": time.time()}
 
             timings["business_summary_generation_ms"] = (time.time() - business_summary_start) * 1000
             summary_generated = True
