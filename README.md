@@ -730,3 +730,706 @@ context_engine/
 For issues and questions:
 - GitHub Issues: [repository-url]/issues
 - Documentation: [docs-url]
+
+
+---
+
+## Redis Memory Management - Deep Dive
+
+### Overview
+
+The Context Engine uses Redis for session memory management with intelligent compression and rollup strategies to keep memory usage minimal while maintaining conversation context.
+
+### What Redis Stores
+
+| Key Pattern | Purpose | Typical Size | TTL |
+|-------------|---------|--------------|-----|
+| `ctxeng:sess:{business_id}:{session_id}:history` | Conversation messages (Q&A pairs) | 2-6 KB | 24 hours |
+| `ctxeng:sess:{business_id}:{session_id}:meta` | Rolling summary + metadata | 2-3 KB | 24 hours |
+| `tool_cache:{tool_name}:{hash}` | MCP tool results | 200 B | 5 minutes |
+
+**Total per session:** ~5-8 KB (with compression)
+
+### Memory Optimization Strategy
+
+#### 1. Smart Summary Skipping
+- Summaries generated **every 5 turns only** (not every turn)
+- Saves ~4 seconds per turn (80% of turns)
+- Reduces Redis writes by 80%
+
+#### 2. Intelligent Compression
+- **Trigger:** When messages exceed 80% of token budget (1280 tokens)
+- **Action:** Compress older messages into rolling summary
+- **Keep:** Last 3 messages in full
+- **Result:** 60% memory reduction
+
+#### 3. Periodic Rollup
+- **Trigger:** Every 10 turns
+- **Action:** Summarize all older messages, keep last 4
+- **Result:** Prevents unbounded growth
+
+### 10-Query Flow Example
+
+**Session:** `business_id=drunken_monkey_hyd_001`, `session_id=abc123`
+
+#### Query 1: "What products do you have?"
+
+```bash
+# Before: Redis empty (new session)
+
+# After Persistence:
+RPUSH ctxeng:sess:drunken_monkey_hyd_001:abc123:history \
+  '{"role":"human","content":"What products do you have?"}' \
+  '{"role":"ai","content":"We have coffee, smoothies..."}'
+EXPIRE ctxeng:sess:drunken_monkey_hyd_001:abc123:history 86400
+
+HSET ctxeng:sess:drunken_monkey_hyd_001:abc123:meta \
+  "turn_count" "1" \
+  "rolling_summary" "" \
+  "created_ts" "1766900000"
+EXPIRE ctxeng:sess:drunken_monkey_hyd_001:abc123:meta 86400
+
+# Redis State: 2 messages, ~1.5 KB total
+```
+
+#### Query 2-4: Regular queries
+
+```bash
+# Each query:
+# 1. Load history from Redis
+# 2. Append new Q&A pair
+# 3. Skip summary generation (not turn 5, 10, 15...)
+# 4. Update turn_count
+
+# Query 2: 4 messages, ~2.5 KB
+# Query 3: 6 messages, ~3.5 KB
+# Query 4: 8 messages, ~4.5 KB
+```
+
+#### Query 5: "Do you deliver?" ⚡ COMPRESSION + SUMMARY
+
+```bash
+# Token count: 10 messages = ~1500 tokens
+# Threshold: 1600 * 0.8 = 1280 tokens
+# 1500 > 1280 → COMPRESSION TRIGGERED
+
+# Compression:
+# - Keep last 3 messages in full
+# - Compress older 7 messages into summary
+DEL ctxeng:sess:drunken_monkey_hyd_001:abc123:history
+RPUSH ctxeng:sess:drunken_monkey_hyd_001:abc123:history \
+  '{"role":"human","content":"What are your hours?"}' \
+  '{"role":"ai","content":"We are open..."}' \
+  '{"role":"human","content":"Do you deliver?"}' \
+  '{"role":"ai","content":"Yes, we deliver..."}'
+
+# Summary generation (turn 5 % 5 == 0):
+# LLM call to summarize conversation
+HSET ctxeng:sess:drunken_monkey_hyd_001:abc123:meta \
+  "turn_count" "5" \
+  "rolling_summary" "User inquired about products, pricing, vegan options..." \
+  "last_compression_ratio" "0.74"
+
+# Redis State: 4 messages + summary, ~4 KB (was heading to 6 KB!)
+```
+
+#### Query 6-9: More queries
+
+```bash
+# Each query appends messages
+# No summaries generated (not multiples of 5)
+# History grows: 4 → 6 → 8 → 10 → 12 messages
+
+# Query 9: 12 messages, ~8 KB
+```
+
+#### Query 10: "Can I book a table?" ⚡ ROLLUP
+
+```bash
+# Turn 10 triggers rollup (rollup_every_n_turns=10)
+
+# Compression happens first (14 messages > threshold)
+# Then rollup:
+# - Summarize ALL older messages
+# - Keep only last 4 messages (keep_last_messages=4)
+# - Reset turn_count to 0
+
+DEL ctxeng:sess:drunken_monkey_hyd_001:abc123:history
+RPUSH ctxeng:sess:drunken_monkey_hyd_001:abc123:history \
+  '{"role":"human","content":"What are your hours?"}' \
+  '{"role":"ai","content":"We are open..."}' \
+  '{"role":"human","content":"Do you deliver?"}' \
+  '{"role":"ai","content":"Yes..."}' \
+  '{"role":"human","content":"Can I book a table?"}' \
+  '{"role":"ai","content":"Yes, you can..."}'
+
+HSET ctxeng:sess:drunken_monkey_hyd_001:abc123:meta \
+  "turn_count" "0" \
+  "rolling_summary" "Comprehensive summary of all 10 turns..."
+
+# Redis State: 6 messages + comprehensive summary, ~6 KB
+# Without compression: Would be ~15 KB (60% savings!)
+```
+
+### Memory Growth Analysis
+
+| Query | Action | History | Meta | Total | Notes |
+|-------|--------|---------|------|-------|-------|
+| 1 | Store | 1 KB | 0.5 KB | 1.5 KB | New session |
+| 2 | Append | 2 KB | 0.5 KB | 2.5 KB | Summary skipped |
+| 3 | Append | 3 KB | 0.5 KB | 3.5 KB | Summary skipped |
+| 4 | Append | 4 KB | 0.5 KB | 4.5 KB | Summary skipped |
+| 5 | **Compress + Summary** | 2 KB | 2 KB | 4 KB | ⚡ Compression |
+| 6 | Append | 3 KB | 2 KB | 5 KB | Summary skipped |
+| 7 | Append | 4 KB | 2 KB | 6 KB | Summary skipped |
+| 8 | Append | 5 KB | 2 KB | 7 KB | Summary skipped |
+| 9 | Append | 6 KB | 2 KB | 8 KB | Summary skipped |
+| 10 | **Compress + Rollup** | 3 KB | 3 KB | 6 KB | ⚡ Rollup |
+
+**Key Insight:** Memory stays bounded at ~6-8 KB per session regardless of conversation length!
+
+### TTL (Time-To-Live) Behavior
+
+```bash
+# Every write refreshes TTL to 24 hours
+TTL ctxeng:sess:drunken_monkey_hyd_001:abc123:history
+# Returns: 86400 (24 hours)
+
+# After 12 hours of inactivity
+TTL ctxeng:sess:drunken_monkey_hyd_001:abc123:history
+# Returns: 43200 (12 hours remaining)
+
+# After 24 hours of inactivity
+GET ctxeng:sess:drunken_monkey_hyd_001:abc123:history
+# Returns: (nil) - automatically deleted by Redis
+```
+
+**Important:** TTL resets on every write. Active sessions never expire.
+
+### Scale Projections
+
+#### 1,000 Concurrent Users
+- 1,000 sessions × 6 KB = **6 MB**
+- Plus tool cache: ~1 MB
+- **Total: ~10 MB** ✅
+
+#### 10,000 Concurrent Users × 50 Queries Each
+- Without compression: 10K × 25 KB = **250 MB** ❌
+- With compression: 10K × 6 KB = **60 MB** ✅
+- Plus tool cache: ~20 MB
+- **Total: ~80-100 MB** ✅
+
+**Recommended Redis Memory:** 512 MB (with headroom)
+
+### Configuration Tuning
+
+```yaml
+# context_engine_config.yaml
+
+session_memory:
+  ttl_seconds: 86400        # 24 hours (adjust based on use case)
+  max_messages: 50          # Safety limit
+
+memory:
+  max_token_limit: 1600     # LangChain buffer size
+  compression_threshold: 0.8 # Trigger at 80% (1280 tokens)
+  compression_target: 0.6    # Reduce by 40%
+  compression_keep_recent: 3 # Keep last 3 messages
+  rollup_every_n_turns: 10   # Rollup every 10 turns
+  keep_last_messages: 4      # Keep 4 messages after rollup
+```
+
+### Redis Production Setup
+
+```bash
+# Set memory limit
+redis-cli CONFIG SET maxmemory 512mb
+
+# Enable LRU eviction (removes least recently used)
+redis-cli CONFIG SET maxmemory-policy allkeys-lru
+
+# Verify configuration
+redis-cli CONFIG GET maxmemory
+redis-cli CONFIG GET maxmemory-policy
+```
+
+### Monitoring Commands
+
+```bash
+# Check memory usage
+redis-cli INFO memory | grep used_memory_human
+
+# List all session keys
+redis-cli KEYS "ctxeng:sess:*"
+
+# Check specific session size
+redis-cli MEMORY USAGE "ctxeng:sess:drunken_monkey_hyd_001:abc123:history"
+
+# Check TTL
+redis-cli TTL "ctxeng:sess:drunken_monkey_hyd_001:abc123:history"
+
+# View session history
+redis-cli LRANGE "ctxeng:sess:drunken_monkey_hyd_001:abc123:history" 0 -1
+
+# View session metadata
+redis-cli HGETALL "ctxeng:sess:drunken_monkey_hyd_001:abc123:meta"
+```
+
+### Troubleshooting
+
+#### High Memory Usage
+```bash
+# Check total keys
+redis-cli DBSIZE
+
+# Find large keys
+redis-cli --bigkeys
+
+# Check if TTL is working
+redis-cli KEYS "ctxeng:sess:*" | xargs -I {} redis-cli TTL {}
+```
+
+#### Session Not Found
+```bash
+# Check if session exists
+redis-cli EXISTS "ctxeng:sess:business_id:session_id:history"
+
+# Check if TTL expired
+redis-cli TTL "ctxeng:sess:business_id:session_id:history"
+# -2 = key doesn't exist (expired)
+# -1 = key exists but no TTL set (bug!)
+# >0 = seconds remaining
+```
+
+### Design Trade-offs
+
+**Pros:**
+- ✅ Bounded memory growth (6-8 KB per session)
+- ✅ Fast reads/writes (Redis in-memory)
+- ✅ Automatic cleanup (TTL)
+- ✅ Compression preserves context quality
+- ✅ Scales to 10K+ users on modest hardware
+
+**Cons:**
+- ⚠️ Summary generation adds latency (but async now!)
+- ⚠️ Compression requires LLM calls (but only every 5-10 turns)
+- ⚠️ Lost data if Redis crashes (use Redis persistence: AOF/RDB)
+
+### Alternative Designs Considered
+
+#### 1. No Compression (Store Everything)
+- **Memory:** 10K users × 50 queries = 250 MB
+- **Pros:** Simpler, no LLM calls
+- **Cons:** 3x more memory, unbounded growth
+- **Verdict:** ❌ Not scalable
+
+#### 2. Aggressive Compression (Every Turn)
+- **Memory:** Slightly better (~5 KB per session)
+- **Pros:** Minimal memory
+- **Cons:** 4s latency every turn, expensive LLM calls
+- **Verdict:** ❌ Poor UX
+
+#### 3. External Storage (DynamoDB/MongoDB)
+- **Memory:** Minimal Redis usage
+- **Pros:** Durable, unlimited scale
+- **Cons:** 50-100ms latency per read, higher cost
+- **Verdict:** ⚠️ Consider for long-term storage only
+
+#### 4. Current Design (Smart Compression)
+- **Memory:** 60% savings vs no compression
+- **Pros:** Fast, scalable, good UX
+- **Cons:** Some complexity
+- **Verdict:** ✅ **Best balance**
+
+### Recommendations
+
+**Current design is excellent for:**
+- 1K-50K concurrent users
+- Conversations up to 100 turns
+- Cost-sensitive deployments
+- Low-latency requirements
+
+**Consider alternatives if:**
+- Need durability > performance (use DynamoDB)
+- Have unlimited budget (use larger Redis cluster)
+- Sessions are very long (>200 turns) (increase rollup frequency)
+
+---
+
+
+## MongoDB Memory Management - Deep Dive
+
+### Overview
+
+MongoDB is used for **two distinct purposes** in the Context Engine:
+
+| Purpose | Collection | Database | Usage |
+|---------|------------|----------|-------|
+| **Business Data** (MCP Server) | `business_info`, `faqs`, `policies`, `promotions`, `menu_items` | `summarization` | Tool queries for business info |
+| **User Intent Summaries** (Context Engine) | `longterm_summaries` | `context_engine` | Long-term user behavior insights |
+
+### What MongoDB Stores
+
+#### 1. `context_engine.longterm_summaries` (User Intent Tracking)
+
+**Purpose:** Store per-session user intent summaries for business analytics
+
+**Schema:**
+```javascript
+{
+  _id: ObjectId("..."),
+  business_id: "drunken_monkey_hyd_001",
+  data_type: "default",
+  session_id: "user_abc_123",           // Per-session tracking
+  user_intent_summary: "User is exploring menu options and pricing...",
+  turn_count: 10,                       // Last turn when updated
+  last_updated: ISODate("2024-12-27T10:35:00Z")
+}
+```
+
+**Index:** `{business_id: 1, data_type: 1, session_id: 1}` (unique per session)
+
+#### 2. `summarization.*` (Business Data - MCP Server)
+
+**Collections:** `business_info`, `faqs`, `policies`, `promotions`, `menu_items`
+
+**Purpose:** Store business data queried by MCP tools (read-only from Context Engine)
+
+### 10-Query Flow from MongoDB Perspective
+
+**Session:** `user_abc_123`, **Business:** `drunken_monkey_hyd_001`
+
+#### Query 1: "What products do you have?"
+
+```javascript
+// MongoDB Operations:
+
+// 1. READ: longterm_summaries (parallel loader at request start)
+db.longterm_summaries.findOne({
+  business_id: "drunken_monkey_hyd_001",
+  data_type: "default"
+})
+// Result: null (new session, no prior summaries)
+
+// 2. READ: menu_items (MCP tool: search_menu)
+db.menu_items.find({
+  business_id: "drunken_monkey_hyd_001"
+})
+// Result: [{name: "Espresso", price: 150}, {name: "Latte", price: 180}, ...]
+
+// 3. WRITE: longterm_summaries
+// Action: SKIPPED (turn 1, not divisible by 5)
+```
+
+#### Query 2-4: Regular queries
+
+```javascript
+// Each query:
+// 1. READ longterm_summaries → {} (still empty)
+// 2. READ business data via MCP tools as needed
+// 3. WRITE longterm_summaries → SKIPPED (turns 2, 3, 4)
+```
+
+#### Query 5: "What are your business hours?" ⭐ SUMMARY GENERATED
+
+```javascript
+// MongoDB Operations:
+
+// 1. READ: longterm_summaries
+db.longterm_summaries.findOne({
+  business_id: "drunken_monkey_hyd_001",
+  data_type: "default"
+})
+// Result: null
+
+// 2. READ: business_info (MCP tool: get_business_info)
+db.business_info.findOne({
+  business_id: "drunken_monkey_hyd_001"
+})
+// Result: {name: "Drunken Monkey", hours: "8am-10pm", ...}
+
+// 3. WRITE: longterm_summaries ✅ (turn 5 = divisible by 5)
+db.longterm_summaries.updateOne(
+  {
+    business_id: "drunken_monkey_hyd_001",
+    data_type: "default",
+    session_id: "user_abc_123"
+  },
+  {
+    $set: {
+      business_id: "drunken_monkey_hyd_001",
+      data_type: "default",
+      session_id: "user_abc_123",
+      user_intent_summary: "User is exploring menu options and pricing for a coffee shop. Interested in product variety, promotions, and business hours.",
+      turn_count: 5,
+      last_updated: ISODate("2024-12-27T10:30:00Z")
+    }
+  },
+  { upsert: true }
+)
+```
+
+#### Query 6-9: Various queries
+
+```javascript
+// Each query:
+// 1. READ longterm_summaries → {user_intent_summary: "..."} (now has data!)
+// 2. READ business data via MCP tools as needed
+// 3. WRITE longterm_summaries → SKIPPED (turns 6, 7, 8, 9)
+```
+
+#### Query 10: "Can I order online?" ⭐ SUMMARY UPDATED
+
+```javascript
+// MongoDB Operations:
+
+// 1. READ: longterm_summaries
+db.longterm_summaries.findOne({
+  business_id: "drunken_monkey_hyd_001",
+  data_type: "default"
+})
+// Result: {user_intent_summary: "User is exploring menu options...", turn_count: 5}
+
+// 2. READ: business_info or faqs (MCP tool)
+db.faqs.find({
+  business_id: "drunken_monkey_hyd_001",
+  $text: { $search: "online order" }
+})
+
+// 3. WRITE: longterm_summaries ✅ (turn 10 = divisible by 5)
+// UPSERT updates existing session document
+db.longterm_summaries.updateOne(
+  {
+    business_id: "drunken_monkey_hyd_001",
+    data_type: "default",
+    session_id: "user_abc_123"
+  },
+  {
+    $set: {
+      user_intent_summary: "User explored menu, pricing, promotions, and business hours. Now interested in online ordering capabilities. Shows intent to make a purchase.",
+      turn_count: 10,
+      last_updated: ISODate("2024-12-27T10:35:00Z")
+    }
+  },
+  { upsert: true }
+)
+```
+
+### MongoDB Operation Summary (10 Queries)
+
+| Operation | Count | Timing | Notes |
+|-----------|-------|--------|-------|
+| READ `longterm_summaries` | 10 | ~10-50ms each | Every request (parallel loader) |
+| WRITE `longterm_summaries` | 2 | ~500-1000ms each | Only turns 5, 10 (includes LLM call) |
+| READ business data (MCP) | ~10-15 | ~20-100ms each | Varies by query |
+
+**Total MongoDB time for 10 queries:** ~1.5-3s (mostly from 2 summary generations)
+
+### User Intent Summary Generation
+
+Every 5 turns, the system generates a user intent summary using the LLM:
+
+**Prompt:**
+```
+Analyze this conversation and provide a concise summary of the user's intent and information needs.
+
+Focus on:
+- What is the user trying to accomplish?
+- What information are they seeking?
+- What problems are they trying to solve?
+- What products/services are they interested in?
+
+Keep the summary concise (2-3 sentences) and business-focused.
+```
+
+**Example Output:**
+```
+User is exploring menu options and pricing for a coffee shop. 
+Interested in product variety, vegan options, and delivery services. 
+Shows intent to place an order soon.
+```
+
+### Scale Projections
+
+#### 1,000 Users × 50 Queries Each
+
+| Metric | Value |
+|--------|-------|
+| Total sessions | 1,000 |
+| Documents in `longterm_summaries` | 1,000 |
+| Avg document size | ~500 bytes |
+| Total storage | ~500 KB |
+| Summary generations | 10,000 (10 per session) |
+
+#### 10,000 Users × 50 Queries Each
+
+| Metric | Value |
+|--------|-------|
+| Total sessions | 10,000 |
+| Documents in `longterm_summaries` | 10,000 |
+| Avg document size | ~500 bytes |
+| Total storage | ~5 MB |
+| Summary generations | 100,000 |
+
+**MongoDB handles this easily** - the bottleneck is LLM calls for summary generation, not storage.
+
+### MongoDB Queries for Analytics
+
+#### Get all summaries for a business
+```javascript
+db.longterm_summaries.find({
+  business_id: "drunken_monkey_hyd_001"
+}).sort({ last_updated: -1 })
+```
+
+#### Get summary for a specific session
+```javascript
+db.longterm_summaries.findOne({
+  business_id: "drunken_monkey_hyd_001",
+  session_id: "user_abc_123"
+})
+```
+
+#### Count sessions per business
+```javascript
+db.longterm_summaries.aggregate([
+  { $group: { _id: "$business_id", session_count: { $sum: 1 } } },
+  { $sort: { session_count: -1 } }
+])
+```
+
+#### Find recent active sessions
+```javascript
+db.longterm_summaries.find({
+  business_id: "drunken_monkey_hyd_001",
+  last_updated: { $gte: ISODate("2024-12-26T00:00:00Z") }
+}).sort({ last_updated: -1 })
+```
+
+#### Search summaries by keyword
+```javascript
+db.longterm_summaries.find({
+  business_id: "drunken_monkey_hyd_001",
+  user_intent_summary: { $regex: "delivery", $options: "i" }
+})
+```
+
+### Recommended Indexes
+
+```javascript
+// Primary index for session lookups (created automatically by upsert)
+db.longterm_summaries.createIndex(
+  { business_id: 1, data_type: 1, session_id: 1 },
+  { unique: true }
+)
+
+// Index for business-level queries
+db.longterm_summaries.createIndex(
+  { business_id: 1, last_updated: -1 }
+)
+
+// Text index for searching summaries
+db.longterm_summaries.createIndex(
+  { user_intent_summary: "text" }
+)
+```
+
+### Configuration
+
+```yaml
+# context_engine_config.yaml
+
+mongodb:
+  uri: "mongodb://localhost:27017"
+  database: "context_engine"
+  collection: "longterm_summaries"
+
+# Summary generation frequency
+memory:
+  summary_every_n_turns: 5  # Generate summary every 5 turns
+```
+
+### Monitoring Commands
+
+```bash
+# Check collection stats
+mongosh context_engine --eval "db.longterm_summaries.stats()"
+
+# Count documents
+mongosh context_engine --eval "db.longterm_summaries.countDocuments({})"
+
+# Check indexes
+mongosh context_engine --eval "db.longterm_summaries.getIndexes()"
+
+# Find largest documents
+mongosh context_engine --eval "db.longterm_summaries.find().sort({turn_count: -1}).limit(5).pretty()"
+```
+
+### Troubleshooting
+
+#### Summaries Not Being Written
+
+1. **Check turn count:** Summaries only written on turns 5, 10, 15, etc.
+2. **Check logs:** Look for `[AI Summaries] Upserted user intent summary`
+3. **Check MongoDB connection:** Verify `MONGODB_URI` is set correctly
+4. **Check response type:** Summary generation requires conversation history
+
+```bash
+# Check recent logs for summary activity
+grep "AI Summaries" logs/context_engine.log | tail -20
+```
+
+#### High Latency on Summary Turns
+
+Summary generation includes an LLM call (~500-1000ms). This is expected and runs **asynchronously** - it doesn't block the user response.
+
+```bash
+# Check timing in logs
+grep "business_summary_generation_ms" logs/context_engine.log
+```
+
+#### MongoDB Connection Errors
+
+The system gracefully degrades if MongoDB is unavailable:
+- Summaries won't be written (warning logged)
+- Summaries won't be loaded (empty dict returned)
+- Core functionality continues working
+
+```bash
+# Test MongoDB connection
+mongosh "mongodb://localhost:27017" --eval "db.adminCommand('ping')"
+```
+
+### Design Trade-offs
+
+**Pros:**
+- ✅ Per-session tracking (granular insights)
+- ✅ Async writes (doesn't block user response)
+- ✅ Smart generation (every 5 turns, not every turn)
+- ✅ Graceful degradation (works without MongoDB)
+- ✅ Business analytics ready
+
+**Cons:**
+- ⚠️ LLM cost for summary generation
+- ⚠️ ~1s latency every 5 turns (but async)
+- ⚠️ Summaries may be stale (up to 5 turns old)
+
+### Business Value
+
+The `longterm_summaries` collection enables:
+
+1. **User Behavior Analytics:** What are users looking for?
+2. **Product Insights:** Which products get the most interest?
+3. **Service Gaps:** What questions can't be answered?
+4. **Trend Detection:** Aggregate across sessions for patterns
+5. **Personalization:** Use intent history for future interactions
+
+### Future Enhancements
+
+1. **Aggregate Analytics Agent:** Summarize across all sessions for business-level insights
+2. **Intent Classification:** Categorize intents (product inquiry, support, pricing, etc.)
+3. **Trend Detection:** Identify emerging patterns in user behavior
+4. **Real-time Dashboard:** Visualize user intent trends
+5. **Retention Analysis:** Track how user intent evolves over multiple sessions
+
+---

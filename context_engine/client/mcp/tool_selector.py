@@ -6,6 +6,7 @@ from langchain_core.messages import BaseMessage, SystemMessage, HumanMessage
 
 from context_engine.client.mcp.interfaces.interfaces import ToolSelector
 
+
 class LLMToolSelector(ToolSelector):
     """
     LLM-based tool selector with conversation context awareness.
@@ -20,13 +21,9 @@ class LLMToolSelector(ToolSelector):
     - Ambiguous queries that reference previous conversation
     - Multi-turn workflows where context builds over time
     """
-    
-    def __init__(
-        self, 
-        language_model: BaseChatModel,
-        max_history_messages: int = 6,
-        include_summary: bool = True
-    ) -> None:
+
+    def __init__(self, language_model: BaseChatModel, max_history_messages: int = 6,
+            include_summary: bool = True) -> None:
         """
         Initialize the LLM tool selector.
         
@@ -49,12 +46,8 @@ class LLMToolSelector(ToolSelector):
         cfg["metadata"] = md
         return cfg
 
-    def _build_context_aware_messages(
-        self,
-        user_query: str,
-        conversation_history: Optional[List[BaseMessage]] = None,
-        conversation_summary: Optional[str] = None
-    ) -> List[BaseMessage]:
+    def _build_context_aware_messages(self, user_query: str, conversation_history: Optional[List[BaseMessage]] = None,
+            conversation_summary: Optional[str] = None, business_id: Optional[str] = None) -> List[BaseMessage]:
         """
         Build context-aware message list for tool selection.
         
@@ -71,39 +64,47 @@ class LLMToolSelector(ToolSelector):
             user_query: Current user query
             conversation_history: List of previous messages in the conversation
             conversation_summary: Compressed summary of earlier conversation
+            business_id: Current business context identifier
             
         Returns:
             List of messages to send to the LLM for tool selection
         """
         messages = []
-        
+
         # System message with tool selection guidance
         system_content = (
-            "You are a tool selection assistant. Your job is to analyze the user's query "
-            "and select the most appropriate tools to answer their question.\n\n"
-            "Consider the conversation context when making your selection:\n"
-            "- For follow-up questions, reference what was discussed previously\n"
-            "- For ambiguous queries, use context to infer the user's intent\n"
-            "- Select tools that logically continue the conversation flow"
-        )
+            "You are a tool selection assistant. Analyze the user's query and select the appropriate tools.\n\n"
+            "RULES:\n"
+            "1. ALWAYS call tools when the query requires data retrieval - never respond with text asking for clarification\n"
+            "2. If a tool can answer the question, USE IT - don't ask the user for more information\n"
+            "3. For queries about business info, products, menu, FAQs, policies, or promotions - call the relevant tool\n"
+            "4. When multiple tools might be needed, call all relevant ones\n"
+            "5. Use conversation history to understand follow-up questions\n"
+            "6. If unsure which tool to use, prefer calling a tool over asking for clarification\n\n"
+            "You have access to tools that can retrieve business information. Use them proactively.")
+
+        # Add business context if available
+        if business_id:
+            system_content += f"\n\nContext: You are operating for business_id='{business_id}'. Use this when calling tools."
+
         messages.append(SystemMessage(content=system_content))
-        
+
         # Add conversation summary if available and enabled
         if self.include_summary and conversation_summary:
-            summary_msg = SystemMessage(
-                content=f"Conversation Summary: {conversation_summary}"
-            )
+            summary_msg = SystemMessage(content=f"Conversation Summary: {conversation_summary}")
             messages.append(summary_msg)
-        
+
         # Add recent conversation history (last N messages)
+        # Filter out None values and ensure we have valid messages
         if conversation_history:
-            # Take the most recent messages up to max_history_messages
-            recent_history = conversation_history[-self.max_history_messages:]
-            messages.extend(recent_history)
-        
+            valid_history = [msg for msg in conversation_history if msg is not None and isinstance(msg, BaseMessage)]
+            if valid_history and self.max_history_messages:
+                recent_history = valid_history[-self.max_history_messages:]
+                messages.extend(recent_history)
+
         # Add current user query
         messages.append(HumanMessage(content=user_query))
-        
+
         return messages
 
     async def select_tool(self, user_query: str, tools: List[Any], **kwargs) -> Dict[str, Any]:
@@ -130,6 +131,9 @@ class LLMToolSelector(ToolSelector):
                 - tool_calls: List of selected tool calls
                 - debug_error: Error message if selection failed (optional)
         """
+        from shared_layer.logging import StructuredLogger
+        logger = StructuredLogger.get_logger("mcp-client")
+
         # Pull the LC runnable config (may have callbacks/tags/etc.)
         config = kwargs.pop("config", None)
 
@@ -144,13 +148,13 @@ class LLMToolSelector(ToolSelector):
         conversation_id = kwargs.pop("conversation_id", None)
 
         # Merge IDs into config.metadata so they travel with the run (works with Langfuse too)
-        merged_config = self._merge_metadata(
-            config,
-            request_id=request_id,
-            business_id=business_id,
-            session_id=session_id,
-            conversation_id=conversation_id,
-        )
+        merged_config = self._merge_metadata(config, request_id=request_id, business_id=business_id,
+            session_id=session_id, conversation_id=conversation_id, )
+
+        logger.info(f"Tool selection starting",
+                    extra={"query": user_query, "available_tools": [t.name for t in tools], "tool_count": len(tools),
+                        "has_history": bool(conversation_history), "has_summary": bool(conversation_summary),
+                        "business_id": business_id})
 
         # Bind tools to the language model
         language_model_with_tools = self.language_model.bind_tools(tools)  # type: ignore[attr-defined]
@@ -158,31 +162,25 @@ class LLMToolSelector(ToolSelector):
         try:
             # Build context-aware messages if conversation context is available
             if conversation_history or conversation_summary:
-                messages = self._build_context_aware_messages(
-                    user_query,
-                    conversation_history,
-                    conversation_summary
+                messages = self._build_context_aware_messages(user_query, conversation_history, conversation_summary,
+                    business_id=business_id  # Pass business_id for context
                 )
                 # Use message list for context-aware selection
-                tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(
-                    messages, 
-                    config=merged_config
-                )
+                tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(messages, config=merged_config)
             else:
                 # Fallback to simple query-only selection (backward compatible)
-                tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(
-                    user_query, 
-                    config=merged_config
-                )
-            
-            return {
-                "selection_message": tool_call_info,
-                "tool_calls": getattr(tool_call_info, "tool_calls", []) or [],
-            }
+                tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(user_query, config=merged_config)
+
+            tool_calls = getattr(tool_call_info, "tool_calls", []) or []
+
+            logger.info(f"Tool selection completed", extra={"query": user_query,
+                "selected_tools": [tc.get("name") for tc in tool_calls] if tool_calls else [],
+                "tool_call_count": len(tool_calls),
+                "response_content": str(tool_call_info.content)[:200] if tool_call_info else None})
+
+            return {"selection_message": tool_call_info, "tool_calls": tool_calls, }
         except Exception as error:
+            logger.error(f"Tool selection failed: {error}",
+                         extra={"query": user_query, "error_type": type(error).__name__})
             # Surface a debuggable payload while allowing the pipeline to continue
-            return {
-                "selection_message": None,
-                "tool_calls": [],
-                "debug_error": f"{type(error).__name__}: {error}",
-            }
+            return {"selection_message": None, "tool_calls": [], "debug_error": f"{type(error).__name__}: {error}", }

@@ -159,9 +159,7 @@ caching:
 performance:
   # Maximum context tokens for LLM (default: 4000)
   max_context_tokens: 4000
-  # Enable performance metrics collection (default: true)
-  metrics_enabled: true
-  # Metrics retention in hours (default: 24)
+  # Use CloudWatch/Prometheus for production monitoring
   metrics_retention_hours: 24
 
 # Observability Configuration

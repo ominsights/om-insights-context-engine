@@ -91,13 +91,14 @@ class PersistenceCoordinator:
                                  langchain_memory: ConversationSummaryBufferMemory, mcp_context: MCPContext,
                                  session_context: Optional[SessionContext] = None) -> Dict[str, Any]:
         """
-        Persist all post-turn data in parallel for optimal performance.
+        Persist all post-turn data sequentially for proper dependency handling.
         
-        This method orchestrates two independent persistence operations:
+        This method orchestrates two persistence operations in sequence:
         1. Session memory persistence (Redis/in-memory) - includes compression and rollup
-        2. Business summary persistence (MongoDB) - long-term insights
+        2. Business summary persistence (MongoDB) - long-term user intent insights
         
-        Both operations run in parallel using asyncio.gather() to minimize latency.
+        Sequential execution is required because business summary generation depends on
+        the turn_count from session persistence to determine when to generate summaries.
         
         The session memory persistence includes:
         - Saving the user/AI exchange to memory
@@ -106,9 +107,9 @@ class PersistenceCoordinator:
         - Updating rolling summaries and metadata
         
         The business summary persistence includes:
-        - Updating long-term business insights in MongoDB
-        - Cross-session pattern detection
-        - Business-level analytics
+        - Generating user intent summaries every 5 turns (configurable)
+        - Storing per-session summaries in MongoDB
+        - Capturing what users are looking for to help business owners make decisions
         
         Args:
             business_id: Unique identifier for the business/tenant
@@ -125,6 +126,7 @@ class PersistenceCoordinator:
                 - summaries_updated: Whether business summaries were updated successfully
                 - compression_applied: Whether compression was triggered
                 - rollup_applied: Whether rollup was triggered
+                - summary_generated: Whether business summary was generated this turn
                 - timings: Sub-timers for each persistence operation (ms)
                 
         Raises:
@@ -136,31 +138,31 @@ class PersistenceCoordinator:
             # Track overall persistence timing
             persist_start = time.time()
 
-            # Run both persistence operations in parallel for optimal performance
-            # These are independent operations that can safely execute concurrently
-            session_task = asyncio.to_thread(self._persist_session_memory, langchain_memory, business_id, session_id,
-                                             user_query, ai_response, session_context)
+            # First persist session memory to get the turn count
+            session_result = await asyncio.to_thread(self._persist_session_memory, langchain_memory, business_id,
+                                                     session_id, user_query, ai_response, session_context)
 
-            # Prepare mcp_context for summary update
-            mcp_context.response = ai_response
-            summary_task = asyncio.to_thread(self._persist_business_summaries, mcp_context)
+            # Get turn count and conversation history for business summary
+            turn_count = session_result.get("turn_count", 0)
+            conversation_history = langchain_memory.chat_memory.messages
 
-            # Wait for both to complete
-            # If either fails, the exception will be propagated
-            session_result, summary_result = await asyncio.gather(session_task, summary_task, return_exceptions=False)
+            # Now persist business summaries with turn count and history
+            summary_result = await asyncio.to_thread(self._persist_business_summaries, mcp_context, turn_count,
+                                                     conversation_history)
 
             persist_total_ms = (time.time() - persist_start) * 1000
 
             # Combine timing metrics from both operations
             timings = {"persist_total_ms": persist_total_ms, **session_result.get("timings", {}),
-                **summary_result.get("timings", {})}
+                       **summary_result.get("timings", {})}
 
             logger.info(f"Turn persistence completed successfully for session {session_id}",
                         extra={"business_id": business_id, "session_id": session_id, "session_result": session_result,
-                            "timings": timings})
+                               "summary_generated": summary_result.get("summary_generated", False), "timings": timings})
 
-            return {"session_persisted": True, "summaries_updated": True, "timings": timings,
-                **{k: v for k, v in session_result.items() if k != "timings"}}
+            return {"session_persisted": True, "summaries_updated": True,
+                    "summary_generated": summary_result.get("summary_generated", False), "timings": timings,
+                    **{k: v for k, v in session_result.items() if k != "timings"}}
 
         except Exception as e:
             logger.error(f"Failed to persist turn for session {session_id}: {str(e)}",
@@ -291,7 +293,7 @@ class PersistenceCoordinator:
         # Skip summary generation for most turns - only do it periodically
         turn_count_for_summary = int((latest_context.meta or {}).get("turn_count", 0)) + 1
         should_generate_summary = (turn_count_for_summary % 5 == 0)  # Every 5 turns
-        
+
         if should_generate_summary:
             # Timer: Summary generation (incremental)
             summary_gen_start = time.time()
@@ -364,31 +366,105 @@ class PersistenceCoordinator:
         return {"compression_applied": compression_applied, "rollup_applied": rollup_applied, "turn_count": turn_count,
                 "summary_skipped": summary_skipped, "timings": timings}
 
-    def _persist_business_summaries(self, mcp_context: MCPContext) -> Dict[str, Any]:
+    def _persist_business_summaries(self, mcp_context: MCPContext, turn_count: int,
+                                    conversation_history: List[BaseMessage]) -> Dict[str, Any]:
         """
         Persist business summaries to long-term storage (MongoDB).
         
-        This method updates business-level insights and summaries that persist
-        across sessions. These summaries capture long-term patterns, preferences,
-        and business context that inform future conversations.
+        This method generates and updates business-level insights about user intent
+        that persist across sessions. These summaries help business owners understand
+        what users are looking for to make better decisions.
+        
+        Business summaries are generated every N turns (configurable, default 5) to
+        capture evolving user intent throughout the conversation.
         
         Args:
             mcp_context: MCP context containing request, response, and metadata
+            turn_count: Current turn count for the session
+            conversation_history: Full conversation history for intent analysis
             
         Returns:
             Dictionary containing timing metrics:
                 - timings: Sub-timers for MongoDB operations (ms)
+                - summary_generated: Whether a new summary was generated this turn
         """
         import time
 
         timings = {}
+        summary_generated = False
 
-        # Timer: MongoDB write
-        mongo_write_start = time.time()
-        self.summary_store.update_summaries(mcp_context)
-        timings["mongo_write_ms"] = (time.time() - mongo_write_start) * 1000
+        # Only generate business summaries every 5 turns (same cadence as rolling summaries)
+        should_generate_business_summary = (turn_count % 5 == 0)
 
-        return {"timings": timings}
+        if should_generate_business_summary and conversation_history:
+            # Timer: Business summary generation
+            business_summary_start = time.time()
+
+            # Generate user intent summary from conversation history
+            intent_summary = self._generate_user_intent_summary(conversation_history)
+
+            # Prepare summary dict for MongoDB
+            mcp_context.response = {"user_intent_summary": intent_summary, "session_id": mcp_context.session_id,
+                                    "turn_count": turn_count, "last_updated": time.time()}
+
+            timings["business_summary_generation_ms"] = (time.time() - business_summary_start) * 1000
+            summary_generated = True
+
+            # Timer: MongoDB write
+            mongo_write_start = time.time()
+            self.summary_store.update_summaries(mcp_context)
+            timings["mongo_write_ms"] = (time.time() - mongo_write_start) * 1000
+        else:
+            # Skip business summary generation for this turn
+            timings["business_summary_generation_ms"] = 0.0
+            timings["mongo_write_ms"] = 0.0
+
+        return {"timings": timings, "summary_generated": summary_generated}
+
+    def _generate_user_intent_summary(self, conversation_history: List[BaseMessage]) -> str:
+        """
+        Generate a concise summary of user intent from conversation history.
+        
+        This summary captures what the user is trying to accomplish, what information
+        they're seeking, and what problems they're trying to solve. This helps business
+        owners understand user needs and make better decisions.
+        
+        Args:
+            conversation_history: List of conversation messages (HumanMessage, AIMessage)
+            
+        Returns:
+            String summary of user intent and information needs
+        """
+        # Build a prompt to extract user intent
+        intent_prompt = """Analyze this conversation and provide a concise summary of the user's intent and information needs.
+Focus on:
+- What is the user trying to accomplish?
+- What information are they seeking?
+- What problems are they trying to solve?
+- What products/services are they interested in?
+
+Keep the summary concise (2-3 sentences) and business-focused.
+
+Conversation:
+"""
+
+        # Add conversation messages to prompt
+        for msg in conversation_history[-10:]:  # Last 10 messages for context
+            role = "User" if isinstance(msg, HumanMessage) else "Assistant"
+            content = msg.content[:500] if msg.content else ""  # Truncate long messages
+            intent_prompt += f"\n{role}: {content}"
+
+        intent_prompt += "\n\nUser Intent Summary:"
+
+        # Generate summary using LLM
+        try:
+            summary_response = self.language_model.invoke([SystemMessage(content=intent_prompt)])
+            return summary_response.content if hasattr(summary_response, 'content') else str(summary_response)
+        except Exception as e:
+            logger.error(f"Failed to generate user intent summary: {str(e)}", exc_info=True)
+            # Fallback: simple extraction of user queries
+            user_queries = [msg.content for msg in conversation_history if isinstance(msg, HumanMessage)]
+            return f"User asked about: {'; '.join(user_queries[-3:])}"  # Last 3 queries
 
     @staticmethod
     def _to_langchain_message(message: CEChatMessage) -> BaseMessage:

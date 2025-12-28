@@ -82,10 +82,10 @@ class RequestTracker:
     def __init__(
         self,
         context: RequestContext,
-        performance_metrics: Optional[PerformanceMetrics]
+        performance_metrics: Optional[Any]  # Deprecated - kept for signature compatibility
     ):
         self.context = context
-        self.performance_metrics = performance_metrics
+        self.performance_metrics = None  # Always None - metrics removed
         self._stage_start_times: Dict[str, float] = {}
 
     def log_stage(
@@ -222,31 +222,7 @@ class RequestTracker:
             **(metadata or {})
         )
 
-        # Persist metrics to Redis if enabled
-        if self.performance_metrics:
-            try:
-                import asyncio
-
-                # Extract standard metrics
-                cache_hit = self.context.metrics.get("cache_hit", False)
-                token_usage = self.context.metrics.get(
-                    "token_usage",
-                    {"input": 0, "output": 0, "total": 0}
-                )
-                compression_ratio = self.context.metrics.get("compression_ratio")
-
-                # Record asynchronously (fire and forget)
-                asyncio.create_task(
-                    self.performance_metrics.record_request(
-                        session_id=self.context.session_id,
-                        stage_timings=self.context.stage_timings,
-                        cache_hit=cache_hit,
-                        token_usage=token_usage,
-                        compression_ratio=compression_ratio
-                    )
-                )
-            except Exception as e:
-                logger.warning(f"Failed to record metrics: {e}")
+        # Metrics removed - use structured logs + CloudWatch/Prometheus instead
 
 
 class TelemetryCoordinator:
@@ -268,7 +244,7 @@ class TelemetryCoordinator:
 
     def __init__(
         self,
-        performance_metrics: Optional[PerformanceMetrics] = None,
+        performance_metrics: Optional[Any] = None,  # Deprecated - kept for backward compatibility
         langfuse_enabled: bool = False,  # Deprecated parameter, kept for backward compatibility
         min_log_level: str = "INFO"
     ):
@@ -276,12 +252,12 @@ class TelemetryCoordinator:
         Initialize the Telemetry Coordinator.
         
         Args:
-            performance_metrics: Optional PerformanceMetrics instance for Redis-backed metrics
+            performance_metrics: DEPRECATED - Redis metrics removed. Use CloudWatch/Prometheus instead.
             langfuse_enabled: DEPRECATED - This parameter is ignored. Langfuse integration
                 has been removed in favor of the centralized logging framework.
             min_log_level: Minimum log level to emit ("DEBUG", "INFO", "WARNING", "ERROR")
         """
-        self.performance_metrics = performance_metrics
+        self.performance_metrics = None  # Always None - metrics removed
         
         # Langfuse is no longer used - log a warning if someone tries to enable it
         if langfuse_enabled:
@@ -291,6 +267,13 @@ class TelemetryCoordinator:
                 "LogContext for trace correlation instead."
             )
         self.langfuse_enabled = False  # Always disabled
+        
+        # Performance metrics removed - log warning if provided
+        if performance_metrics:
+            logger.warning(
+                "performance_metrics parameter is deprecated. Redis metrics storage "
+                "has been removed. Use structured logs + CloudWatch/Prometheus for monitoring."
+            )
 
         # Set log level
         if min_log_level:

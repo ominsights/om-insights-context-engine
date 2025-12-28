@@ -40,24 +40,46 @@ class BusinessSummaryStore:
 
     def update_summaries(self, mcp_context: Any) -> None:
         """
-        Write/merge summaries after processing (e.g., after summarizer agent runs).
+        Write/merge user intent summaries per session after processing.
+        
+        This stores session-level summaries that capture user intent and information needs.
+        Each session gets its own summary document that is updated every N turns.
+        
         Continues processing with warning on MongoDB connection errors.
         """
         try:
             business_id = mcp_context.request.business_id
             data_type = mcp_context.request.data_type
-            new_memory = mcp_context.response  # expected to be a dict of summaries
+            session_id = mcp_context.session_id
+            new_memory = mcp_context.response  # expected to be a dict with user_intent_summary
+            
             # Skip if response is not a dict (e.g., raw LLM text response)
             if not isinstance(new_memory, dict):
-                logger.debug(f"[AI Summaries] Skipping summary update for {business_id}/{data_type}: "
+                logger.debug(f"[AI Summaries] Skipping summary update for {business_id}/{data_type}/{session_id}: "
                              f"response is not a dict (type: {type(new_memory).__name__})")
                 return
-            success = self.repository.upsert_summary(self.collection_name, business_id, data_type, new_memory, )
+            
+            # Add session_id to the summary document for per-session tracking
+            summary_doc = {
+                "business_id": business_id,
+                "data_type": data_type,
+                "session_id": session_id,
+                **new_memory  # Includes user_intent_summary, turn_count, last_updated
+            }
+            
+            success = self.repository.upsert_summary(
+                self.collection_name, 
+                business_id, 
+                data_type, 
+                summary_doc
+            )
 
             if success:
-                logger.info(f"[AI Summaries] Upserted summaries for {business_id}/{data_type}")
+                logger.info(f"[AI Summaries] Upserted user intent summary for {business_id}/{data_type}/{session_id}",
+                           extra={"turn_count": new_memory.get("turn_count"), 
+                                  "summary_length": len(new_memory.get("user_intent_summary", ""))})
             else:
-                logger.error(f"[AI Summaries] Failed to upsert summaries for {business_id}/{data_type}")
+                logger.error(f"[AI Summaries] Failed to upsert summaries for {business_id}/{data_type}/{session_id}")
         except Exception as e:
             logger.warning(f"[AI Summaries] MongoDB unavailable, skipping summary update: {e}",
                 extra={"degraded_mode": True, "component": "business_memory"})
