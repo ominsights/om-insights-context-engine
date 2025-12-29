@@ -1,6 +1,15 @@
 # context_engine/service/context_engine_service.py
+"""
+Context Engine Service - Main orchestration layer.
 
-from typing import Dict
+Organized into 3 clear phases:
+1. PRE-LLM: Load context, assemble MCP context, execute tools, build prompt
+2. LLM CALL: Invoke the language model
+3. POST-LLM: Persist session memory and business summaries
+"""
+
+import asyncio
+from typing import Dict, Tuple, Any
 
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import HumanMessage
@@ -12,62 +21,51 @@ from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.request import Request
 from context_engine.observability import TelemetryCoordinator
-from shared_layer.logging import log_operation
+from shared_layer.logging import log_operation, StructuredLogger
+
+logger = StructuredLogger.get_logger("context-engine")
 
 
 class ContextEngineService:
     """
     Main orchestration service for the Context Engine.
     
-    This service coordinates the entire request processing lifecycle including:
-    - Loading session memory and business summaries (with parallel loading)
-    - Assembling MCP context with resources
-    - Executing MCP tool selection and execution
-    - Building LLM prompts with context and tool results
-    - Invoking the LLM to generate responses
-    - Persisting session memory and updating long-term summaries (in parallel)
-    
-    The service acts as the business logic layer, orchestrating between
-    context loading, MCP client operations, prompt building, LLM invocation,
-    and persistence coordination.
-    
-    Architecture:
-    - ContextLoader: Handles all READ operations (session memory, summaries, static resources of that business)
-    - PersistenceCoordinator: Handles all WRITE operations (session memory, business summaries)
-    - This separation enables parallel execution and clear separation of concerns
+    Request Flow:
+    ┌─────────────────────────────────────────────────────────────┐
+    │  PRE-LLM PHASE                                              │
+    │  ├─ 1. Load Context (parallel)                              │
+    │  │     ├─ Session memory from Redis                         │
+    │  │     └─ Business resources from MongoDB                   │
+    │  ├─ 2. Assemble MCP Context                                 │
+    │  ├─ 3. Execute MCP Tools                                    │
+    │  └─ 4. Build Prompt                                         │
+    ├─────────────────────────────────────────────────────────────┤
+    │  LLM PHASE                                                  │
+    │  └─ 5. Invoke LLM                                           │
+    ├─────────────────────────────────────────────────────────────┤
+    │  POST-LLM PHASE (async, non-blocking)                       │
+    │  └─ 6. Persist Turn                                         │
+    │        ├─ Session memory → Redis                            │
+    │        ├─ Rolling summary → Session metadata                │
+    │        └─ Business summary → MongoDB (every N turns)        │
+    └─────────────────────────────────────────────────────────────┘
     """
 
     def __init__(self, mcp_client: MCPClient, prompt_builder: PromptBuilder, context_loader: ContextLoader,
-                 persistence_coordinator: PersistenceCoordinator, llm_model: BaseLanguageModel,
-                 telemetry: TelemetryCoordinator, parallel_loader=None, smart_context_manager=None, ):
+            persistence_coordinator: PersistenceCoordinator, llm_model: BaseLanguageModel,
+            telemetry: TelemetryCoordinator, parallel_loader=None, smart_context_manager=None, ):
         """
-        Initialize the Context Engine Service with required dependencies.
-        
-        Service Layer Request Processing:
-        1. LOAD PHASE (Parallel)
-           ├─→ ContextLoader.load_session_context() → Returns LangChain memory + context
-           └─→ ParallelLoader.load_all() → Returns business summaries + resources
-
-        2. PROCESS PHASE
-           ├─→ MCP Tool Selection & Execution
-           ├─→ Prompt Building
-           └─→ LLM Invocation
-
-        3. PERSIST PHASE (Parallel)
-           └─→ PersistenceCoordinator.persist_turn()
-               ├─→ Session memory → Redis/in-memory
-               ├─→ Rolling summaries → Session metadata
-               └─→ Business summaries → MongoDB (if needed)
+        Initialize the Context Engine Service.
         
         Args:
-            mcp_client: Client for MCP tool loading, selection, and execution
-            prompt_builder: Builder for assembling LLM prompts from context
-            context_loader: Loader for session context and memory (READ operations)
-            persistence_coordinator: Coordinator for persisting all data (WRITE operations)
-            llm_model: Language model for generating responses and summaries
-            telemetry: Centralized telemetry coordinator for logging and metrics
-            parallel_loader: Optional ParallelContextLoader for concurrent loading (default: None)
-            smart_context_manager: Optional SmartContextManager for context optimization (default: None)
+            mcp_client: Client for MCP tool operations
+            prompt_builder: Builder for assembling LLM prompts
+            context_loader: Loader for session context (READ operations)
+            persistence_coordinator: Coordinator for data persistence (WRITE operations)
+            llm_model: Language model for generating responses
+            telemetry: Telemetry coordinator for logging and metrics
+            parallel_loader: Optional loader for concurrent context loading
+            smart_context_manager: Optional manager for context optimization
         """
         self.mcp_client = mcp_client
         self.prompt_builder = prompt_builder
@@ -78,142 +76,261 @@ class ContextEngineService:
         self.parallel_loader = parallel_loader
         self.smart_context_manager = smart_context_manager
 
+    # ═══════════════════════════════════════════════════════════════════════════
+    # MAIN ENTRY POINT
+    # ═══════════════════════════════════════════════════════════════════════════
+
     @log_operation(component="ContextEngineService")
     async def process_request(self, request: Request, trace_id: str = None) -> Dict:
         """
         Process an incoming request through the Context Engine.
         
-        This method now supports parallel context loading when a parallel_loader is configured.
-        When enabled, session memory and business summaries are loaded concurrently to reduce latency.
-        
         Args:
             request: The incoming request containing query and metadata
-            trace_id: Optional trace ID for request tracking across layers
+            trace_id: Optional trace ID for request tracking
             
         Returns:
             Dictionary containing response, response_mode, and optional debug logs
         """
-        # Use centralized telemetry for tracking
         with self.telemetry.track_request(request, trace_id=trace_id) as tracker:
             try:
-                # Phase 1: Parallel Context Loading
-                tracker.start_stage("context_loading")
+                # ───────────────────────────────────────────────────────────────
+                # PRE-LLM PHASE
+                # ───────────────────────────────────────────────────────────────
 
-                import asyncio
-                parallel_task = self.parallel_loader.load_all(business_id=request.business_id,
-                                                              session_id=request.session_id,
-                                                              data_type=getattr(request, 'data_type', 'default'))
-                session_memory_task = self.context_loader.load_session_context(business_id=request.business_id,
-                                                                               session_id=request.session_id)
+                pre_llm_result = await self._pre_llm_phase(request, tracker)
 
-                # Wait for both to complete
-                parallel_business_resource_result, (langchain_summary_memory, session_context) = await asyncio.gather(
-                    parallel_task, session_memory_task, return_exceptions=False)
+                # ───────────────────────────────────────────────────────────────
+                # LLM PHASE
+                # ───────────────────────────────────────────────────────────────
 
-                tracker.end_stage("context_loading", metadata={"has_prior_context": session_context is not None,
-                                                               "summary_length": len(
-                                                                   langchain_summary_memory.moving_summary_buffer) if langchain_summary_memory.moving_summary_buffer else 0,
-                                                               "history_message_count": len(
-                                                                   langchain_summary_memory.chat_memory.messages),
-                                                               "resource_count": len(
-                                                                   parallel_business_resource_result.business_resources) if parallel_business_resource_result.business_resources else 0,
-                                                               "load_errors": parallel_business_resource_result.errors})
+                llm_response, token_usage = await self._llm_phase(pre_llm_result["final_messages"],
+                    pre_llm_result["mcp_context"], tracker)
 
-                # Phase 2: MCP Context Assembly
-                tracker.start_stage("context_assembly")
+                # ───────────────────────────────────────────────────────────────
+                # POST-LLM PHASE (async, non-blocking)
+                # ───────────────────────────────────────────────────────────────
 
-                mcp_context = MCPContext(request=request, session_id=request.session_id,
-                                         conversation_id=request.conversation_id,
-                                         history=[m for m in langchain_summary_memory.chat_memory.messages if
-                                                  isinstance(m, HumanMessage)],
-                                         summary_memory=langchain_summary_memory.moving_summary_buffer,
-                                         resources=parallel_business_resource_result.business_resources if parallel_business_resource_result.business_resources else [])
+                await self._post_llm_phase(request=request, llm_response=llm_response,
+                    langchain_memory=pre_llm_result["langchain_memory"], mcp_context=pre_llm_result["mcp_context"],
+                    session_context=pre_llm_result["session_context"], tracker=tracker)
 
-                tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources)})
+                # ───────────────────────────────────────────────────────────────
+                # RETURN RESPONSE
+                # ───────────────────────────────────────────────────────────────
 
-                # Phase 3: MCP Tool Execution
-                tracker.start_stage("tool_execution")
+                tracker.complete(response=llm_response, status="success",
+                    metadata={"response_mode": getattr(pre_llm_result["mcp_context"], "response_mode", None)})
 
-                mcp_tool_call_result = await self.mcp_client.run_tools_async(mcp_context)
-
-                tracker.end_stage("tool_execution", metadata={
-                    "tool_calls_count": len(mcp_tool_call_result.tool_calls) if mcp_tool_call_result.tool_calls else 0,
-                    "has_selection_message": mcp_tool_call_result.selection_message is not None,
-                    "tool_result_count": len(
-                        mcp_tool_call_result.tool_result_messages) if mcp_tool_call_result.tool_result_messages else 0})
-
-                # Phase 4: Prompt Building & Context Optimization
-                tracker.start_stage("prompt_building")
-
-                final_assemble_messages = await self.prompt_builder.synthesize(mcp_context,
-                                                                               chat_history=langchain_summary_memory.chat_memory.messages,
-                                                                               selection_message=mcp_tool_call_result.selection_message,
-                                                                               tool_result_messages=mcp_tool_call_result.tool_result_messages,
-                                                                               summary_memory=langchain_summary_memory.moving_summary_buffer)
-
-                tracker.end_stage("prompt_building", metadata={
-                    "message_count": len(final_assemble_messages) if final_assemble_messages else 0})
-
-                # Phase 5: LLM Invocation
-                tracker.start_stage("llm_invocation")
-
-                final_llm_resp = await asyncio.to_thread(self.llm_model.invoke, final_assemble_messages,
-                                                         config=getattr(mcp_context, "langchain_config", None))
-
-                final_llm_resp_text = getattr(final_llm_resp, "content", str(final_llm_resp))
-
-                # Track token usage
-                token_usage = {"input": 0, "output": 0, "total": 0}
-                if hasattr(final_llm_resp, "usage_metadata"):
-                    usage = final_llm_resp.usage_metadata
-                    token_usage["input"] = getattr(usage, "input_tokens", 0)
-                    token_usage["output"] = getattr(usage, "output_tokens", 0)
-                    token_usage["total"] = getattr(usage, "total_tokens", 0)
-
-                tracker.record_metric("token_usage", token_usage)
-
-                tracker.end_stage("llm_invocation",
-                                  metadata={"response_length": len(final_llm_resp_text) if final_llm_resp_text else 0,
-                                            "token_usage": token_usage})
-
-                # Phase 6: Persistence (ASYNC - Don't block response)
-                # Schedule persistence in background - user doesn't need to wait
-                tracker.start_stage("persistence_scheduled")
-
-                # Fire and forget - persistence happens after response is returned
-                import asyncio
-                asyncio.create_task(
-                    self._persist_turn_background(business_id=request.business_id, session_id=request.session_id,
-                        user_query=request.query, ai_response=final_llm_resp_text,
-                        langchain_memory=langchain_summary_memory, mcp_context=mcp_context,
-                        session_context=session_context))
-
-                tracker.end_stage("persistence_scheduled", metadata={"async": True})
-
-                # Complete request tracking
-                tracker.complete(response=final_llm_resp_text, status="success",
-                                 metadata={"response_mode": getattr(mcp_context, "response_mode", None)})
-
-                return {"response": final_llm_resp_text, "response_mode": getattr(mcp_context, "response_mode", None),
-                        "debug_logs": mcp_tool_call_result.debug_logs if request.debug else []}
+                return {"response": llm_response,
+                    "response_mode": getattr(pre_llm_result["mcp_context"], "response_mode", None),
+                    "debug_logs": pre_llm_result["debug_logs"] if request.debug else []}
 
             except Exception as e:
-                # Log error and re-raise
                 tracker.log_error(e, stage="request_processing")
                 tracker.complete(status="error")
                 raise
 
-    async def _persist_turn_background(self, business_id: str, session_id: str, user_query: str, ai_response: str,
-                                       langchain_memory, mcp_context, session_context):
-        """
-        Background task for persisting turn data without blocking HTTP response.
-        
-        This runs after the response is returned to the user, accepting eventual
-        consistency trade-off for better user experience.
-        """
-        from shared_layer.logging import StructuredLogger
-        logger = StructuredLogger.get_logger("context-engine")
+    # ═══════════════════════════════════════════════════════════════════════════
+    # PRE-LLM PHASE
+    # ═══════════════════════════════════════════════════════════════════════════
 
+    async def _pre_llm_phase(self, request: Request, tracker) -> Dict[str, Any]:
+        """
+        PRE-LLM PHASE: Prepare everything needed before calling the LLM.
+        
+        Steps:
+        1. Load context (session memory + business resources) in parallel
+        2. Assemble MCP context
+        3. Execute MCP tools
+        4. Build final prompt messages
+        
+        Args:
+            request: The incoming request
+            tracker: Telemetry tracker
+            
+        Returns:
+            Dictionary containing all data needed for LLM call and post-processing
+        """
+        # Step 1: Load Context (Parallel)
+        langchain_memory, session_context, parallel_result = await self._load_context(request, tracker)
+
+        # Step 2: Assemble MCP Context
+        mcp_context = self._assemble_mcp_context(request, langchain_memory, parallel_result, tracker)
+
+        # Step 3: Execute MCP Tools
+        tool_result = await self._execute_tools(mcp_context, tracker)
+
+        # Step 4: Build Prompt
+        final_messages = await self._build_prompt(mcp_context, langchain_memory, tool_result, tracker)
+
+        return {"final_messages": final_messages, "mcp_context": mcp_context, "langchain_memory": langchain_memory,
+            "session_context": session_context, "debug_logs": tool_result.debug_logs if tool_result.debug_logs else []}
+
+    async def _load_context(self, request: Request, tracker) -> Tuple:
+        """
+        Step 1: Load session memory and business resources in parallel.
+        
+        Returns:
+            Tuple of (langchain_memory, session_context, parallel_result)
+        """
+        tracker.start_stage("context_loading")
+
+        # Run both loaders in parallel
+        parallel_task = self.parallel_loader.load_all(business_id=request.business_id, session_id=request.session_id,
+            data_type=getattr(request, 'data_type', 'default'))
+        session_task = self.context_loader.load_session_context(business_id=request.business_id,
+            session_id=request.session_id)
+
+        parallel_result, (langchain_memory, session_context) = await asyncio.gather(parallel_task, session_task,
+            return_exceptions=False)
+
+        tracker.end_stage("context_loading", metadata={"has_prior_context": session_context is not None,
+            "summary_length": len(
+                langchain_memory.moving_summary_buffer) if langchain_memory.moving_summary_buffer else 0,
+            "history_message_count": len(langchain_memory.chat_memory.messages),
+            "resource_count": len(parallel_result.business_resources) if parallel_result.business_resources else 0,
+            "load_errors": parallel_result.errors})
+
+        return langchain_memory, session_context, parallel_result
+
+    def _assemble_mcp_context(self, request: Request, langchain_memory, parallel_result, tracker) -> MCPContext:
+        """
+        Step 2: Assemble the MCP context from loaded data.
+        
+        Returns:
+            MCPContext object ready for tool execution
+        """
+        tracker.start_stage("context_assembly")
+
+        mcp_context = MCPContext(request=request, session_id=request.session_id,
+            conversation_id=request.conversation_id,
+            history=[m for m in langchain_memory.chat_memory.messages if isinstance(m, HumanMessage)],
+            summary_memory=langchain_memory.moving_summary_buffer,
+            resources=parallel_result.business_resources if parallel_result.business_resources else [])
+
+        tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources)})
+
+        return mcp_context
+
+    async def _execute_tools(self, mcp_context: MCPContext, tracker):
+        """
+        Step 3: Execute MCP tools based on user query.
+        
+        Returns:
+            ToolStageResult with tool calls and results
+        """
+        tracker.start_stage("tool_execution")
+
+        tool_result = await self.mcp_client.run_tools_async(mcp_context)
+
+        tracker.end_stage("tool_execution",
+                          metadata={"tool_calls_count": len(tool_result.tool_calls) if tool_result.tool_calls else 0,
+                              "has_selection_message": tool_result.selection_message is not None,
+                              "tool_result_count": len(
+                                  tool_result.tool_result_messages) if tool_result.tool_result_messages else 0})
+
+        return tool_result
+
+    async def _build_prompt(self, mcp_context: MCPContext, langchain_memory, tool_result, tracker):
+        """
+        Step 4: Build the final prompt messages for LLM.
+        
+        Returns:
+            List of messages ready for LLM invocation
+        """
+        tracker.start_stage("prompt_building")
+
+        final_messages = await self.prompt_builder.synthesize(mcp_context,
+            chat_history=langchain_memory.chat_memory.messages, selection_message=tool_result.selection_message,
+            tool_result_messages=tool_result.tool_result_messages,
+            summary_memory=langchain_memory.moving_summary_buffer)
+
+        tracker.end_stage("prompt_building", metadata={"message_count": len(final_messages) if final_messages else 0})
+
+        return final_messages
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # LLM PHASE
+    # ═══════════════════════════════════════════════════════════════════════════
+
+    async def _llm_phase(self, messages, mcp_context: MCPContext, tracker) -> Tuple[str, Dict]:
+        """
+        LLM PHASE: Invoke the language model.
+        
+        Args:
+            messages: Final prompt messages
+            mcp_context: MCP context (for config)
+            tracker: Telemetry tracker
+            
+        Returns:
+            Tuple of (response_text, token_usage)
+        """
+        tracker.start_stage("llm_invocation")
+
+        # Invoke LLM (run in thread to not block event loop)
+        llm_response = await asyncio.to_thread(self.llm_model.invoke, messages,
+            config=getattr(mcp_context, "langchain_config", None))
+
+        # Extract response text
+        response_text = getattr(llm_response, "content", str(llm_response))
+
+        # Extract token usage
+        token_usage = self._extract_token_usage(llm_response)
+        tracker.record_metric("token_usage", token_usage)
+
+        tracker.end_stage("llm_invocation", metadata={"response_length": len(response_text) if response_text else 0,
+            "token_usage": token_usage})
+
+        return response_text, token_usage
+
+    def _extract_token_usage(self, llm_response) -> Dict[str, int]:
+        """Extract token usage from LLM response."""
+        token_usage = {"input": 0, "output": 0, "total": 0}
+
+        if hasattr(llm_response, "usage_metadata"):
+            usage = llm_response.usage_metadata
+            token_usage["input"] = getattr(usage, "input_tokens", 0)
+            token_usage["output"] = getattr(usage, "output_tokens", 0)
+            token_usage["total"] = getattr(usage, "total_tokens", 0)
+
+        return token_usage
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # POST-LLM PHASE
+    # ═══════════════════════════════════════════════════════════════════════════
+
+    async def _post_llm_phase(self, request: Request, llm_response: str, langchain_memory, mcp_context: MCPContext,
+            session_context, tracker) -> None:
+        """
+        POST-LLM PHASE: Persist data asynchronously (non-blocking).
+        
+        This runs in the background after response is returned to user.
+        Accepts eventual consistency trade-off for better UX.
+        
+        Persists:
+        - Session memory → Redis
+        - Rolling summary → Session metadata
+        - Business summary → MongoDB (every N turns)
+        """
+        tracker.start_stage("persistence_scheduled")
+
+        # Fire and forget - persistence happens after response is returned
+        asyncio.create_task(
+            self._persist_turn_background(business_id=request.business_id, session_id=request.session_id,
+                user_query=request.query, ai_response=llm_response, langchain_memory=langchain_memory,
+                mcp_context=mcp_context, session_context=session_context))
+
+        tracker.end_stage("persistence_scheduled", metadata={"async": True})
+
+    async def _persist_turn_background(self, business_id: str, session_id: str, user_query: str, ai_response: str,
+            langchain_memory, mcp_context, session_context) -> None:
+        """
+        Background task for persisting turn data.
+        
+        Runs after HTTP response is returned to user.
+        Logs errors but doesn't raise (user already got response).
+        """
         try:
             persistence_result = await self.persistence_coordinator.persist_turn_async(business_id=business_id,
                 session_id=session_id, user_query=user_query, ai_response=ai_response,
