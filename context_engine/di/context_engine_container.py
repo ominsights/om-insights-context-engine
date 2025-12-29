@@ -25,8 +25,6 @@ from shared_layer.core_container import CoreContainer
 from shared_layer.logging import StructuredLogger
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from context_engine.di.mcp_client_container import MCPClientContainer
-
-# LLM imports
 from langchain_openai import ChatOpenAI
 
 logger = StructuredLogger.get_logger("context-engine")
@@ -293,7 +291,7 @@ class ContextEngineContainer(containers.DeclarativeContainer):
         MCPClientContainer,
         config=config.mcp,
         tool_cache=mcp_tool_cache,
-        shared_llm=llm,  # Pass shared LLM to MCP
+        shared_llm=llm,
     )
 
     # --- Message builder (system/resources/summaries assembly) ---
