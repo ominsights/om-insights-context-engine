@@ -4,6 +4,11 @@ Persistence Coordinator for handling all post-turn data persistence.
 
 This module provides the PersistenceCoordinator class that orchestrates
 all WRITE operations after request processing completes.
+
+PIVOT ENHANCEMENT:
+- Added query cache population after full pipeline responses
+- Cache is populated asynchronously (fire-and-forget)
+- Enables Tier 1 cache hits for future similar queries
 """
 
 import asyncio
