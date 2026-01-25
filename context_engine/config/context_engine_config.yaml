@@ -1,1 +1,172 @@
-mcp_server_url: "http://localhost:8000/mcp/"
+# OmInsights Context Engine Configuration
+# This file contains the main configuration for the Context Engine service.
+# Environment variables can override these values.
+
+# Legacy MCP server URL (deprecated, use mcp.servers instead)
+mcp_server_url: "http://127.0.0.1:8000/sse"
+
+# LLM Configuration (shared across all components)
+# This is the single source of truth for LLM settings
+llm:
+  # Model name (required)
+  model: "gpt-4o-mini"
+  # Temperature for LLM generation (default: 0.0, range: 0-2)
+  temperature: 0
+  # OpenAI API key (required)
+  api_key: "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"
+
+# Session Memory Configuration
+session_memory:
+  # Use in-memory store (true) or Redis (false)
+  use_inmemory_store: false
+  # Session TTL in seconds (default: 86400 = 24 hours)
+  ttl_seconds: 86400
+  # Maximum number of messages to keep in session memory (default: 50)
+  max_messages: 50
+
+# Redis Configuration (for session memory, metrics, and caching)
+redis:
+  # Local/Development Redis
+  host: localhost
+  port: 6379
+  use_tls: false
+  # Connection settings
+  socket_connect_timeout: 5
+  socket_timeout: 5
+  decode_responses: true
+  
+# AWS ElastiCache/Valkey Configuration (for production)
+elasticache:
+  # Set endpoint to enable ElastiCache (overrides redis config)
+  endpoint: ""  # e.g., "ominisghtscache-zilfkn.serverless.use1.cache.amazonaws.com"
+  port: 6379
+  use_tls: true
+
+# Memory Management Configuration
+memory:
+  # Maximum token limit for LangChain buffer memory (default: 1600)
+  max_token_limit: 1600
+  # Number of turns before triggering history rollup (default: 10)
+  rollup_every_n_turns: 10
+  # Number of recent messages to keep after rollup (default: 4)
+  keep_last_messages: 4
+  # Enable intelligent memory compression (default: true)
+  compression_enabled: true
+  # Token budget threshold to trigger compression (default: 0.8 = 80%)
+  compression_threshold: 0.8
+  # Target compression ratio (default: 0.6 = 40% reduction)
+  compression_target: 0.6
+  # Number of recent messages to keep in full during compression (default: 3)
+  compression_keep_recent: 3
+
+# MongoDB Configuration (required)
+mongo:
+  # MongoDB connection URI (required)
+  uri: "mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/"
+  # Database name (required)
+  db_name: "summarization"
+  # Collection name for long-term summaries (required)
+  collection_name: "longterm_summaries"
+
+# MCP (Model Context Protocol) Configuration
+mcp:
+  # Timeout for MCP operations in seconds (default: 600)
+  timeout: 600
+  
+  # MCP Server Configuration (required)
+  servers:
+    default:
+      # Server URL (required)
+      url: "http://localhost:8000/sse"
+      # Transport protocol (default: sse)
+      transport: "sse"
+  
+  # Tool Selection Configuration
+  tool_selection:
+    # Maximum number of conversation history messages to include in tool selection (default: 6)
+    max_history_messages: 6
+    # Include conversation summary in tool selection context (default: true)
+    include_summary: true
+  
+  # Post-processing Configuration
+  postprocessing:
+    # AOSS (Amazon OpenSearch Serverless) threshold (default: 80.0, range: 0-100)
+    aoss_threshold: 80.0
+
+
+# Caching Configuration
+caching:
+  # Semantic Cache Configuration
+  semantic_cache:
+    # Enable semantic caching (default: true)
+    enabled: true
+    # Similarity threshold for cache hits (default: 0.92, range: 0-1)
+    similarity_threshold: 0.92
+    # Cache entry TTL in seconds (default: 3600 = 1 hour)
+    ttl_seconds: 3600
+    # Maximum number of cache entries (default: 10000)
+    max_entries: 10000
+    # Embedding model for semantic similarity (default: sentence-transformers/all-MiniLM-L6-v2)
+    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+  
+  # MCP Tool Result Cache Configuration
+  tool_cache:
+    # Enable tool result caching (default: true)
+    enabled: true
+    # Default TTL for tool results in seconds (default: 300 = 5 minutes)
+    default_ttl: 300
+    # Tool-specific TTL overrides (in seconds)
+    tool_specific_ttl:
+      database_query: 600
+      api_call: 180
+      file_read: 900
+  
+  # Memory Compression Configuration
+  memory_compression:
+    # Enable intelligent memory compression (default: true)
+    enabled: true
+    # Token budget threshold to trigger compression (default: 0.8 = 80%)
+    token_threshold: 0.8
+    # Target compression ratio (default: 0.6 = 40% reduction)
+    compression_target: 0.6
+    # Number of recent messages to keep in full (default: 3)
+    keep_recent_messages: 3
+  
+  # Parallel Loading Configuration
+  parallel_loading:
+    # Enable parallel context loading (default: true)
+    enabled: true
+    # Timeout for parallel operations in seconds (default: 2.0)
+    timeout_seconds: 2.0
+  
+  # Streaming Configuration
+  streaming:
+    # Enable streaming responses (default: true)
+    enabled: true
+    # Chunk size for streaming (default: 50)
+    chunk_size: 50
+  
+  # Adaptive Memory Strategy Configuration
+  adaptive_memory:
+    # Enable adaptive memory strategy (default: true)
+    enabled: true
+    # Turn count threshold for Redis migration (default: 5)
+    turn_threshold: 5
+    # Enable automatic migration (default: true)
+    migration_enabled: true
+
+# Performance Configuration
+performance:
+  # Maximum context tokens for LLM (default: 4000)
+  max_context_tokens: 4000
+  # Use CloudWatch/Prometheus for production monitoring
+  metrics_retention_hours: 24
+
+# Observability Configuration
+observability:
+  # Enable Langfuse tracing (default: true)
+  langfuse_enabled: false
+  # Minimum log level (DEBUG, INFO, WARNING, ERROR)
+  min_log_level: "INFO"
+  # Enable structured logging (default: true)
+  structured_logging: true

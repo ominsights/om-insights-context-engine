@@ -1,7 +1,7 @@
 """Authentication utilities for Om Insights."""
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 
-logger = Logger()
+logger = StructuredLogger.get_logger("auth-util")
 
 class AuthContext:
     """

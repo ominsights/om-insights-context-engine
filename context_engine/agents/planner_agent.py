@@ -13,8 +13,11 @@
 #   • User-Defined Goals: Allow users to define custom goals and preferences, tailoring the planning process to specific needs.
 
 
+from typing import Dict, Any
+
+
 class PlannerAgent:
-    async def plan(self, mcp_context):
+    async def plan(self, mcp_context: Any) -> Dict[str, str]:
         try:
             # Simple logic to determine data_type
             query = mcp_context.query.lower()

@@ -1,63 +1,55 @@
-# context_engine/resources/resource_loader.py
+from typing import List, Dict, Any
 
-from typing import List, Dict
-from context_engine.models.mcp_request import MCPRequest
-from shared_layer.repository.dynamo_repository import DynamoRepository  # optional
-from context_engine.memory.business_memory_store import BusinessSummaryStore
+from shared_layer.logging import StructuredLogger
+
+from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.models.request import Request
+
+logger = StructuredLogger.get_logger("resource-loader")
+
 
 class ResourceLoader:
     """
-    Dynamically loads context-specific resources (textbook data) for the LLM
-    based on business ID, data type, and optionally intent/entities.
+    Dynamically loads context-specific resources (static FAQs, glossary, policies, etc.)
+    and dynamic resources (AI summaries, DB insights).
 
-    Mixes static resources (FAQs, glossary) with dynamic ones (AI summaries, DB insights).
+    Uses BusinessSummaryStore + MongoDB-backed static resources.
     """
 
-    def __init__(self, summary_store: BusinessSummaryStore, faq_store: Dict[str, List[Dict]] = None):
-        self.summary_store = summary_store
-        self.faq_store = faq_store or self._load_static_faqs()
+    def __init__(self, repository: Any, collection_name: str = "static_resources") -> None:
+        """
+        :param repository: Repository (e.g., MongoDBAdapter)
+        :param static_collection: Collection/table for static resources
+        """
+        self.repository = repository
+        self.static_collection = collection_name
 
-    def _load_static_faqs(self) -> Dict[str, List[Dict]]:
-        # Static startup-loaded FAQs per business
-        return {
-            "smb_001": [
-                {"name": "faq-returns", "content": "Returns must be processed within 7 days..."},
-                {"name": "faq-discounts", "content": "Discounts apply only to prepaid orders..."}
-            ],
-            "global": [
-                {"name": "formatting-rules", "content": "Always return numbers in INR..."},
-            ]
-        }
-
-    def load_resources(self, request: MCPRequest) -> List[Dict]:
-        resources = []
-
-        # 1. Static FAQs (business-level)
-        if request.business_id in self.faq_store:
-            resources += self.faq_store[request.business_id]
-        resources += self.faq_store.get("global", [])
-
-        # 2. Long-Term Summaries (e.g., from AI-generated insights)
-        ai_summaries = self.summary_store.get_summaries(
-            business_id=request.business_id,
-            data_type=request.data_type.lower()
+    def _get_static_resources(self, business_id: str) -> List[Dict[str, Any]]:
+        """
+        Fetch static resources (FAQs, rules, etc.) for a given business_id.
+        Falls back to 'global' if nothing is found.
+        """
+        document = self.repository.find_one(
+            self.static_collection,
+            {"business_id": business_id, "resource_type": "faq"}
         )
-        for key, value in ai_summaries.items():
-            resources.append({
-                "name": f"summary-{key}",
-                "content": value
-            })
 
-        # 3. Entity-Aware DB Lookups (optional)
-        # if "region" in request.entities:
-        #     resources.append({
-        #         "name": "regional-policy",
-        #         "content": f"Region-specific tax rules may apply for: {request.entities['region']}"
-        #     })
+        if not document:
+            logger.info(f"[StaticResources] No business-level resources for {business_id}, checking global fallback")
+            document = self.repository.find_one(
+                self.static_collection,
+                {"business_id": "global", "resource_type": "faq"}
+            )
 
-        # 4. Future: S3 Policies or PDF Excerpts
-        # if request.business_id in self.s3_config:
-        #     content = s3_adapter.load_text_file(...)
-        #     resources.append({"name": "policy", "content": content})
+        return document.get("faqs", []) if document else []
+
+    def load_resources(self,  business_id: str) -> List[Dict[str, Any]]:
+        resources: List[Dict[str, Any]] = []
+
+        # 1. Static FAQs (from Mongo)
+        resources += self._get_static_resources(business_id)
+
+        # TODO: Future extensibility for long-term summaries, entity-aware lookups, S3, policies, etc.
+        # Requires discussion on summarizer agent integration strategy
 
         return resources

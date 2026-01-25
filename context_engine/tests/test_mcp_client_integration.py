@@ -3,13 +3,23 @@ import uuid
 import json
 import pytest
 
-from context_engine.models.mcp_request import MCPRequest
+from context_engine.models.request import Request
 
 # Hitting FastAPI Client Layer
 BASE_URL = "http://localhost:8005/v1/context-engine"
 
 
+def is_server_running():
+    """Check if FastAPI server is running."""
+    try:
+        response = requests.get("http://localhost:8005/health", timeout=2)
+        return response.status_code == 200
+    except:
+        return False
+
+
 @pytest.mark.integration
+@pytest.mark.skipif(not is_server_running(), reason="FastAPI server not running on port 8005")
 def test_service_layer_end_to_end():
     """
     Ultimate Integration Test:
@@ -21,7 +31,8 @@ def test_service_layer_end_to_end():
     """
 
     # Prepare your real MCPRequest
-    mcp_request = MCPRequest(
+    mcp_request = Request(
+        request_id=str(uuid.uuid4()),
         business_id="skechers123",
         user_id="user123",
         session_id=str(uuid.uuid4()),

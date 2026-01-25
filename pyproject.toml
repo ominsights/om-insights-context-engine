@@ -1,5 +1,8 @@
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",
+]
 
 [project]
 name = "om-insights-context-engine"
@@ -25,7 +28,10 @@ dependencies = [
     "langgraph~=0.3.31",
     "langchain-mcp-adapters>=0.1.0",
     "aws_lambda_powertools",
-
+    "hypothesis>=6.0.0",
+    "pytest-asyncio>=0.21.0",
+    "pymongo>=4.14.0",
+    "redis>=4.0.0",
 ]
 
 [tool.uv]

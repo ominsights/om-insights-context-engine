@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/shared_layer/logging/string_util.py
+# hypothesis_version: 6.148.7
+
+['<REDACTED>', 'Authorization', 'X-API-KEY', '[a-zA-Z0-9]{32}', '\\d{3}-\\d{2}-\\d{4}', 'api_key', 'authorization', 'credit_card_number', 'creditcard', 'email', 'first_name', 'firstname', 'full_name', 'fullname', 'gift_card_number', 'giftcard_number', 'last_name', 'lastname', 'name', 'password', 'phone_number', 'username']

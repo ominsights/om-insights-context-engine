@@ -6,11 +6,11 @@ import boto3
 import requests
 from datetime import datetime
 from shared_layer.repository.aoss_repository import AOSSRepository
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 from requests_aws4auth import AWS4Auth
 from file_processor.search.index_manager import IndexTemplateManager
 
-logger = Logger()
+logger = StructuredLogger.get_logger("aoss-adapter")
 
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 SERVICE = "es" # For Amazon OpenSearch-managed domains, keep this as "es".

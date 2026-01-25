@@ -1,0 +1,4 @@
+# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/cache/cache_interceptor.py
+# hypothesis_version: 6.148.7
+
+['business_id', 'cache_check_time', 'cache_hit', 'conversation_id', 'debug_logs', 'response', 'response_mode', 'service_time', 'similarity_score', 'trace_id', 'unknown']

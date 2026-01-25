@@ -4,10 +4,10 @@ import re
 import boto3
 from botocore.exceptions import ClientError
 
-from shared_layer.logging.logger import Logger
+from shared_layer.logging import StructuredLogger
 import chardet
 
-logger = Logger()
+logger = StructuredLogger.get_logger("s3-adapter")
 class S3Adapter:
     def __init__(self, config: dict):
         self.config = config
