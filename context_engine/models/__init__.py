@@ -28,6 +28,9 @@ from context_engine.models.cache_models import (
     MetricsSnapshot
 )
 
+# Business Context
+from context_engine.models.business_context import BusinessContext
+
 __all__ = [
     "CachedResponse",
     "SemanticCacheEntry",
@@ -37,5 +40,6 @@ __all__ = [
     "CompressedHistory",
     "OptimizedContext",
     "ParallelLoadResult",
-    "MetricsSnapshot"
+    "MetricsSnapshot",
+    "BusinessContext"
 ]

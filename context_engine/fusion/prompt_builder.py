@@ -101,6 +101,7 @@ class PromptBuilder:
 
         # Build the system prefix from MCP context to provide instructions and domain knowledge
         # This is separated from the message builder to allow for context-specific customization
+        #TODO: based on the business and the vertical the buisness query is comign from can we handle this more better in temrs of how we use this fucntion with system prefix?
         system_prefix = self.message_builder.build_system_prefix(mcp_context)
 
         # Delegate to message builder for final assembly to maintain separation of concerns

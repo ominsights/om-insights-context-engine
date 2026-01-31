@@ -27,7 +27,9 @@ from shared_layer.logging import StructuredLogger, log_operation
 
 logger = StructuredLogger.get_logger("context-engine")
 
-
+#TODO: I want to make sure this persitence co-ordinator is robuts beacsue subsequent fetches and relevence is depndent on it.
+# so I also want to make sur instead of we handling this save context to redis store and all lets see if we can off load lot of this with out lossing the fucntionalty we have to lanchain components if available...
+# The idea is we should not losse fucntionality but make sure we achive 100% relevnace and persitance but offload to lanchain components if availble
 class PersistenceCoordinator:
     """
     Coordinates all persistence operations after turn completion.

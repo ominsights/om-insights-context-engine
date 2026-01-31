@@ -11,7 +11,8 @@ from context_engine.resources.resource_loader import ResourceLoader
 
 logger = StructuredLogger.get_logger("parallel-loader")
 
-
+#TODO: Why is the ParallelLoadResult model here it has to be at the place
+# where it should be in the model based on the best practices right?
 class ParallelLoadResult(BaseModel):
     """Result of parallel context loading with timing and error information."""
     business_summary: Optional[Dict[str, str]] = Field(None, description="Loaded business summaries")
@@ -153,6 +154,8 @@ class ParallelContextLoader:
         """
         try:
             # Wrap synchronous call in executor for async compatibility
+            #TODO: data_type is not currently passed to the load_resources fucntion , might need to nicly add it for minimum
+            # only required resource fetch from db as we grow
             return await asyncio.to_thread(self.resource_loader.load_resources, business_id)
         except Exception as e:
             logger.error(f"Failed to load business summaries: {e}", exc_info=True)

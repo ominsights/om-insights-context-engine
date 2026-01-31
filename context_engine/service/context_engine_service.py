@@ -110,7 +110,9 @@ class ContextEngineService:
                 # ───────────────────────────────────────────────────────────────
                 # POST-LLM PHASE (async, non-blocking)
                 # ───────────────────────────────────────────────────────────────
-
+                #TODO: Once the llm_response is captured we can return the response to the user right ,
+                # why do you want the postllm phase to complete becasue most of the post llm phase will be will be storing and persiitn gthe data and the session for next queries is it so.Only tade off I can think is what if user
+                # askes another question may be we loose relevnace in that case how to handle it, lets discuss ?
                 await self._post_llm_phase(request=request, llm_response=llm_response,
                     langchain_memory=pre_llm_result["langchain_memory"], mcp_context=pre_llm_result["mcp_context"],
                     session_context=pre_llm_result["session_context"], tracker=tracker)
@@ -153,10 +155,10 @@ class ContextEngineService:
             Dictionary containing all data needed for LLM call and post-processing
         """
         # Step 1: Load Context (Parallel)
-        langchain_memory, session_context, parallel_result = await self._load_context(request, tracker)
+        langchain_memory, session_context, business_resources = await self._load_context(request, tracker)
 
         # Step 2: Assemble MCP Context
-        mcp_context = self._assemble_mcp_context(request, langchain_memory, parallel_result, tracker)
+        mcp_context = self._assemble_mcp_context(request, langchain_memory, business_resources, tracker)
 
         # Step 3: Execute MCP Tools
         tool_result = await self._execute_tools(mcp_context, tracker)
@@ -176,25 +178,34 @@ class ContextEngineService:
         """
         tracker.start_stage("context_loading")
 
-        # Run both loaders in parallel
-        parallel_task = self.parallel_loader.load_all(business_id=request.business_id, session_id=request.session_id,
-            data_type=getattr(request, 'data_type', 'default'))
-        session_task = self.context_loader.load_session_context(business_id=request.business_id,
-            session_id=request.session_id)
+        # Both tasks run concurrently via asyncio.gather
+        business_resources_task = self.parallel_loader.load_all(
+            business_id=request.business_id,
+            session_id=request.session_id,
+            data_type=getattr(request, 'data_type', 'default')
+        )
+        session_memory_task = self.context_loader.load_session_context(
+            business_id=request.business_id,
+            session_id=request.session_id
+        )
+        
+        business_resources, (langchain_memory, session_context) = await asyncio.gather(
+            business_resources_task,
+            session_memory_task,
+            return_exceptions=False
+        )
 
-        parallel_result, (langchain_memory, session_context) = await asyncio.gather(parallel_task, session_task,
-            return_exceptions=False)
-
-        tracker.end_stage("context_loading", metadata={"has_prior_context": session_context is not None,
-            "summary_length": len(
-                langchain_memory.moving_summary_buffer) if langchain_memory.moving_summary_buffer else 0,
+        tracker.end_stage("context_loading", metadata={
+            "has_prior_context": session_context is not None,
+            "summary_length": len(langchain_memory.moving_summary_buffer) if langchain_memory.moving_summary_buffer else 0,
             "history_message_count": len(langchain_memory.chat_memory.messages),
-            "resource_count": len(parallel_result.business_resources) if parallel_result.business_resources else 0,
-            "load_errors": parallel_result.errors})
+            "resource_count": len(business_resources.business_resources) if business_resources.business_resources else 0,
+            "load_errors": business_resources.errors
+        })
 
-        return langchain_memory, session_context, parallel_result
+        return langchain_memory, session_context, business_resources
 
-    def _assemble_mcp_context(self, request: Request, langchain_memory, parallel_result, tracker) -> MCPContext:
+    def _assemble_mcp_context(self, request: Request, langchain_memory, business_resources, tracker) -> MCPContext:
         """
         Step 2: Assemble the MCP context from loaded data.
         
@@ -203,11 +214,14 @@ class ContextEngineService:
         """
         tracker.start_stage("context_assembly")
 
-        mcp_context = MCPContext(request=request, session_id=request.session_id,
+        mcp_context = MCPContext(
+            request=request,
+            session_id=request.session_id,
             conversation_id=request.conversation_id,
             history=[m for m in langchain_memory.chat_memory.messages if isinstance(m, HumanMessage)],
             summary_memory=langchain_memory.moving_summary_buffer,
-            resources=parallel_result.business_resources if parallel_result.business_resources else [])
+            resources=business_resources.business_resources if business_resources.business_resources else []
+        )
 
         tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources)})
 

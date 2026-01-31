@@ -92,6 +92,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
     
     # ---------- public API ----------
     def load_context(self, business_id: str, session_id: str) -> Optional[SessionContext]:
+        #TODO: can you help me comment what exactly this is doing ? Meaning how efficient and effective is it for real world sceanrios?
         # Check Redis health and use fallback if needed
         if not self._check_redis_health():
             logger.info(
@@ -148,6 +149,8 @@ class RedisSessionMemoryStore(SessionMemoryStore):
             return self._fallback_store.load_context(business_id, session_id)
 
     def save_context(self, context: SessionContext) -> None:
+        # TODO: can you help me comment what exactly this is doing ? Meaning how efficient and effective is it for real world sceanrios?
+
         # Check Redis health and use fallback if needed
         if not self._check_redis_health():
             logger.info(

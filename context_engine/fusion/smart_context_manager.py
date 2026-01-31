@@ -174,7 +174,7 @@ class SmartContextManager:
         
         Implements prioritization strategy:
         1. Always include recent messages (up to recent_message_count)
-        2. Rank and include relevant historical messages
+        2. Rank and include relevant historical messages --> #TODO: Do we really need this becasue we have summaries already does the older meaages relaly help ? becasue latets message stakes most priority and we can have rollling summaries right why do we need older message aagain ? help me undertan dhere, also check if it is being usedd at the final prompt builde rmessgae ?
         3. Include tool results (prioritize recent, truncate if needed)
         4. Include summaries if space permits
         5. Include resources (rank by relevance if reranker available)
@@ -189,6 +189,9 @@ class SmartContextManager:
         Returns:
             OptimizedContext with selected elements within token budget
         """
+        #TODO: in order to get greater relevence and make sure we have the token budgeting with in the same limits should we summarize it to
+        # lesser tokens before we make a final call if there are ay overlapping sentences or overlaping numners with out lossing relevenace?
+        # what do you think ? or are we making it more complicated?
         # Track token usage and dropped elements
         used_tokens = 0
         ranking_scores = {}
@@ -235,6 +238,8 @@ class SmartContextManager:
         selected_tool_results = []
         if tool_results and used_tokens < self.max_tokens:
             available_tokens = self.max_tokens - used_tokens
+            #TODO: sometime we will have large tool results data then its not good to send all that to llm pinove phase right, do you think we need to summarize
+            # the resutlts with LLm call before we send the final llm that can save tokens and adds more relvenace for the final call isnt it? lets disucss? ?
             selected_tool_results, dropped_count = self._prioritize_tool_results(tool_results, available_tokens)
             dropped_elements["tool_results"] = dropped_count
 
