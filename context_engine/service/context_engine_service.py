@@ -173,6 +173,9 @@ class ContextEngineService:
         """
         Step 1: Load session memory and business resources in parallel.
         
+        Uses return_exceptions=True for graceful degradation - if one source
+        fails, we still get data from the other.
+        
         Returns:
             Tuple of (langchain_memory, session_context, parallel_result)
         """
@@ -189,11 +192,45 @@ class ContextEngineService:
             session_id=request.session_id
         )
         
-        business_resources, (langchain_memory, session_context) = await asyncio.gather(
+        # return_exceptions=True: If one fails, we still get the other
+        results = await asyncio.gather(
             business_resources_task,
             session_memory_task,
-            return_exceptions=False
+            return_exceptions=True
         )
+        
+        business_resources = results[0]
+        session_result = results[1]
+        
+        # Handle business_resources failure
+        if isinstance(business_resources, Exception):
+            logger.error(f"Failed to load business resources: {business_resources}",
+                extra={"business_id": request.business_id, "error": str(business_resources)})
+            # Create empty result to continue
+            from context_engine.models.context_loading import ParallelLoadResult
+            business_resources = ParallelLoadResult(errors=[str(business_resources)])
+        
+        # Handle session memory failure
+        if isinstance(session_result, Exception):
+            logger.error(f"Failed to load session memory: {session_result}",
+                extra={"business_id": request.business_id, "session_id": request.session_id})
+            # Create empty memory to continue (new conversation)
+            from langchain.memory import ConversationSummaryBufferMemory
+            from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
+            history_adapter = LCMessageHistoryAdapter(
+                store=self.context_loader.store,
+                business_id=request.business_id,
+                session_id=request.session_id
+            )
+            langchain_memory = ConversationSummaryBufferMemory(
+                llm=self.context_loader.language_model,
+                chat_memory=history_adapter,
+                return_messages=True,
+                max_token_limit=1600
+            )
+            session_context = None
+        else:
+            langchain_memory, session_context = session_result
 
         tracker.end_stage("context_loading", metadata={
             "has_prior_context": session_context is not None,

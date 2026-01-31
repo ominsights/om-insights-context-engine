@@ -117,11 +117,22 @@ class MCPClient:
                 
                 if active_tools:
                     # Frontend specified tools - skip LLM selection (~500ms saved)
-                    tool_calls = [{"name": tool_name, "args": {}} for tool_name in active_tools]
+                    # Validate that requested tools exist in available tools
+                    available_tool_names = {getattr(t, 'name', '') for t in tools}
+                    valid_tools = [t for t in active_tools if t in available_tool_names]
+                    invalid_tools = [t for t in active_tools if t not in available_tool_names]
+                    
+                    if invalid_tools:
+                        logger.warning("Some active_tools not found in available tools",
+                            extra={"business_id": business_id, "invalid_tools": invalid_tools})
+                    
+                    # Generate unique IDs for tool calls (required by ToolMessage)
+                    import uuid
+                    tool_calls = [{"name": tool_name, "args": {}, "id": str(uuid.uuid4())} for tool_name in valid_tools]
                     selection_message = None
                     
                     logger.info("Using frontend-specified active_tools, skipping LLM selection",
-                        extra={"business_id": business_id, "active_tools": active_tools})
+                        extra={"business_id": business_id, "active_tools": valid_tools})
                 else:
                     # LLM selects tools based on query
                     conversation_history = getattr(mcp_context, "history", None) or []

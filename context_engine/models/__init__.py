@@ -24,9 +24,11 @@ from context_engine.models.cache_models import (
     CacheStatisticsSnapshot,
     CompressedHistory,
     OptimizedContext,
-    ParallelLoadResult,
     MetricsSnapshot
 )
+
+# Context Loading Models
+from context_engine.models.context_loading import ParallelLoadResult
 
 # Business Context
 from context_engine.models.business_context import BusinessContext

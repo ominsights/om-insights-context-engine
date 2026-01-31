@@ -8,7 +8,7 @@ from dependency_injector import containers, providers
 
 from context_engine.client.mcp.client import MCPClient
 from context_engine.client.mcp.observability.tracer_adapter import StructuredLogTracer
-from context_engine.client.mcp.postprocessors import AOSSThresholdFilter
+from context_engine.client.mcp.postprocessors import ToolResultProcessor
 from context_engine.client.mcp.tool_executor import ToolInvoker
 from context_engine.client.mcp.tool_loader import MCPToolLoader
 from context_engine.client.mcp.tool_selector import LLMToolSelector
@@ -51,7 +51,7 @@ class MCPClientContainer(containers.DeclarativeContainer):
 
     # --- Post-processors ---
     postprocessors = providers.List(
-        providers.Singleton(AOSSThresholdFilter, threshold=config.postprocessing.aoss_threshold.as_float()))
+        providers.Singleton(ToolResultProcessor, min_relevance_score=config.postprocessing.aoss_threshold.as_float()))
 
     # --- Tracing ---
     tracer = providers.Singleton(StructuredLogTracer)

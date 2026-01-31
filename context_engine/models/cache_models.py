@@ -112,25 +112,6 @@ class OptimizedContext(BaseModel):
     ranking_scores: Dict[str, float] = Field(default_factory=dict)
 
 
-class ParallelLoadResult(BaseModel):
-    """Result of parallel context loading."""
-    session_context: Optional[Any] = None
-    business_summary: Optional[Any] = None
-    prefetched_context: Optional[Any] = None
-    load_times: Dict[str, float] = Field(default_factory=dict)
-    errors: List[str] = Field(default_factory=list)
-    
-    @property
-    def total_load_time(self) -> float:
-        """Get maximum load time (parallel execution)."""
-        return max(self.load_times.values()) if self.load_times else 0.0
-    
-    @property
-    def has_errors(self) -> bool:
-        """Check if any errors occurred during loading."""
-        return len(self.errors) > 0
-
-
 class MetricsSnapshot(BaseModel):
     """Snapshot of performance metrics."""
     model_config = ConfigDict(

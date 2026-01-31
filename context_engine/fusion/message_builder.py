@@ -5,21 +5,55 @@ from langchain_core.messages import BaseMessage, SystemMessage
 
 from context_engine.fusion.interfaces.interfaces import MessageBuilder
 
+# Domain-specific instructions (base templates)
+DOMAIN_INSTRUCTIONS = {
+    "legal": "Be precise with citations. Never provide direct legal advice.",
+    "ca": "Be precise with numbers. Reference tax codes when applicable.",
+}
+
 
 class DefaultMessageBuilder(MessageBuilder):
     def build_system_prefix(self, mcp_context) -> List[BaseMessage]:
+        domain = getattr(mcp_context.request, 'domain', 'all')
+        
+        # Base prompt
+        base = "You are OmniInsights AI."
+        
+        # Add domain-specific instructions if available
+        domain_instruction = DOMAIN_INSTRUCTIONS.get(domain, "")
+        if domain_instruction:
+            base = f"{base} {domain_instruction}"
+        
+        # Collect resources and business context
         resource_chunks = []
+        business_description = ""
+        
         for resource in (mcp_context.resources or []):
             resource_name = resource.get("name", "resource")
             resource_content = resource.get("content", "")
-            if resource_content:
+            
+            # Check for business description (from registration)
+            if resource_name == "business_description" and resource_content:
+                business_description = resource_content
+            elif resource_content:
                 resource_chunks.append(f"[{resource_name}]: {resource_content}")
+        
         for memory_key, memory_value in (mcp_context.memory or {}).items():
             if memory_value:
                 resource_chunks.append(f"[{memory_key.replace('_', ' ').title()}]: {memory_value}")
-        system_prompt = ("You are OmniInsights AI.\n"
-                         "Use the following reference materials and business context to answer precisely.\n" + (
-                             "\n\n".join(resource_chunks) if resource_chunks else ""))
+        
+        # Build final system prompt
+        parts = [base]
+        
+        if business_description:
+            parts.append(f"Business context: {business_description}")
+        
+        parts.append("Use the following reference materials to answer precisely.")
+        
+        if resource_chunks:
+            parts.append("\n".join(resource_chunks))
+        
+        system_prompt = "\n".join(parts)
         return [SystemMessage(content=system_prompt)]
 
     def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],

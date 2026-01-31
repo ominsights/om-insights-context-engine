@@ -1,27 +1,16 @@
 # context_engine/fusion/parallel_context_loader.py
-
+"""
+Parallel context loader for concurrent data fetching.
+"""
 import asyncio
 from typing import Optional, Dict, List, Any
-from pydantic import BaseModel, Field
-
-from shared_layer.logging import StructuredLogger
 
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.models.context_loading import ParallelLoadResult
 from context_engine.resources.resource_loader import ResourceLoader
+from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("parallel-loader")
-
-#TODO: Why is the ParallelLoadResult model here it has to be at the place
-# where it should be in the model based on the best practices right?
-class ParallelLoadResult(BaseModel):
-    """Result of parallel context loading with timing and error information."""
-    business_summary: Optional[Dict[str, str]] = Field(None, description="Loaded business summaries")
-    business_resources: List[Dict[str, Any]] = Field(default_factory=list)
-    load_times: Dict[str, float] = Field(default_factory=dict, description="Load time for each source")
-    errors: List[str] = Field(default_factory=list, description="Errors encountered during loading")
-
-    class Config:
-        arbitrary_types_allowed = True
 
 
 class ParallelContextLoader:
@@ -154,8 +143,7 @@ class ParallelContextLoader:
         """
         try:
             # Wrap synchronous call in executor for async compatibility
-            #TODO: data_type is not currently passed to the load_resources fucntion , might need to nicly add it for minimum
-            # only required resource fetch from db as we grow
+            # Note: data_type filtering can be added to load_resources when needed
             return await asyncio.to_thread(self.resource_loader.load_resources, business_id)
         except Exception as e:
             logger.error(f"Failed to load business summaries: {e}", exc_info=True)

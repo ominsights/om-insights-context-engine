@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, SystemMessage, HumanMessage
+from langchain_core.tools import BaseTool
 
 from context_engine.client.mcp.interfaces.interfaces import ToolSelector
 from shared_layer.logging import StructuredLogger
@@ -108,8 +109,7 @@ class LLMToolSelector(ToolSelector):
 
         return messages
 
-#TODO: warning syas: Type of 'select_tool' is incompatible with 'ToolSelector' ? why is that ?
-    async def select_tool(self, user_query: str, tools: List[Any], **kwargs) -> Dict[str, Any]:
+    async def select_tool(self, user_query: str, tools: List[BaseTool], **kwargs) -> Dict[str, Any]:
         """
         Select appropriate tools based on user query and conversation context.
         
