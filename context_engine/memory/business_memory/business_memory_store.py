@@ -1,4 +1,4 @@
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 from shared_layer.logging import StructuredLogger
 
@@ -23,20 +23,54 @@ class BusinessSummaryStore:
         logger.info(f"[BusinessSummaryStore] Initialized with repository={repository.__class__.__name__}, "
                     f"collection={collection_name}")
 
-    def get_summaries(self, business_id: str, data_type: str) -> Dict[str, str]:
+    def get_summaries(self, business_id: str, data_type: str, session_id: str = None) -> Dict[str, Any]:
         """
         Fetch summaries for a given business and data_type.
-        Falls back to empty dict on MongoDB connection errors.
+        
+        Args:
+            business_id: Business identifier
+            data_type: Data type (general, sales, etc.)
+            session_id: Optional session ID for session-specific summary
+            
+        Returns:
+            Dictionary containing summary data, or empty dict if not found
         """
         try:
-            summaries = self.repository.get_summary(self.collection_name, business_id, data_type)
-            logger.info(f"[AI Summaries] Retrieved {len(summaries)} items for {business_id}/{data_type}")
+            summaries = self.repository.get_summary(self.collection_name, business_id, data_type, session_id)
+            logger.info(f"[AI Summaries] Retrieved summary for {business_id}/{data_type}" + 
+                       (f"/{session_id}" if session_id else ""))
             return summaries
         except Exception as e:
             logger.warning(
                 f"[AI Summaries] MongoDB unavailable, skipping business memory loading for {business_id}/{data_type}: {e}",
                 extra={"degraded_mode": True, "component": "business_memory"})
             return {}
+    
+    def get_all_session_summaries(self, business_id: str, data_type: str) -> List[Dict[str, Any]]:
+        """
+        Fetch all session summaries for a given business and data_type.
+        
+        Returns all session-level summary documents, useful for aggregating
+        insights across multiple user sessions.
+        
+        Args:
+            business_id: Business identifier
+            data_type: Data type (general, sales, etc.)
+            
+        Returns:
+            List of session summary documents
+        """
+        try:
+            summaries = self.repository.get_all_session_summaries(
+                self.collection_name, business_id, data_type
+            )
+            logger.info(f"[AI Summaries] Retrieved {len(summaries)} session summaries for {business_id}/{data_type}")
+            return summaries
+        except Exception as e:
+            logger.warning(
+                f"[AI Summaries] MongoDB unavailable, skipping session summaries loading for {business_id}/{data_type}: {e}",
+                extra={"degraded_mode": True, "component": "business_memory"})
+            return []
 
     def update_summaries(self, mcp_context: Any) -> None:
         """

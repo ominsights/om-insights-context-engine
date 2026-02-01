@@ -15,7 +15,7 @@ llm:
   # Timeout for LLM invocation in seconds (default: 60)
   timeout_seconds: 60
   # OpenAI API key (required)
-  api_key: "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"
+  api_key: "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"
 
 # Session Memory Configuration
 session_memory:

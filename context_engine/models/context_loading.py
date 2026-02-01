@@ -14,9 +14,9 @@ class ParallelLoadResult(BaseModel):
     Contains loaded business data along with timing and error information
     for observability and debugging.
     """
-    business_summary: Optional[Dict[str, str]] = Field(
+    business_summary: Optional[Dict[str, Any]] = Field(
         None,
-        description="Loaded business summaries"
+        description="Loaded business summaries (session-level or business-level)"
     )
     business_resources: List[Dict[str, Any]] = Field(
         default_factory=list,
