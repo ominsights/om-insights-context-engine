@@ -12,6 +12,8 @@ llm:
   model: "gpt-4o-mini"
   # Temperature for LLM generation (default: 0.0, range: 0-2)
   temperature: 0
+  # Timeout for LLM invocation in seconds (default: 60)
+  timeout_seconds: 60
   # OpenAI API key (required)
   api_key: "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"
 
@@ -161,8 +163,20 @@ caching:
 performance:
   # Maximum context tokens for LLM (default: 4000)
   max_context_tokens: 4000
+  # Timeout for background persistence in seconds (default: 30)
+  persistence_timeout_seconds: 30
   # Use CloudWatch/Prometheus for production monitoring
   metrics_retention_hours: 24
+
+# Domain Configuration
+# Instructions per business domain for system prompt customization
+domain:
+  instructions:
+    legal: "Be precise with citations. Never provide direct legal advice."
+    ca: "Be precise with numbers. Reference tax codes when applicable."
+    # Add more domains as needed:
+    # healthcare: "Always recommend consulting a medical professional."
+    # food_beverage: "Focus on menu, hours, and reservations."
 
 # Observability Configuration
 observability:

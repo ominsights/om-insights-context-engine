@@ -110,9 +110,8 @@ class ContextEngineService:
                 # ───────────────────────────────────────────────────────────────
                 # POST-LLM PHASE (async, non-blocking)
                 # ───────────────────────────────────────────────────────────────
-                #TODO: Once the llm_response is captured we can return the response to the user right ,
-                # why do you want the postllm phase to complete becasue most of the post llm phase will be will be storing and persiitn gthe data and the session for next queries is it so.Only tade off I can think is what if user
-                # askes another question may be we loose relevnace in that case how to handle it, lets discuss ?
+                # Persistence runs in background via asyncio.create_task
+                # User gets response immediately, eventual consistency trade-off accepted
                 await self._post_llm_phase(request=request, llm_response=llm_response,
                     langchain_memory=pre_llm_result["langchain_memory"], mcp_context=pre_llm_result["mcp_context"],
                     session_context=pre_llm_result["session_context"], tracker=tracker)
@@ -305,7 +304,8 @@ class ContextEngineService:
     # LLM PHASE
     # ═══════════════════════════════════════════════════════════════════════════
 
-    async def _llm_phase(self, messages, mcp_context: MCPContext, tracker) -> Tuple[str, Dict]:
+    async def _llm_phase(self, messages, mcp_context: MCPContext, tracker, 
+                         llm_timeout_seconds: int = 60) -> Tuple[str, Dict]:
         """
         LLM PHASE: Invoke the language model.
         
@@ -313,18 +313,31 @@ class ContextEngineService:
             messages: Final prompt messages
             mcp_context: MCP context (for config)
             tracker: Telemetry tracker
+            llm_timeout_seconds: Timeout for LLM invocation (default: 60s)
             
         Returns:
             Tuple of (response_text, token_usage)
         """
         tracker.start_stage("llm_invocation")
 
-        # Invoke LLM (run in thread to not block event loop)
-        llm_response = await asyncio.to_thread(self.llm_model.invoke, messages,
-            config=getattr(mcp_context, "langchain_config", None))
+        # Invoke LLM with timeout (run in thread to not block event loop)
+        try:
+            llm_response = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self.llm_model.invoke, 
+                    messages,
+                    config=getattr(mcp_context, "langchain_config", None)
+                ),
+                timeout=llm_timeout_seconds
+            )
+        except asyncio.TimeoutError:
+            logger.error(f"LLM invocation timed out after {llm_timeout_seconds}s",
+                extra={"timeout_seconds": llm_timeout_seconds})
+            tracker.end_stage("llm_invocation", metadata={"error": "timeout"})
+            raise TimeoutError(f"LLM invocation timed out after {llm_timeout_seconds}s")
 
-        # Extract response text
-        response_text = getattr(llm_response, "content", str(llm_response))
+        # Extract response text (ensure never None)
+        response_text = getattr(llm_response, "content", str(llm_response)) or ""
 
         # Extract token usage
         token_usage = self._extract_token_usage(llm_response)
@@ -375,23 +388,38 @@ class ContextEngineService:
         tracker.end_stage("persistence_scheduled", metadata={"async": True})
 
     async def _persist_turn_background(self, business_id: str, session_id: str, user_query: str, ai_response: str,
-            langchain_memory, mcp_context, session_context) -> None:
+            langchain_memory, mcp_context, session_context, 
+            persistence_timeout_seconds: int = 30) -> None:
         """
         Background task for persisting turn data.
         
         Runs after HTTP response is returned to user.
         Logs errors but doesn't raise (user already got response).
+        Has timeout to prevent zombie tasks from accumulating.
         """
         try:
-            persistence_result = await self.persistence_coordinator.persist_turn_async(business_id=business_id,
-                session_id=session_id, user_query=user_query, ai_response=ai_response,
-                langchain_memory=langchain_memory, mcp_context=mcp_context, session_context=session_context)
+            persistence_result = await asyncio.wait_for(
+                self.persistence_coordinator.persist_turn_async(
+                    business_id=business_id,
+                    session_id=session_id, 
+                    user_query=user_query, 
+                    ai_response=ai_response,
+                    langchain_memory=langchain_memory, 
+                    mcp_context=mcp_context, 
+                    session_context=session_context
+                ),
+                timeout=persistence_timeout_seconds
+            )
 
             logger.info(f"Background persistence completed for session {session_id}",
                 extra={"business_id": business_id, "session_id": session_id,
                     "timings": persistence_result.get("timings", {}),
                     "compression_applied": persistence_result.get("compression_applied", False),
                     "rollup_applied": persistence_result.get("rollup_applied", False)})
+        except asyncio.TimeoutError:
+            logger.warning(f"Background persistence timed out for session {session_id}",
+                extra={"business_id": business_id, "session_id": session_id, 
+                    "timeout_seconds": persistence_timeout_seconds})
         except Exception as e:
             # Log but don't raise - user already got their response
             logger.error(f"Background persistence failed for session {session_id}: {str(e)}",
