@@ -8,8 +8,8 @@ from dependency_injector import containers, providers
 
 from context_engine.client.mcp.client import MCPClient
 from context_engine.client.mcp.observability.tracer_adapter import StructuredLogTracer
-from context_engine.client.mcp.postprocessors import AOSSThresholdFilter
-from context_engine.client.mcp.tool_executor import DefaultToolExecutor
+from context_engine.client.mcp.postprocessors import ToolResultProcessor
+from context_engine.client.mcp.tool_executor import ToolInvoker
 from context_engine.client.mcp.tool_loader import MCPToolLoader
 from context_engine.client.mcp.tool_selector import LLMToolSelector
 from context_engine.cache.mcp_tool_cache import MCPToolCache
@@ -46,17 +46,17 @@ class MCPClientContainer(containers.DeclarativeContainer):
         max_history_messages=config.tool_selection.get('max_history_messages', 6),
         include_summary=config.tool_selection.get('include_summary', True))
 
-    # --- Tool executor ---
-    tool_executor = providers.Singleton(DefaultToolExecutor, tool_cache=tool_cache)
+    # --- Tool invoker ---
+    tool_invoker = providers.Singleton(ToolInvoker, tool_cache=tool_cache)
 
     # --- Post-processors ---
     postprocessors = providers.List(
-        providers.Singleton(AOSSThresholdFilter, threshold=config.postprocessing.aoss_threshold.as_float()))
+        providers.Singleton(ToolResultProcessor, min_relevance_score=config.postprocessing.aoss_threshold.as_float()))
 
     # --- Tracing ---
     tracer = providers.Singleton(StructuredLogTracer)
 
     # --- MCP Client ---
     mcp_client = providers.Singleton(MCPClient, transport=transport, language_model_client=shared_llm,
-        tool_loader=tool_loader, tool_selector=tool_selector, tool_executor=tool_executor,
+        tool_loader=tool_loader, tool_selector=tool_selector, tool_executor=tool_invoker,
         postprocessors=postprocessors, tracer=tracer, timeout=config.timeout.as_int(), )

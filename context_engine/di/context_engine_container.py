@@ -295,7 +295,10 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     )
 
     # --- Message builder (system/resources/summaries assembly) ---
-    message_builder = providers.Singleton(DefaultMessageBuilder)
+    message_builder = providers.Singleton(
+        DefaultMessageBuilder,
+        domain_instructions=config.domain.instructions
+    )
 
     # Prompt Builder
     prompt_builder = providers.Singleton(

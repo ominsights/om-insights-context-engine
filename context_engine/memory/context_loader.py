@@ -89,6 +89,10 @@ class ContextLoader:
         try:
             # Load context from store in thread pool to avoid blocking event loop
             # This is critical for stores that do synchronous I/O (Redis, in-memory with locks)
+
+            #TODO: I'm trying to understand why do we need to load_context if langchain can do it effectivly if we just send the persisitenc estore?
+            # Please help me understand if we can use langchain effectively for loading and saving so we can avoid additonal code for us to load and save, Idea is I want to efectivly and maxium use the lanchain capabilities here instead of
+            # I mainitng that becasue lanchain already provides us ?
             context = await asyncio.to_thread(self.store.load_context, business_id, session_id)
 
             # Safely extract prior summary with multiple fallback levels

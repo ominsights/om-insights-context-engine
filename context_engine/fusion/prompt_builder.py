@@ -1,5 +1,4 @@
 # context_engine/fusion/prompt_builder.py
-from typing import Any
 from typing import List, Optional
 
 from langchain_core.messages import BaseMessage, HumanMessage
@@ -99,8 +98,8 @@ class PromptBuilder:
                         f"{metrics['dropped_tool_results']} tool results, "
                         f"{metrics['dropped_resources']} resources")
 
-        # Build the system prefix from MCP context to provide instructions and domain knowledge
-        # This is separated from the message builder to allow for context-specific customization
+        # Build the system prefix from MCP context
+        # Domain-specific instructions + business description are handled by message_builder
         system_prefix = self.message_builder.build_system_prefix(mcp_context)
 
         # Delegate to message builder for final assembly to maintain separation of concerns

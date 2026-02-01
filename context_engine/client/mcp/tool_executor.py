@@ -1,60 +1,51 @@
 # context_engine/client/mcp/tool_executor.py
+import asyncio
 from typing import Any, Dict, List, Optional
+
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
-from context_engine.client.mcp.interfaces.interfaces import ToolExecutor
+
 from context_engine.cache.mcp_tool_cache import MCPToolCache
+from context_engine.client.mcp.interfaces.interfaces import ToolExecutor
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-client")
 
+# Default timeout for tool execution (30 seconds)
+DEFAULT_TOOL_TIMEOUT = 30.0
 
-class DefaultToolExecutor(ToolExecutor):
-    def __init__(self, tool_cache: Optional[MCPToolCache] = None):
-        """
-        Initialize tool executor with optional caching.
-        
-        Args:
-            tool_cache: Optional MCPToolCache instance for caching tool results
-        """
+
+class ToolInvoker(ToolExecutor):
+    """Invokes tools selected by LLM and returns results as ToolMessages."""
+    
+    def __init__(self, tool_cache: Optional[MCPToolCache] = None, timeout: float = DEFAULT_TOOL_TIMEOUT):
         self.tool_cache = tool_cache
+        self.timeout = timeout
 
     async def execute(self, tool_calls: List[Dict[str, Any]], tools: List[BaseTool], *,
             config: Dict[str, Any] | None = None, **kwargs: Any, ) -> List[ToolMessage]:
         """
-        kwargs may include request_id, business_id, session_id, conversation_id.
-        We enforce business_id (and optionally others) into tool args before execution.
+        Execute tool calls selected by LLM.
+        
+        Arguments are passed directly to tools without modification.
+        Business context (business_id, session_id, etc.) is handled by the tool wrappers.
         """
         tool_map = {tool.name: tool for tool in tools}
         results: List[ToolMessage] = []
 
-        # IDs passed from MCPClient._run_tools_async(...)
-        business_id = kwargs.pop("business_id", None)
-        session_id = kwargs.pop("session_id", None)
-        conversation_id = kwargs.pop("conversation_id", None)
-        request_id = kwargs.pop("request_id", None)
+        business_id = kwargs.get("business_id")
 
         for tool_call in tool_calls:
             tool_name = tool_call["name"]
-            tool_function = tool_map[tool_name]
+            tool_function = tool_map.get(tool_name)
+            
+            if not tool_function:
+                logger.error(f"Tool not found: {tool_name}")
+                continue
+                
             arguments: Dict[str, Any] = dict(tool_call.get("args") or {})
 
-            # ---- Enforce IDs into args (filters) ----
-            filters = dict(arguments.get("filters") or {})
-            if business_id:
-                filters["business_id"] = business_id
-            # optionally stamp these if your tool schemas expect them
-            if session_id:
-                filters.setdefault("session_id", session_id)
-            if conversation_id:
-                filters.setdefault("conversation_id", conversation_id)
-            if request_id:
-                filters.setdefault("request_id", request_id)
-            if filters:
-                arguments["filters"] = filters
-
-            # ---- Check cache if enabled ----
-            cached_result = None
+            # Check cache if enabled
             if self.tool_cache:
                 try:
                     cached_result = await self.tool_cache.get_tool_result(tool_name, arguments, business_id=business_id)
@@ -64,36 +55,42 @@ class DefaultToolExecutor(ToolExecutor):
                         results.append(ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name))
                         continue
                 except Exception as e:
-                    logger.warning(f"Tool cache read failed for {tool_name}, executing tool normally: {e}",
-                        extra={"degraded_mode": True, "component": "tool_cache",
-                               "business_id": business_id})  # Continue with normal execution on cache error
+                    logger.warning(f"Tool cache read failed for {tool_name}: {e}",
+                        extra={"business_id": business_id})
 
-            # ---- Forward remaining kwargs only as config (not raw kwargs) ----
+            # Execute tool with timeout
             invoke_kwargs: Dict[str, Any] = {}
             if config is not None:
                 invoke_kwargs["config"] = config
 
-            # Execute tool
             try:
-                result = await tool_function.ainvoke(arguments, **invoke_kwargs)
-
-                # ToolMessage.content must be a string; coerce if needed
+                result = await asyncio.wait_for(
+                    tool_function.ainvoke(arguments, **invoke_kwargs),
+                    timeout=self.timeout
+                )
                 content = result if isinstance(result, str) else str(result)
                 results.append(ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name))
 
-                # ---- Cache successful result ----
+                # Cache successful result
                 if self.tool_cache:
                     try:
                         await self.tool_cache.set_tool_result(tool_name, arguments, result, business_id=business_id)
                     except Exception as e:
-                        logger.warning(f"Tool cache write failed for {tool_name}, continuing without caching: {e}",
-                            extra={"degraded_mode": True, "component": "tool_cache",
-                                   "business_id": business_id})  # Don't fail the request if caching fails
+                        logger.warning(f"Tool cache write failed for {tool_name}: {e}",
+                            extra={"business_id": business_id})
 
+            except asyncio.TimeoutError:
+                logger.error(f"Tool execution timed out for {tool_name} after {self.timeout}s",
+                    extra={"business_id": business_id, "tool_name": tool_name})
+                # Return error message instead of crashing
+                results.append(ToolMessage(
+                    content=f"Tool '{tool_name}' timed out after {self.timeout}s",
+                    tool_call_id=tool_call["id"],
+                    name=tool_name
+                ))
             except Exception as e:
-                # Tool execution failed - don't cache error results
-                logger.error(f"Tool execution failed for {tool_name}: {e}")
-                # Re-raise to let caller handle the error
+                logger.error(f"Tool execution failed for {tool_name}: {e}",
+                    extra={"business_id": business_id, "tool_name": tool_name})
                 raise
 
         return results

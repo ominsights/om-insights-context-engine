@@ -14,7 +14,7 @@
 
 # mcp_server/models/request.py
 
-from typing import Optional, Dict, Literal, Any
+from typing import Optional, Dict, Literal, Any, List
 from pydantic import BaseModel, Field, constr, field_validator
 from datetime import date
 
@@ -36,96 +36,96 @@ class Request(BaseModel):
     Request model for the Context Engine API.
     
     This model represents the structure of incoming requests to the Context Engine service.
-    It validates all required fields and ensures data integrity before processing. The model
-    supports multi-turn conversations with session and conversation tracking, flexible filtering,
-    and various response modes.
+    It validates all required fields and ensures data integrity before processing.
     
-    The request model is the primary interface between clients and the Context Engine service,
-    ensuring that all incoming data is properly formatted and validated according to business rules.
+    Key fields for tool filtering:
+    - domain: Business domain (legal, ca, consulting) - determines which tools are available
+    - tier: Subscription tier (free, pro, enterprise) - determines tool access level
     
     Attributes:
-        request_id: Unique identifier for this specific request (3-100 characters)
-        business_id: Identifier for the business/tenant making the request (3-100 characters)
-        user_id: Optional identifier for the user making the request (max 100 characters)
-        session_id: Optional identifier for the conversation session (max 100 characters)
-        conversation_id: Optional identifier for the specific conversation thread (max 100 characters)
-        query: The user's natural language query or question (minimum 3 characters)
-        region: Optional geographic region filter (max 100 characters)
-        data_type: Optional category of data being queried (general, sales, inventory, marketing, customer, finance)
-        metadata: Optional dictionary of additional metadata for the request
-        filters: Optional dictionary of filters to apply to data retrieval (supports date_range)
-        preferences: Optional dictionary of user preferences for response formatting
-        response_mode: Desired format for the response (auto, summary, tabular, chart, raw_json)
-        debug: Flag to enable debug information in the response
-    
-    Example:
-        ```python
-        request = Request(
-            request_id="req_123",
-            business_id="acme_corp",
-            session_id="session_456",
-            query="What were our sales last quarter?",
-            data_type="sales",
-            filters={"date_range": {"from": "2024-01-01", "to": "2024-03-31"}},
-            response_mode="summary"
-        )
-        ```
+        request_id: Unique identifier for this specific request
+        business_id: Identifier for the business/tenant making the request
+        domain: Business domain for tool filtering (legal, ca, consulting, healthcare, all)
+        tier: Subscription tier for tool access (free, pro, enterprise)
+        user_id: Optional identifier for the user making the request
+        session_id: Optional identifier for the conversation session
+        conversation_id: Optional identifier for the specific conversation thread
+        query: The user's natural language query or question
+        region: Optional geographic region filter
+        data_type: Optional category of data being queried
+        metadata: Optional dictionary of additional metadata
+        filters: Optional dictionary of filters to apply
+        preferences: Optional dictionary of user preferences
+        response_mode: Desired format for the response
+        debug: Flag to enable debug information
     """
     request_id: constr(strip_whitespace=True, min_length=3, max_length=100) = Field(
         ..., 
-        description="Unique identifier for this specific request (3-100 characters)"
+        description="Unique identifier for this specific request"
     )
     business_id: constr(strip_whitespace=True, min_length=3, max_length=100) = Field(
         ..., 
-        description="Identifier for the business/tenant making the request (3-100 characters)"
+        description="Identifier for the business/tenant making the request"
+    )
+    domain: Optional[Literal["all", "legal", "ca", "consulting", "healthcare", "food_beverage"]] = Field(
+        "all",
+        description="Business domain for tool filtering (determines which tools are available)"
+    )
+    tier: Optional[Literal["free", "pro", "enterprise"]] = Field(
+        "free",
+        description="Subscription tier for tool access control"
     )
     user_id: Optional[constr(strip_whitespace=True, max_length=100)] = Field(
         None, 
-        description="Optional identifier for the user making the request (max 100 characters)"
+        description="Optional identifier for the user making the request"
     )
     session_id: Optional[constr(strip_whitespace=True, max_length=100)] = Field(
         None, 
-        description="Optional identifier for the conversation session (max 100 characters)"
+        description="Optional identifier for the conversation session"
     )
     conversation_id: Optional[constr(strip_whitespace=True, max_length=100)] = Field(
         None, 
-        description="Optional identifier for the specific conversation thread (max 100 characters)"
+        description="Optional identifier for the specific conversation thread"
+    )
+    active_tools: Optional[List[str]] = Field(
+        None,
+        description="Optional list of tool names to execute directly, bypassing LLM tool selection"
     )
     query: constr(strip_whitespace=True, min_length=3) = Field(
         ..., 
-        description="The user's natural language query or question (minimum 3 characters)"
+        description="The user's natural language query or question"
     )
     region: Optional[constr(strip_whitespace=True, max_length=100)] = Field(
         None, 
-        description="Optional geographic region filter (max 100 characters)"
+        description="Optional geographic region filter"
     )
     data_type: Optional[Literal["general","sales", "inventory", "marketing", "customer", "finance"]] = Field(
         None, 
-        description="Optional category of data being queried (general, sales, inventory, marketing, customer, finance)"
+        description="Optional category of data being queried"
     )
     metadata: Optional[Dict[str, Any]] = Field(
         default_factory=dict, 
-        description="Optional dictionary of additional metadata for the request"
+        description="Optional dictionary of additional metadata"
     )
     filters: Optional[Dict[str, Any]] = Field(
         default_factory=dict, 
-        description="Optional dictionary of filters to apply to data retrieval (supports date_range with from/to dates)"
+        description="Optional dictionary of filters to apply"
     )
     preferences: Optional[Dict[str, Any]] = Field(
         default_factory=dict, 
-        description="Optional dictionary of user preferences for response formatting"
+        description="Optional dictionary of user preferences"
     )
     response_mode: Optional[Literal["auto", "summary", "tabular", "chart", "raw_json"]] = Field(
         "auto", 
-        description="Desired format for the response: auto (system decides), summary (text summary), tabular (table format), chart (visualization data), raw_json (raw data)"
+        description="Desired format for the response"
     )
     debug: Optional[bool] = Field(
         False, 
-        description="Flag to enable debug information in the response"
+        description="Flag to enable debug information"
     )
 
     @field_validator("filters", mode="before")
     def validate_filters(cls, v):
         if "date_range" in v:
-            DateRange(**v["date_range"])  # Validate date range format
+            DateRange(**v["date_range"])
         return v

@@ -66,32 +66,29 @@ class OptimizedContext:
 
 class SmartContextManager:
     """
-    Manages context window by ranking and selecting most relevant content.
+    Manages context window by selecting most relevant content within token budget.
     
-    This manager implements intelligent context selection to fit within token budgets
-    while maximizing relevance to the current query. It uses a reranker for relevance
-    scoring and implements prioritization rules:
-    1. Recent messages (always included if possible)
-    2. Relevant historical messages (ranked by reranker)
-    3. Tool results (truncated if needed)
-    4. Summaries (included if space permits)
-    5. Resources (included if space permits)
+    Prioritization strategy:
+    1. Recent messages (last N, always included)
+    2. Tool results (truncated if needed)
+    3. Summaries (handles older context)
+    4. Resources (ranked by relevance if reranker available)
     
-    The manager ensures the token budget is never exceeded while including
-    the most valuable context for generating accurate responses.
+    Older messages beyond recent_message_count are NOT included - 
+    the rolling summary captures that context more efficiently.
     """
 
     def __init__(self, reranker: Optional[Any] = None, token_counter: Optional[Callable[[str], int]] = None,
-                 max_tokens: int = 4000, encoding_name: str = "cl100k_base", recent_message_count: int = 3):
+                 max_tokens: int = 4000, encoding_name: str = "cl100k_base", recent_message_count: int = 5):
         """
         Initialize the Smart Context Manager.
         
         Args:
-            reranker: Optional reranker for relevance scoring (if None, uses recency)
+            reranker: Optional reranker for resource relevance scoring
             token_counter: Optional custom token counting function
             max_tokens: Maximum tokens allowed in optimized context
             encoding_name: Tiktoken encoding name for token counting
-            recent_message_count: Number of recent messages to always preserve
+            recent_message_count: Number of recent messages to preserve (default: 5)
         """
         self.reranker = reranker
         self.max_tokens = max_tokens
@@ -170,39 +167,35 @@ class SmartContextManager:
     async def optimize_context(self, query: str, chat_history: List[BaseMessage], summaries: Optional[str],
                                tool_results: List[BaseMessage], resources: List[Dict[str, Any]]) -> OptimizedContext:
         """
-        Rank and select context elements to fit token budget.
+        Select context elements to fit token budget.
         
-        Implements prioritization strategy:
-        1. Always include recent messages (up to recent_message_count)
-        2. Rank and include relevant historical messages
-        3. Include tool results (prioritize recent, truncate if needed)
-        4. Include summaries if space permits
-        5. Include resources (rank by relevance if reranker available)
+        Prioritization:
+        1. Recent messages (last N) - immediate context
+        2. Tool results - current query data
+        3. Summaries - older context (compressed)
+        4. Resources - business knowledge
         
         Args:
-            query: Current user query for relevance ranking
-            chat_history: List of previous conversation messages
-            summaries: Optional summary text from long-term memory
-            tool_results: List of tool execution result messages
-            resources: List of resource dictionaries
+            query: Current user query
+            chat_history: Previous conversation messages
+            summaries: Rolling summary of older conversation
+            tool_results: Tool execution result messages
+            resources: Business resource dictionaries
             
         Returns:
             OptimizedContext with selected elements within token budget
         """
-        # Track token usage and dropped elements
         used_tokens = 0
         ranking_scores = {}
         dropped_elements = {"messages": 0, "tool_results": 0, "resources": 0, "summary_truncated": False}
 
-        # Count query tokens (always included) with message overhead
-        query_tokens = self.token_counter(query) + 4  # Add overhead for message formatting
+        # Count query tokens (always included)
+        query_tokens = self.token_counter(query) + 4
         used_tokens += query_tokens
 
-        # Step 1: Always preserve recent messages
-        recent_messages = chat_history[-self.recent_message_count:] if len(
-            chat_history) > self.recent_message_count else chat_history
-        older_messages = chat_history[:-self.recent_message_count] if len(
-            chat_history) > self.recent_message_count else []
+        # Step 1: Include recent messages only (summary handles older context)
+        recent_messages = chat_history[-self.recent_message_count:] if chat_history else []
+        dropped_elements["messages"] = max(0, len(chat_history) - self.recent_message_count)
 
         selected_messages = []
         for msg in recent_messages:
@@ -212,26 +205,11 @@ class SmartContextManager:
                 used_tokens += msg_tokens
                 ranking_scores[f"recent_msg_{len(selected_messages)}"] = 1.0
             else:
-                logger.warning(
-                    f"Cannot fit all recent messages within budget. Used: {used_tokens}, Needed: {msg_tokens}")
+                logger.warning(f"Cannot fit all recent messages. Used: {used_tokens}, Needed: {msg_tokens}")
                 dropped_elements["messages"] += 1
                 break
 
-        # Step 2: Rank and select relevant historical messages
-        if older_messages and used_tokens < self.max_tokens:
-            ranked_older = self._rank_messages(query, older_messages)
-
-            for msg, score in ranked_older:
-                msg_tokens = self._count_message_tokens(msg)
-                if used_tokens + msg_tokens <= self.max_tokens:
-                    # Insert at beginning to maintain chronological order
-                    selected_messages.insert(0, msg)
-                    used_tokens += msg_tokens
-                    ranking_scores[f"historical_msg_{len(selected_messages)}"] = score
-                else:
-                    dropped_elements["messages"] += 1
-
-        # Step 3: Include tool results (prioritize recent, truncate if needed)
+        # Step 2: Include tool results (prioritize recent, truncate if needed)
         selected_tool_results = []
         if tool_results and used_tokens < self.max_tokens:
             available_tokens = self.max_tokens - used_tokens
@@ -408,16 +386,7 @@ class SmartContextManager:
         return selected, dropped_count
 
     def _create_message_from_type(self, original: BaseMessage, content: str) -> BaseMessage:
-        """
-        Create a new message of the same type as the original with new content.
-        
-        Args:
-            original: Original message to copy type from
-            content: New content for the message
-            
-        Returns:
-            New message with same type but different content
-        """
+        """Create a new message of the same type with new content."""
         if isinstance(original, HumanMessage):
             return HumanMessage(content=content)
         elif isinstance(original, AIMessage):
@@ -425,99 +394,7 @@ class SmartContextManager:
         elif isinstance(original, SystemMessage):
             return SystemMessage(content=content)
         else:
-            # Default to AIMessage for unknown types
             return AIMessage(content=content)
-        """
-        Rank messages by relevance to current query.
-        
-        If a reranker is available, uses it for semantic relevance scoring.
-        Otherwise, uses recency as a proxy for relevance (newer = more relevant).
-        
-        Args:
-            query: Current user query
-            messages: List of messages to rank
-            
-        Returns:
-            List of (message, score) tuples sorted by relevance (highest first)
-        """
-        if not messages:
-            return []
-
-        if self.reranker:
-            # Use reranker for semantic relevance
-            try:
-                # Convert messages to text for reranking
-                message_texts = [str(msg.content) for msg in messages]
-                scores = self.reranker.rerank(query, message_texts)
-
-                # Combine messages with scores
-                ranked = list(zip(messages, scores))
-                ranked.sort(key=lambda x: x[1], reverse=True)
-                return ranked
-            except Exception as e:
-                logger.warning(f"Reranker failed, falling back to recency: {e}")
-
-        # Fallback: Use recency as relevance proxy
-        # More recent messages get higher scores
-        ranked = []
-        for i, msg in enumerate(messages):
-            # Score from 0.5 to 1.0 based on position (newer = higher)
-            score = 0.5 + (0.5 * (i / len(messages)))
-            ranked.append((msg, score))
-
-        return ranked
-
-    def _truncate_tool_results(self, tool_results: List[BaseMessage], max_tokens: int) -> List[BaseMessage]:
-        """
-        Truncate or summarize large tool results to fit token budget.
-        
-        Strategy:
-        1. Include all results if they fit
-        2. If not, truncate individual results proportionally
-        3. Preserve structure and key information
-        
-        Args:
-            tool_results: List of tool result messages
-            max_tokens: Maximum tokens available for tool results
-            
-        Returns:
-            List of tool result messages that fit within budget
-        """
-        if not tool_results:
-            return []
-
-        # Calculate total tokens needed
-        total_tokens = sum(self._count_message_tokens(msg) for msg in tool_results)
-
-        # If all results fit, return them as-is
-        if total_tokens <= max_tokens:
-            return tool_results
-
-        # Otherwise, truncate proportionally
-        truncated_results = []
-        tokens_per_result = max_tokens // len(tool_results)
-
-        for result in tool_results:
-            result_tokens = self._count_message_tokens(result)
-
-            if result_tokens <= tokens_per_result:
-                # Result fits, include as-is
-                truncated_results.append(result)
-            else:
-                # Truncate result content
-                truncated_content = self._truncate_text(str(result.content), tokens_per_result)
-
-                # Create new message with truncated content
-                if isinstance(result, HumanMessage):
-                    truncated_msg = HumanMessage(content=truncated_content)
-                elif isinstance(result, AIMessage):
-                    truncated_msg = AIMessage(content=truncated_content)
-                else:
-                    truncated_msg = SystemMessage(content=truncated_content)
-
-                truncated_results.append(truncated_msg)
-
-        return truncated_results
 
     def _truncate_text(self, text: str, max_tokens: int) -> str:
         """

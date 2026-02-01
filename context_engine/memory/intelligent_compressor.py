@@ -6,12 +6,13 @@ extractive summarization and entity preservation to maintain context quality
 while reducing token count.
 """
 
-from typing import List, Callable, Optional, Set
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
+from typing import List, Callable, Optional, Set
+
 import tiktoken
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 from langchain_core.language_models import BaseLanguageModel
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
 
 @dataclass
@@ -36,14 +37,11 @@ class IntelligentMemoryCompressor:
     - Generating extractive summaries that preserve extracted entities
     - Achieving configurable compression targets (default 40% reduction)
     """
-    
-    def __init__(
-        self,
-        llm: BaseLanguageModel,
-        token_counter: Optional[Callable[[str], int]] = None,
-        compression_target: float = 0.6,  # Target 40% reduction
-        encoding_name: str = "cl100k_base"  # OpenAI's default encoding
-    ):
+
+    def __init__(self, llm: BaseLanguageModel, token_counter: Optional[Callable[[str], int]] = None,
+                 compression_target: float = 0.6,  # Target 40% reduction
+                 encoding_name: str = "cl100k_base"  # OpenAI's default encoding
+                 ):
         """
         Initialize the Intelligent Memory Compressor.
         
@@ -56,20 +54,20 @@ class IntelligentMemoryCompressor:
         self.llm = llm
         self.compression_target = compression_target
         self.encoding_name = encoding_name
-        
+
         # Initialize tiktoken encoder
         try:
             self.encoder = tiktoken.get_encoding(encoding_name)
         except Exception:
             # Fallback to a common encoding if specified one fails
             self.encoder = tiktoken.get_encoding("cl100k_base")
-        
+
         # Use custom token counter if provided, otherwise use tiktoken
         if token_counter:
             self.token_counter = token_counter
         else:
             self.token_counter = self._count_tokens_tiktoken
-    
+
     def _count_tokens_tiktoken(self, text: str) -> int:
         """
         Count tokens using tiktoken encoder.
@@ -83,7 +81,7 @@ class IntelligentMemoryCompressor:
         if not text:
             return 0
         return len(self.encoder.encode(text))
-    
+
     def _count_message_tokens(self, messages: List[BaseMessage]) -> int:
         """
         Count total tokens in a list of messages.
@@ -99,12 +97,8 @@ class IntelligentMemoryCompressor:
             content = getattr(msg, 'content', '') or ''
             total += self.token_counter(str(content))
         return total
-    
-    def compress_history(
-        self,
-        messages: List[BaseMessage],
-        keep_recent: int = 3
-    ) -> CompressedHistory:
+
+    def compress_history(self, messages: List[BaseMessage], keep_recent: int = 3) -> CompressedHistory:
         """
         Compress older messages while keeping recent ones intact.
         
@@ -122,57 +116,42 @@ class IntelligentMemoryCompressor:
             CompressedHistory object with summary, retained messages, and metrics
         """
         if not messages:
-            return CompressedHistory(
-                summary="",
-                retained_messages=[],
-                original_token_count=0,
-                compressed_token_count=0,
-                compression_ratio=1.0,
-                preserved_entities=[]
-            )
-        
+            return CompressedHistory(summary="", retained_messages=[], original_token_count=0, compressed_token_count=0,
+                                     compression_ratio=1.0, preserved_entities=[])
+
         # Calculate original token count
         original_token_count = self._count_message_tokens(messages)
-        
+
         # If we have fewer messages than keep_recent, no compression needed
         if len(messages) <= keep_recent:
-            return CompressedHistory(
-                summary="",
-                retained_messages=messages,
-                original_token_count=original_token_count,
-                compressed_token_count=original_token_count,
-                compression_ratio=1.0,
-                preserved_entities=[]
-            )
-        
+            return CompressedHistory(summary="", retained_messages=messages, original_token_count=original_token_count,
+                                     compressed_token_count=original_token_count, compression_ratio=1.0,
+                                     preserved_entities=[])
+
         # Split messages into older (to compress) and recent (to keep)
         cutoff_index = len(messages) - keep_recent
         older_messages = messages[:cutoff_index]
         retained_messages = messages[cutoff_index:]
-        
+
         # Extract entities from older messages
         entities = self._extract_entities(older_messages)
-        
+
         # Generate extractive summary preserving entities
         summary = self._generate_extractive_summary(older_messages, entities)
-        
+
         # Calculate compressed token count
         summary_tokens = self.token_counter(summary)
         retained_tokens = self._count_message_tokens(retained_messages)
         compressed_token_count = summary_tokens + retained_tokens
-        
+
         # Calculate compression ratio
         compression_ratio = compressed_token_count / original_token_count if original_token_count > 0 else 1.0
-        
-        return CompressedHistory(
-            summary=summary,
-            retained_messages=retained_messages,
-            original_token_count=original_token_count,
-            compressed_token_count=compressed_token_count,
-            compression_ratio=compression_ratio,
-            preserved_entities=list(entities)
-        )
-    
+
+        return CompressedHistory(summary=summary, retained_messages=retained_messages,
+                                 original_token_count=original_token_count,
+                                 compressed_token_count=compressed_token_count, compression_ratio=compression_ratio,
+                                 preserved_entities=list(entities))
+
     def _extract_entities(self, messages: List[BaseMessage]) -> Set[str]:
         """
         Extract key entities (names, dates, facts) from messages.
@@ -190,60 +169,49 @@ class IntelligentMemoryCompressor:
             Set of extracted entity strings
         """
         entities: Set[str] = set()
-        
+
         for msg in messages:
             content = getattr(msg, 'content', '') or ''
             text = str(content)
-            
+
             # Extract capitalized words (potential proper nouns)
             # Match words that start with capital letter and are 2+ chars
             capitalized = re.findall(r'\b[A-Z][a-z]{1,}\b', text)
             entities.update(capitalized)
-            
+
             # Extract dates in various formats
             # MM/DD/YYYY, DD-MM-YYYY, Month DD, YYYY, etc.
-            dates = re.findall(
-                r'\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|'
-                r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},? \d{4}|'
-                r'\d{4}-\d{2}-\d{2})\b',
-                text,
-                re.IGNORECASE
-            )
+            dates = re.findall(r'\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|'
+                               r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},? \d{4}|'
+                               r'\d{4}-\d{2}-\d{2})\b', text, re.IGNORECASE)
             entities.update(dates)
-            
+
             # Extract times (HH:MM format)
             times = re.findall(r'\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM|am|pm)?\b', text)
             entities.update(times)
-            
+
             # Extract numbers with context (e.g., "$100", "25%", "3 items")
             numbers_with_context = re.findall(
                 r'(?:\$\d+(?:,\d{3})*(?:\.\d{2})?|\d+(?:,\d{3})*(?:\.\d+)?%|\d+\s+(?:items?|users?|days?|hours?|minutes?))',
-                text,
-                re.IGNORECASE
-            )
+                text, re.IGNORECASE)
             entities.update(numbers_with_context)
-            
+
             # Extract acronyms (2+ capital letters)
             acronyms = re.findall(r'\b[A-Z]{2,}\b', text)
             entities.update(acronyms)
-            
+
             # Extract quoted text (potential important phrases)
             quoted = re.findall(r'"([^"]+)"', text)
             entities.update(quoted)
-        
+
         # Filter out common words and very short entities
-        filtered_entities = {
-            e for e in entities 
-            if len(e) > 1 and e.lower() not in {'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'her', 'was', 'one', 'our', 'out', 'day'}
-        }
-        
+        filtered_entities = {e for e in entities if
+                             len(e) > 1 and e.lower() not in {'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all',
+                                                              'can', 'her', 'was', 'one', 'our', 'out', 'day'}}
+
         return filtered_entities
-    
-    def _generate_extractive_summary(
-        self,
-        messages: List[BaseMessage],
-        entities: Set[str]
-    ) -> str:
+
+    def _generate_extractive_summary(self, messages: List[BaseMessage], entities: Set[str]) -> str:
         """
         Generate summary preserving extracted entities.
         
@@ -262,13 +230,13 @@ class IntelligentMemoryCompressor:
         """
         if not messages:
             return ""
-        
+
         # Convert messages to text format for summarization
         conversation_text = self._messages_to_text(messages)
-        
+
         # Build prompt for extractive summarization
         entities_list = ", ".join(sorted(entities)) if entities else "none identified"
-        
+
         prompt = f"""Summarize the following conversation concisely while preserving all key information.
 
 IMPORTANT: Your summary MUST include these entities: {entities_list}
@@ -284,28 +252,27 @@ Generate a concise summary that:
 5. Is approximately {int(len(conversation_text) * self.compression_target)} characters
 
 Summary:"""
-        
+
         # Generate summary using LLM
         try:
             # Use synchronous invoke
             response = self.llm.invoke(prompt)
-            
+
             # Extract text from response
             if hasattr(response, 'content'):
                 summary = response.content
             else:
                 summary = str(response)
-            
+
             return summary.strip()
         except Exception as e:
             # Fallback: create a simple concatenated summary if LLM fails
             fallback_summary = f"Previous conversation covered: {entities_list}. "
-            fallback_summary += " ".join([
-                self._extract_key_sentence(msg) 
-                for msg in messages[:5]  # Take first 5 messages as fallback
-            ])
+            fallback_summary += " ".join(
+                [self._extract_key_sentence(msg) for msg in messages[:5]  # Take first 5 messages as fallback
+                 ])
             return fallback_summary[:500]  # Limit fallback length
-    
+
     def _messages_to_text(self, messages: List[BaseMessage]) -> str:
         """
         Convert messages to readable text format.
@@ -328,7 +295,7 @@ Summary:"""
             else:
                 lines.append(f"Message: {content}")
         return "\n".join(lines)
-    
+
     def _extract_key_sentence(self, message: BaseMessage) -> str:
         """
         Extract the first sentence or key phrase from a message.
@@ -341,7 +308,7 @@ Summary:"""
         """
         content = getattr(message, 'content', '') or ''
         text = str(content)
-        
+
         # Try to get first sentence
         sentences = re.split(r'[.!?]\s+', text)
         if sentences:
@@ -349,7 +316,7 @@ Summary:"""
             if len(first_sentence) > 100:
                 return first_sentence[:97] + "..."
             return first_sentence
-        
+
         # Fallback: return first 100 chars
         if len(text) > 100:
             return text[:97] + "..."

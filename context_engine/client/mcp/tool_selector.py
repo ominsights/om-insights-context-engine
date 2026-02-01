@@ -3,8 +3,10 @@ from typing import Any, Dict, List, Optional
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, SystemMessage, HumanMessage
+from langchain_core.tools import BaseTool
 
 from context_engine.client.mcp.interfaces.interfaces import ToolSelector
+from shared_layer.logging import StructuredLogger
 
 
 class LLMToolSelector(ToolSelector):
@@ -107,7 +109,7 @@ class LLMToolSelector(ToolSelector):
 
         return messages
 
-    async def select_tool(self, user_query: str, tools: List[Any], **kwargs) -> Dict[str, Any]:
+    async def select_tool(self, user_query: str, tools: List[BaseTool], **kwargs) -> Dict[str, Any]:
         """
         Select appropriate tools based on user query and conversation context.
         
@@ -131,7 +133,6 @@ class LLMToolSelector(ToolSelector):
                 - tool_calls: List of selected tool calls
                 - debug_error: Error message if selection failed (optional)
         """
-        from shared_layer.logging import StructuredLogger
         logger = StructuredLogger.get_logger("mcp-client")
 
         # Pull the LC runnable config (may have callbacks/tags/etc.)

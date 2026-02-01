@@ -1,10 +1,13 @@
 # context_engine/client/mcp/interfaces.py
 from __future__ import annotations
-from typing import Protocol, List, Dict, Any, Optional, Mapping
+from typing import Protocol, List, Dict, Any, Optional, Mapping, TYPE_CHECKING
 from langchain_core.messages import BaseMessage
 from langchain_core.tools import BaseTool
+from context_engine.models.business_context import BusinessContext
+
 
 class ToolLoader(Protocol):
+    def set_business_context(self, context: BusinessContext) -> None: ...
     async def load(self) -> List[BaseTool]: ...
 
 class ToolSelector(Protocol):

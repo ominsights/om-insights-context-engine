@@ -51,8 +51,13 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
         self._gc_thread = threading.Thread(target=self._gc_loop, name="SessionStoreGC", daemon=True)
         self._gc_thread.start()
 
-    #TODO: Call store.stop_gc() in your app shutdown hook/tests’ teardown.
     def stop_gc(self) -> None:
+        """
+        Stop the background GC thread.
+        
+        IMPORTANT: Call this in your app shutdown hook or test teardown
+        to prevent resource leaks and ensure clean shutdown.
+        """
         self._gc_stop.set()
         if self._gc_thread and self._gc_thread.is_alive():
             self._gc_thread.join(timeout=1.0)

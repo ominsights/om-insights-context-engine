@@ -1,27 +1,139 @@
 # context_engine/client/mcp/tool_loader.py
-from typing import List
-from langchain_core.tools import BaseTool
-from langchain_mcp_adapters.tools import load_mcp_tools
+"""
+Tool Loader - Loads available tools from MCP server via the tool gateway.
+
+Design:
+- Calls get_available_tools to get filtered tool list based on business context
+- Builds LangChain tool wrappers for LLM binding
+- Tools are filtered server-side by domain and tier
+"""
+
+from typing import Any, Dict, List, Optional
+
+from langchain_core.tools import BaseTool, StructuredTool
+from pydantic import create_model, Field
 
 from context_engine.client.mcp.interfaces.interfaces import ToolLoader, MCPTransport
+from context_engine.models.business_context import BusinessContext
+from shared_layer.logging import StructuredLogger
+
+logger = StructuredLogger.get_logger("tool-loader")
 
 
 class MCPToolLoader(ToolLoader):
+    """Loads tools from MCP server via get_available_tools gateway."""
+
     def __init__(self, transport: MCPTransport) -> None:
         self.transport = transport
+        self._business_context: Optional[BusinessContext] = None
+
+    def set_business_context(self, context: BusinessContext) -> None:
+        """Set business context for tool filtering."""
+        self._business_context = context
 
     async def load(self) -> List[BaseTool]:
-        from shared_layer.logging import StructuredLogger
-        logger = StructuredLogger.get_logger("mcp-client")
-        
+        """Load available tools for the current business context."""
         tools: List[BaseTool] = []
+        ctx = self._business_context or BusinessContext(business_id="anonymous")
+
         for server_name, session in self.transport.sessions.items():
-            session_tools = await load_mcp_tools(session)
-            tools.extend(t for t in session_tools if isinstance(t, BaseTool))
-            logger.info(f"Loaded {len(session_tools)} tools from {server_name}", 
-                        extra={"server": server_name, "tool_names": [t.name for t in session_tools]})
-        
-        logger.info(f"Total tools loaded: {len(tools)}", 
-                    extra={"all_tools": [t.name for t in tools]})
-        # Optional: trim descriptions here if you like
+            try:
+                # Call get_available_tools to get filtered list
+                result = await session.call_tool("get_available_tools", {"domain": ctx.domain, "tier": ctx.tier,
+                                                                         "business_id": ctx.business_id})
+
+                tool_data = self._extract_tool_data(result)
+                tool_definitions = tool_data.get("tools", [])
+
+                logger.info(f"Loaded {len(tool_definitions)} tools from {server_name}",
+                            extra={"server": server_name, "domain": ctx.domain, "tier": ctx.tier,
+                                   "business_id": ctx.business_id,
+                                   "tool_names": [t.get("name") for t in tool_definitions]})
+
+                # Build LangChain wrappers
+                for tool_def in tool_definitions:
+                    lc_tool = self._build_tool_wrapper(tool_def, session)
+                    tools.append(lc_tool)
+
+            except Exception as e:
+                logger.error(f"Failed to load tools from {server_name}: {e}",
+                             extra={"server": server_name, "error": str(e)})
+
         return tools
+
+    def _extract_tool_data(self, result: Any) -> Dict[str, Any]:
+        """Extract tool data from MCP response."""
+        if isinstance(result, dict):
+            return result
+        if hasattr(result, "content"):
+            content = result.content
+            if isinstance(content, list) and content:
+                first = content[0]
+                if hasattr(first, "text"):
+                    import json
+                    return json.loads(first.text)
+            return {"tools": []}
+        return {"tools": []}
+
+    def _build_tool_wrapper(self, tool_def: Dict[str, Any], session) -> BaseTool:
+        """Build a LangChain tool that calls execute_tool gateway."""
+        tool_name = tool_def["name"]
+        description = tool_def.get("description", "")
+        input_schema = tool_def.get("input_schema", {})
+
+        args_model = self._build_args_model(tool_name, input_schema)
+        ctx = self._business_context or BusinessContext(business_id="anonymous")
+
+        async def execute_via_gateway(**kwargs) -> str:
+            result = await session.call_tool("execute_tool",
+                                             {"tool_name": tool_name, "arguments": kwargs, "domain": ctx.domain,
+                                              "tier": ctx.tier, "business_id": ctx.business_id})
+            return self._format_result(result)
+
+        def execute_sync(**kwargs) -> str:
+            import asyncio
+            return asyncio.run(execute_via_gateway(**kwargs))
+
+        return StructuredTool(name=tool_name, description=description, func=execute_sync, coroutine=execute_via_gateway,
+                              args_schema=args_model)
+
+    def _build_args_model(self, tool_name: str, input_schema: Dict[str, Any]):
+        """Build Pydantic model from JSON schema."""
+        properties = input_schema.get("properties", {})
+        required = set(input_schema.get("required", []))
+
+        fields = {}
+        for field_name, field_info in properties.items():
+            field_type = self._json_type_to_python(field_info.get("type", "string"))
+            field_desc = field_info.get("description", "")
+
+            if field_name in required:
+                fields[field_name] = (field_type, Field(description=field_desc))
+            else:
+                default = field_info.get("default")
+                fields[field_name] = (Optional[field_type], Field(default=default, description=field_desc))
+
+        model_name = f"{tool_name.title().replace('_', '')}Args"
+        return create_model(model_name, **fields)
+
+    def _json_type_to_python(self, json_type: str) -> type:
+        """Convert JSON Schema type to Python type."""
+        type_map = {"string": str, "integer": int, "number": float, "boolean": bool, "array": list, "object": dict}
+        return type_map.get(json_type, str)
+
+    def _format_result(self, result: Any) -> str:
+        """Format MCP result for LLM consumption."""
+        import json
+
+        if hasattr(result, "content"):
+            content = result.content
+            if isinstance(content, list) and content:
+                first = content[0]
+                if hasattr(first, "text"):
+                    return first.text
+            return str(content)
+
+        if isinstance(result, dict):
+            return json.dumps(result, indent=2)
+
+        return str(result)
