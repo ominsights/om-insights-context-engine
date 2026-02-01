@@ -201,9 +201,56 @@ class MongoDBAdapter(MongoRepository):
                          data_type=data_type, session_id=summaries.get("session_id"), error_type=type(e).__name__)
             return False
 
-    def get_summary(self, collection_name: str, business_id: str, data_type: str) -> Dict[str, Any]:
+    def get_summary(self, collection_name: str, business_id: str, data_type: str, 
+                    session_id: Optional[str] = None) -> Dict[str, Any]:
         """
         High-level helper for summaries use-case.
+        
+        Supports both legacy (business-level) and new (session-level) summaries:
+        - If session_id is provided, returns the specific session document
+        - Otherwise, returns the business-level document (legacy behavior)
+        
+        Args:
+            collection_name: MongoDB collection name
+            business_id: Business identifier
+            data_type: Data type (general, sales, etc.)
+            session_id: Optional session ID for session-level queries
+            
+        Returns:
+            Dictionary containing the summary document, or empty dict if not found
         """
-        doc = self.find_one(collection_name, {"business_id": business_id, "data_type": data_type})
-        return doc.get("summaries", {}) if doc else {}
+        if session_id:
+            # Session-level query: return the full document
+            query = {"business_id": business_id, "data_type": data_type, "session_id": session_id}
+            doc = self.find_one(collection_name, query)
+            return doc if doc else {}
+        else:
+            # Legacy business-level query
+            doc = self.find_one(collection_name, {"business_id": business_id, "data_type": data_type})
+            # Handle both old format (summaries key) and new format (direct fields)
+            if doc:
+                if "summaries" in doc:
+                    return doc.get("summaries", {})
+                else:
+                    # Return the full document for new session-level format
+                    return doc
+            return {}
+    
+    def get_all_session_summaries(self, collection_name: str, business_id: str, 
+                                   data_type: str) -> List[Dict[str, Any]]:
+        """
+        Get all session summaries for a business and data_type.
+        
+        Returns all session-level summary documents for the given business,
+        useful for aggregating insights across sessions.
+        
+        Args:
+            collection_name: MongoDB collection name
+            business_id: Business identifier
+            data_type: Data type (general, sales, etc.)
+            
+        Returns:
+            List of session summary documents
+        """
+        query = {"business_id": business_id, "data_type": data_type}
+        return self.find_many(collection_name, query, limit=1000)

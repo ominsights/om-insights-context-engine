@@ -1,6 +1,6 @@
 # OmInsights Context Engine
 
-> **Version:** 2.0.0 (Pivot)  
+> **Version:** 2.1.0  
 > **Tech Stack:** Python 3.11, FastAPI, LangChain, Redis, MongoDB  
 > **Port:** 8000  
 > **Status:** Production Ready
@@ -9,235 +9,393 @@
 
 ## What This Is
 
-The Context Engine is the **intelligent brain** of OmInsights. It's not just a query processor - it's a smart assistant that:
+The Context Engine is the **intelligent brain** of OmInsights. It orchestrates every conversation between users and AI assistants for businesses.
 
-- **Remembers everything** - Continuous memory across sessions
-- **Gets smarter over time** - Cache hit rate increases with usage
-- **Routes intelligently** - Cache → Memory → Full pipeline
-- **Compresses without losing** - Intelligent summarization preserves key facts
-- **Orchestrates tools** - Selects and executes the right tools for each query
+**Core Capabilities:**
+- **Remembers conversations** - Session memory persists across turns
+- **Executes tools** - Calls business-specific tools (menu lookup, reservations, etc.)
+- **Compresses intelligently** - Summarizes long conversations without losing key facts
+- **Persists insights** - Stores conversation summaries for business analytics
 
-**One sentence:** "The genius assistant who has read everything, remembers every conversation, and gets faster the more you use it."
+**One sentence:** "The orchestration layer that makes AI assistants smart, contextual, and useful for businesses."
 
 ---
 
 ## Architecture Overview
 
-### The 4-Phase Pipeline
+### The 3-Phase Pipeline
+
+Every user query flows through three distinct phases:
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                    INTELLIGENT QUERY PIPELINE                        │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                      │
-│  PHASE 0: INTELLIGENT ROUTER (NEW)                                  │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │ Query arrives → Generate embedding → Score tiers             │   │
-│  │                                                              │   │
-│  │ TIER 1: Query Cache (0.95 threshold)                         │   │
-│  │ └─ Hit? Return instantly (~5ms)                              │   │
-│  │                                                              │   │
-│  │ TIER 2: Memory Synthesis (Phase 2)                           │   │
-│  │ └─ Hit? Light LLM synthesis (~100ms)                         │   │
-│  │                                                              │   │
-│  │ TIER 3: Full Pipeline                                        │   │
-│  │ └─ Continue to Phase 1                                       │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                              │                                       │
-│                              ▼                                       │
-│  PHASE 1: PRE-LLM                                                   │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │ 1. Load session memory (Redis) - parallel                    │   │
-│  │ 2. Load user document context (MongoDB) - parallel           │   │
-│  │ 3. Retrieve relevant past context (semantic search)          │   │
-│  │ 4. Get available tools (MCP Server)                          │   │
-│  │ 5. Execute selected tools                                    │   │
-│  │ 6. Build prompt (SmartContextManager)                        │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                              │                                       │
-│                              ▼                                       │
-│  PHASE 2: LLM CALL                                                  │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │ • System prompt with user context                            │   │
-│  │ • Conversation history (compressed if needed)                │   │
-│  │ • Tool results                                               │   │
-│  │ • User query                                                 │   │
-│  │ → Generate response                                          │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                              │                                       │
-│                              ▼                                       │
-│  PHASE 3: POST-LLM (async, non-blocking)                            │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │ 1. Save to session memory → Redis                            │   │
-│  │ 2. Update rolling summary (every 5 turns)                    │   │
-│  │ 3. Intelligent compression (when budget exceeded)            │   │
-│  │ 4. Update query cache (for future hits)                      │   │
-│  │ 5. Store query result → MongoDB                              │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                                                                      │
-└─────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         USER REQUEST                                     │
+└─────────────────────────────────────────────────────────────────────────┘
+                                  ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│ PHASE 1: PRE-LLM                                                        │
+│ Load context, execute tools, build prompt                               │
+│ Latency: ~200-500ms                                                     │
+└─────────────────────────────────────────────────────────────────────────┘
+                                  ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│ PHASE 2: LLM                                                            │
+│ Invoke language model, generate response                                │
+│ Latency: ~500-2000ms                                                    │
+└─────────────────────────────────────────────────────────────────────────┘
+                                  ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│ USER GETS RESPONSE  ← Response returned here (fast)                     │
+└─────────────────────────────────────────────────────────────────────────┘
+                                  ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│ PHASE 3: POST-LLM (background, non-blocking)                            │
+│ Persist session, update summaries, store analytics                      │
+│ User doesn't wait for this                                              │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Why this architecture:**
 - User gets response fast (POST-LLM is fire-and-forget)
-- Intelligent routing skips expensive LLM calls when possible
-- Clean separation of concerns
+- Clean separation of concerns (read → process → write)
 - Each phase is testable independently
+- Failures in POST-LLM don't affect user experience
 
 ---
 
-## Core Components
+## Phase 1: PRE-LLM (Detailed)
 
-### 1. Intelligent Query Router (NEW)
+### Purpose
+Prepare everything the LLM needs to generate a good response.
 
-Routes queries through intelligence tiers with quality verification.
-
+### Flow
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    QUERY ROUTER FLOW                             │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  Query → Generate Embedding                                      │
-│              │                                                   │
-│              ▼                                                   │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │ TIER 1: Cache Lookup                                     │   │
-│  │                                                          │   │
-│  │ Step 1: Semantic search in cache                         │   │
-│  │         Find top match, get similarity score             │   │
-│  │                                                          │   │
-│  │ Step 2: If similarity > 0.99                             │   │
-│  │         └─ Return cached (skip gate, near-exact)         │   │
-│  │                                                          │   │
-│  │ Step 3: If similarity > 0.90                             │   │
-│  │         └─ LLM Quality Gate                              │   │
-│  │            "Is cached answer relevant to new query?"     │   │
-│  │            Returns score 0-10                            │   │
-│  │                                                          │   │
-│  │ Step 4: If quality ≥ 8 → Return cached ✓                 │   │
-│  │         Else → Continue to Tier 3                        │   │
-│  └─────────────────────────────────────────────────────────┘   │
-│              │                                                   │
-│              ▼                                                   │
-│  ┌─────────────────────────────────────────────────────────┐   │
-│  │ TIER 3: Full Pipeline (PRE-LLM → LLM → POST-LLM)        │   │
-│  │         After response, update cache for future hits     │   │
-│  └─────────────────────────────────────────────────────────┘   │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ STEP 1: Load Context (Parallel)                                         │
+│ ├─ Session Memory (Redis)                                               │
+│ │   ├─ Conversation history (last N messages)                           │
+│ │   └─ Rolling summary (compressed context from older turns)            │
+│ └─ Business Resources (MongoDB)                                         │
+│     └─ Business config, available tools, domain settings                │
+│                                                                         │
+│ STEP 2: Assemble MCP Context                                            │
+│ └─ Combine: request + history + summary + resources                     │
+│                                                                         │
+│ STEP 3: Execute MCP Tools (30s timeout per tool)                        │
+│ ├─ Tool Selection: Which tools are relevant to this query?              │
+│ ├─ Tool Invocation: Call selected tools via MCP Server                  │
+│ └─ Result Processing: Format tool results for prompt                    │
+│                                                                         │
+│ STEP 4: Build Prompt                                                    │
+│ └─ Assemble: system prompt + history + tool results + user query        │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Router Configuration:**
+### Real-World Example
 
-| Parameter | Value | Why |
-|-----------|-------|-----|
-| `similarity_threshold` | 0.90 | Lower because quality gate catches false positives |
-| `skip_gate_threshold` | 0.99 | Near-exact match, safe to skip verification |
-| `quality_threshold` | 8/10 | High bar for professional accuracy |
-| `gate_model` | Claude Haiku | Fast (~200ms), cheap |
+**User asks:** "Do you have gluten-free pasta?"
 
-**Quality Gate Prompt:**
 ```
-Rate relevance of cached answer to new query (0-10):
-- 10: Perfect match, fully addresses query
-- 8-9: Good match, mostly relevant  
-- 4-7: Partial match, misses key aspects
-- 0-3: Poor/misleading
+STEP 1: Load Context
+├─ Redis returns:
+│   ├─ history: ["User: What's on your menu?", "AI: We have pasta, pizza..."]
+│   └─ rolling_summary: "User inquired about menu items"
+└─ MongoDB returns:
+    └─ business: "Drunken Monkey Restaurant", tools: ["menu_search", "reservation"]
 
-CACHED: "{cached_query}" → "{cached_answer}"
-NEW: "{new_query}"
+STEP 2: Assemble MCP Context
+└─ context = {query: "gluten-free pasta?", history: [...], tools: [...]}
 
-Return ONLY a number.
+STEP 3: Execute Tools
+├─ Tool selected: "menu_search"
+├─ Tool called: menu_search(query="gluten-free pasta")
+└─ Tool result: "Gluten-free penne with marinara - $14.99"
+
+STEP 4: Build Prompt
+└─ [System: You are Drunken Monkey assistant...]
+   [History: User asked about menu...]
+   [Tool Result: Gluten-free penne available...]
+   [User: Do you have gluten-free pasta?]
 ```
 
-**Code Location:** `context_engine/service/query_router.py`
+### Key Components
 
-### 2. Memory System
+| Component | File | Purpose |
+|-----------|------|---------|
+| Context Loader | `memory/context_loader.py` | Load session from Redis |
+| Parallel Loader | `memory/parallel_context_loader.py` | Load resources from MongoDB |
+| MCP Client | `client/mcp/client.py` | Execute tools via MCP Server |
+| Prompt Builder | `fusion/prompt_builder.py` | Assemble final prompt |
 
-Four layers of memory for different purposes:
+### Timeouts & Error Handling
+
+| Operation | Timeout | On Failure |
+|-----------|---------|------------|
+| Redis load | 5s | Continue with empty history |
+| MongoDB load | 5s | Continue with default config |
+| Tool execution | 30s per tool | Skip tool, continue without result |
+| Parallel loading | Uses `return_exceptions=True` | Graceful degradation |
+
+---
+
+## Phase 2: LLM (Detailed)
+
+### Purpose
+Generate the AI response using the assembled prompt.
+
+### Flow
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│ STEP 1: Invoke LLM (60s timeout)                                        │
+│ ├─ Run in thread pool (asyncio.to_thread)                               │
+│ ├─ Pass: system prompt + history + tool results + user query            │
+│ └─ Model: Configured in YAML (default: gpt-4o-mini)                     │
+│                                                                         │
+│ STEP 2: Extract Response                                                │
+│ ├─ Get response text (ensure never None)                                │
+│ └─ Extract token usage metrics                                          │
+│                                                                         │
+│ STEP 3: Return to User                                                  │
+│ └─ Response returned immediately after LLM completes                    │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Real-World Example
+
+**Prompt sent to LLM:**
+```
+[System] You are the AI assistant for Drunken Monkey Restaurant. 
+         Be helpful, friendly, and accurate about menu items.
+
+[Summary] Previous conversation: User inquired about menu items.
+
+[History] 
+  User: What's on your menu?
+  AI: We have pasta, pizza, salads, and more!
+
+[Tool Result] Menu search found: Gluten-free penne with marinara - $14.99
+
+[User] Do you have gluten-free pasta?
+```
+
+**LLM Response:**
+```
+"Yes! We have gluten-free penne with marinara sauce for $14.99. 
+It's one of our most popular gluten-free options. Would you like 
+me to help you place an order or make a reservation?"
+```
+
+### Key Components
+
+| Component | File | Purpose |
+|-----------|------|---------|
+| LLM Invocation | `service/context_engine_service.py` | `_llm_phase()` method |
+| Token Extraction | `service/context_engine_service.py` | `_extract_token_usage()` |
+
+### Timeouts & Error Handling
+
+| Operation | Timeout | On Failure |
+|-----------|---------|------------|
+| LLM invocation | 60s (configurable) | Raise TimeoutError |
+| Response extraction | N/A | Fallback to empty string |
+
+---
+
+## Phase 3: POST-LLM (Detailed)
+
+### Purpose
+Persist conversation data for future context and business analytics. Runs in background after user gets response.
+
+### Flow
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Background Task (fire-and-forget, 30s overall timeout)                  │
+│                                                                         │
+│ PART A: Session Persistence (Redis) - Every Turn                        │
+│ ├─ Save user message + AI response to history                           │
+│ ├─ Check if summarization needed:                                       │
+│ │   ├─ IF token budget > 80% OR turn count >= 10:                       │
+│ │   │   └─ Unified Compress+Rollup (1 LLM call)                         │
+│ │   │       - Summarize older messages                                  │
+│ │   │       - Keep last 3-4 messages in full                            │
+│ │   │       - Update rolling_summary                                    │
+│ │   │       - Trim history                                              │
+│ │   ├─ ELIF turn count % 5 == 0:                                        │
+│ │   │   └─ Rolling Summary Update (1 LLM call)                          │
+│ │   │       - Incrementally update summary with recent turns            │
+│ │   └─ ELSE:                                                            │
+│ │       └─ No LLM call (just save messages)                             │
+│ └─ Update metadata (turn_count, total_turns, rolling_summary)           │
+│                                                                         │
+│ PART B: Business Persistence (MongoDB) - Every 5 Turns                  │
+│ ├─ Reuse rolling_summary (NO additional LLM call)                       │
+│ └─ Write to MongoDB for business analytics                              │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Real-World Example: 10-Turn Conversation
+
+```
+Turn 1:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 2:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 3:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 4:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 5:  Save to Redis ✓  |  MongoDB: Write |  LLM calls: 1 (rolling summary)
+Turn 6:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 7:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 8:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 9:  Save to Redis ✓  |  MongoDB: Skip  |  LLM calls: 0
+Turn 10: Save to Redis ✓  |  MongoDB: Write |  LLM calls: 1 (compress+rollup)
+         └─ History trimmed: Keep last 3-4 messages
+         └─ Older messages summarized into rolling_summary
+```
+
+### What Gets Stored Where
+
+**Redis (Session Memory):**
+```json
+{
+  "business_id": "drunken_monkey",
+  "session_id": "user123_abc",
+  "history": [
+    {"role": "human", "content": "Do you have gluten-free options?"},
+    {"role": "ai", "content": "Yes! We have gluten-free penne..."},
+    {"role": "human", "content": "Can I make a reservation?"},
+    {"role": "ai", "content": "Of course! What time works for you?"}
+  ],
+  "meta": {
+    "turn_count": 4,
+    "total_turns": 14,
+    "rolling_summary": "User inquired about menu, asked about gluten-free options, discussed reservation for Saturday 7pm for 4 people."
+  }
+}
+```
+
+**MongoDB (Business Analytics):**
+```json
+{
+  "business_id": "drunken_monkey",
+  "session_id": "user123_abc",
+  "session_summary": "User inquired about menu, asked about gluten-free options, discussed reservation for Saturday 7pm for 4 people.",
+  "turn_count": 10,
+  "last_updated": 1706745600
+}
+```
+
+### Key Components
+
+| Component | File | Purpose |
+|-----------|------|---------|
+| Persistence Coordinator | `memory/persistence_coordinator.py` | Orchestrate all writes |
+| Session Memory Store | `memory/session_memory/redis_session_memory_store.py` | Redis operations |
+| Business Summary Store | `memory/business_memory/business_memory_store.py` | MongoDB operations |
+| Intelligent Compressor | `memory/intelligent_compressor.py` | Entity-preserving compression |
+
+### Timeouts & Error Handling
+
+| Operation | Timeout | On Failure |
+|-----------|---------|------------|
+| Session persistence | 20s | Log error, continue |
+| Business persistence | 15s | Log error, continue |
+| Overall background task | 30s | Log warning, task cancelled |
+| Redis unavailable | N/A | Fallback to in-memory store |
+| MongoDB unavailable | N/A | Log warning, skip write |
+
+### Compression Logic
+
+When token budget is exceeded OR turn count reaches threshold:
+
+```
+BEFORE COMPRESSION:
+├─ history: [msg1, msg2, msg3, msg4, msg5, msg6, msg7, msg8, msg9, msg10]
+├─ rolling_summary: "User asked about menu..."
+└─ token_count: 1400 (> 80% of 1600 budget)
+
+AFTER COMPRESSION:
+├─ history: [msg8, msg9, msg10]  ← Keep last 3
+├─ rolling_summary: "User asked about menu, inquired about gluten-free 
+│                    options, discussed dietary restrictions, asked about
+│                    reservations, confirmed party size of 4..."
+└─ token_count: 600 (within budget)
+```
+
+---
+
+## Memory System
+
+### Four Layers of Memory
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  LAYER 1: Immediate Context                                  │
-│  • Last 5-10 queries in current session                     │
+│  LAYER 1: Recent Messages (Redis)                           │
+│  • Last 3-10 messages in current session                    │
 │  • Full detail, no compression                              │
-│  • "What about the second case you found?"                  │
+│  • "What about the reservation you mentioned?"              │
 ├─────────────────────────────────────────────────────────────┤
-│  LAYER 2: Recent Memory (7 days)                            │
-│  • Lightly compressed (key facts + results)                 │
-│  • Semantically retrieved when relevant                     │
-│  • "What was that limitation period from Tuesday?"          │
+│  LAYER 2: Rolling Summary (Redis metadata)                  │
+│  • Compressed summary of older conversation                 │
+│  • Updated every 5 turns or on compression                  │
+│  • "User discussed menu, dietary needs, reservations..."    │
 ├─────────────────────────────────────────────────────────────┤
-│  LAYER 3: Long-Term Memory                                  │
-│  • Heavily compressed summaries                             │
-│  • Retrieved only when highly relevant                      │
-│  • "You researched property disputes 3 months ago..."       │
+│  LAYER 3: Session Analytics (MongoDB)                       │
+│  • Per-session summaries for business insights              │
+│  • Written every 5 turns                                    │
+│  • Survives after Redis TTL expires (24h)                   │
 ├─────────────────────────────────────────────────────────────┤
-│  LAYER 4: Query Cache (NEW)                                 │
-│  • Exact/semantic matches to past queries                   │
-│  • Full response cached, 24h TTL                            │
-│  • "What's limitation for property suits?" → Instant        │
+│  LAYER 4: Business Resources (MongoDB)                      │
+│  • Business config, tool definitions                        │
+│  • Loaded in PRE-LLM phase                                  │
+│  • "Available tools: menu_search, reservation..."           │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-**Code Location:** `context_engine/memory/`
+### Memory Configuration
 
-### 3. Intelligent Memory Compressor
+| Setting | Default | Purpose |
+|---------|---------|---------|
+| `max_token_limit` | 1600 | Token budget for history |
+| `compression_threshold` | 0.8 | Trigger compression at 80% |
+| `rollup_every_n_turns` | 10 | Force rollup every 10 turns |
+| `keep_last_messages` | 4 | Messages to keep after rollup |
+| `session_ttl_seconds` | 86400 | Redis TTL (24 hours) |
 
-Compresses conversation history without losing key information:
+---
 
-- **Entity extraction:** Names, dates, facts preserved
-- **LLM summarization:** Extractive summaries that keep entities
-- **Configurable targets:** Default 40% reduction
-- **Graceful fallback:** Works even if LLM fails
+## Configuration
 
-**Code Location:** `context_engine/memory/intelligent_compressor.py`
+### Main Config File: `context_engine/config/context_engine_config.yaml`
 
-### 4. Adaptive Memory Strategy
+```yaml
+# LLM Configuration
+llm:
+  model: "gpt-4o-mini"
+  temperature: 0
+  timeout_seconds: 60
 
-Automatically selects optimal storage:
+# Session Memory
+session_memory:
+  use_inmemory_store: false
+  ttl_seconds: 86400
+  max_messages: 50
 
-| Conversation Length | Storage | Why |
-|---------------------|---------|-----|
-| < 5 turns | In-memory | Speed |
-| ≥ 5 turns | Redis | Persistence |
+# Memory Management
+memory:
+  max_token_limit: 1600
+  rollup_every_n_turns: 10
+  keep_last_messages: 4
+  compression_enabled: true
+  compression_threshold: 0.8
 
-Auto-migrates when threshold crossed.
+# Redis
+redis:
+  host: localhost
+  port: 6379
 
-**Code Location:** `context_engine/memory/adaptive_memory_strategy.py`
-
-### 5. Smart Context Manager
-
-Builds optimal prompts within token budget:
-
-- **Relevance ranking:** Reranker for semantic relevance
-- **Prioritization:** Recent > Relevant historical > Tool results > Summaries
-- **Token counting:** Tiktoken for accurate counts
-- **Graceful truncation:** Never exceeds budget
-
-**Code Location:** `context_engine/fusion/smart_context_manager.py`
-
-### 6. Persistence Coordinator
-
-Handles all POST-LLM writes asynchronously:
-
-- Session memory → Redis
-- Rolling summary → Session metadata (every 5 turns)
-- Compression → When token budget exceeded
-- Query cache → For future cache hits
-- User intent summary → MongoDB
-
-**Code Location:** `context_engine/memory/persistence_coordinator.py`
-
-### 7. Caching Layer
-
-| Cache Type | Purpose | TTL |
-|------------|---------|-----|
-| Query cache | Cached Q&A pairs | 24h |
-| Tool cache | Tool execution results | 5 min |
-| Semantic cache | Similar query detection | 10 min |
-
-**Code Location:** `context_engine/cache/`
+# MongoDB
+mongo:
+  uri: "mongodb+srv://..."
+  db_name: "context-engine"
+```
 
 ---
 
@@ -246,20 +404,16 @@ Handles all POST-LLM writes asynchronously:
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/v1/query` | Process user query |
-| POST | `/v1/query/stream` | Streaming response |
-| GET | `/v1/queries/recent` | Get recent queries |
-| GET | `/v1/session/{session_id}` | Get session history |
-| DELETE | `/v1/session/{session_id}` | Clear session |
 | GET | `/health` | Health check |
 
 ### Query Request
 
 ```json
 {
-  "user_id": "user_abc123",
-  "query": "What's the limitation period for property suits?",
-  "tools": ["document_search", "statute_lookup"],
-  "session_id": "optional_session_id"
+  "business_id": "drunken_monkey",
+  "session_id": "user123_abc",
+  "query": "Do you have gluten-free pasta?",
+  "data_type": "restaurant"
 }
 ```
 
@@ -267,12 +421,9 @@ Handles all POST-LLM writes asynchronously:
 
 ```json
 {
-  "query_id": "query_def456",
-  "response": "The limitation period for property suits is...",
-  "tools_used": ["document_search", "statute_lookup"],
-  "route": "full_pipeline",
-  "latency_ms": 2300,
-  "cache_hit": false
+  "response": "Yes! We have gluten-free penne with marinara...",
+  "response_mode": "full_pipeline",
+  "debug_logs": []
 }
 ```
 
@@ -283,91 +434,61 @@ Handles all POST-LLM writes asynchronously:
 ```
 om-insights-context-engine/
 ├── context_engine/
-│   ├── app.py                      # FastAPI application
-│   ├── handler.py                  # AWS Lambda handler
+│   ├── app.py                          # FastAPI application
+│   ├── handler.py                      # AWS Lambda handler
 │   │
 │   ├── service/
-│   │   ├── context_engine_service.py  # Main orchestration (PRE/LLM/POST)
-│   │   └── query_router.py            # NEW: Tiered routing
+│   │   └── context_engine_service.py   # Main orchestration (PRE/LLM/POST)
 │   │
 │   ├── memory/
-│   │   ├── session_memory/            # Redis session storage
-│   │   ├── adaptive_memory_strategy.py # Smart storage selection
-│   │   ├── intelligent_compressor.py   # Entity-preserving compression
-│   │   ├── context_loader.py          # Context loading
-│   │   ├── parallel_context_loader.py # Parallel loading
-│   │   ├── persistence_coordinator.py # POST-LLM persistence
+│   │   ├── session_memory/             # Redis session storage
+│   │   │   ├── redis_session_memory_store.py
+│   │   │   └── inmemory_session_memory_store.py
+│   │   ├── business_memory/            # MongoDB business storage
+│   │   │   └── business_memory_store.py
+│   │   ├── context_loader.py           # PRE-LLM: Load session context
+│   │   ├── parallel_context_loader.py  # PRE-LLM: Load business resources
+│   │   ├── persistence_coordinator.py  # POST-LLM: All persistence
+│   │   ├── intelligent_compressor.py   # Compression with entity preservation
 │   │   └── langchain_history_adapter.py
 │   │
 │   ├── fusion/
-│   │   ├── smart_context_manager.py   # Token budget management
-│   │   ├── prompt_builder.py          # Prompt construction
-│   │   └── message_builder.py         # Message formatting
-│   │
-│   ├── cache/
-│   │   ├── query_cache.py             # NEW: Q&A cache
-│   │   ├── semantic_cache.py          # Query similarity
-│   │   ├── mcp_tool_cache.py          # Tool results
-│   │   └── cache_interceptor.py       # Cache middleware
-│   │
-│   ├── agents/
-│   │   ├── summarizer_agent.py        # Conversation summary
-│   │   └── compression_agent.py       # Memory compression
+│   │   ├── prompt_builder.py           # PRE-LLM: Build final prompt
+│   │   └── message_builder.py          # Message formatting
 │   │
 │   ├── client/
-│   │   └── mcp/                       # MCP Server client
+│   │   └── mcp/                        # MCP Server client
+│   │       ├── client.py               # Tool execution
+│   │       └── tool_loader.py          # Load available tools
 │   │
-│   ├── models/                        # Request/response models
-│   ├── config/                        # Configuration
-│   ├── di/                            # Dependency injection
-│   ├── exceptions/                    # Error handling
-│   ├── observability/                 # Telemetry
-│   └── metrics/                       # Performance tracking
+│   ├── models/                         # Data models
+│   │   ├── request.py                  # Request model
+│   │   ├── session.py                  # Session/ChatMessage models
+│   │   └── mcp_context.py              # MCP context model
+│   │
+│   ├── config/
+│   │   └── context_engine_config.yaml  # Main configuration
+│   │
+│   └── observability/                  # Telemetry & logging
 │
-├── shared_layer/                      # Shared utilities
+├── shared_layer/                       # Shared utilities
 ├── requirements.txt
 └── pyproject.toml
 ```
 
 ---
 
-## Configuration
+## Key Files for Understanding
 
-### Environment Variables
-
-```bash
-# MCP Server
-MCP_SERVER_URL=http://localhost:8001
-
-# Redis (Session Memory + Cache)
-REDIS_URL=redis://localhost:6379
-
-# MongoDB (Query Results + User Data)
-MONGODB_URI=mongodb+srv://...
-MONGODB_DATABASE=ominsights
-
-# LLM Provider
-LLM_PROVIDER=bedrock
-BEDROCK_REGION=ap-south-1
-# Or: OPENAI_API_KEY=sk-xxx
-
-# Embeddings (for semantic search)
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
-```
-
----
-
-## Metrics Tracked
-
-| Metric | Purpose |
-|--------|---------|
-| `query_route` | Which tier: cache_hit, cache_rejected, full_pipeline |
-| `cache_hit_rate` | % queries served from cache |
-| `quality_gate_pass_rate` | % cache hits that pass quality check |
-| `quality_scores` | Distribution of quality gate scores |
-| `latency_by_route` | p50, p95, p99 per tier |
-| `compression_ratio` | Memory compression effectiveness |
-| `token_usage` | LLM token consumption |
+| File | Purpose |
+|------|---------|
+| `service/context_engine_service.py` | **Start here** - Main orchestration of all 3 phases |
+| `memory/persistence_coordinator.py` | POST-LLM persistence logic |
+| `memory/context_loader.py` | PRE-LLM session loading |
+| `memory/intelligent_compressor.py` | How compression works |
+| `fusion/prompt_builder.py` | How prompts are assembled |
+| `client/mcp/client.py` | How tools are executed |
+| `config/context_engine_config.yaml` | All configuration |
 
 ---
 
@@ -382,7 +503,7 @@ pip install -r requirements.txt
 # Set environment variables
 source set_env.sh
 
-# Start (MCP Server should be running on 8001)
+# Start server (MCP Server should be running on 8001)
 uvicorn context_engine.app:app --host 0.0.0.0 --port 8000 --reload
 ```
 
@@ -392,19 +513,20 @@ uvicorn context_engine.app:app --host 0.0.0.0 --port 8000 --reload
 
 | Service | Relationship |
 |---------|--------------|
-| **Admin Portal** | Sends queries here directly |
-| **MCP Server** | Tool execution (sidecar deployment) |
-| **Business Service** | Reads user data, no direct calls |
-| **MongoDB** | Reads docs, writes queries |
+| **MCP Server** | Tool execution - Context Engine calls MCP Server for tools |
+| **Business Service** | User management - Provides business/user data |
+| **Admin Portal** | UI - Sends queries to Context Engine |
 
 ---
 
-## Key Files for Understanding
+## Quick Reference: What Happens When
 
-1. `service/context_engine_service.py` - PRE-LLM / LLM / POST-LLM orchestration
-2. `service/query_router.py` - Tiered routing logic (NEW)
-3. `memory/intelligent_compressor.py` - How compression works
-4. `memory/adaptive_memory_strategy.py` - Storage selection
-5. `fusion/smart_context_manager.py` - Token budget management
-6. `memory/persistence_coordinator.py` - POST-LLM persistence
-7. `cache/query_cache.py` - Query caching (NEW)
+| Event | What Happens |
+|-------|--------------|
+| User sends message | PRE-LLM → LLM → Response returned → POST-LLM (background) |
+| Turn 5, 10, 15... | Rolling summary updated (1 LLM call) |
+| Token budget > 80% | Compression triggered (1 LLM call) |
+| Turn 10, 20, 30... | History trimmed, older messages summarized |
+| Every 5 turns | Session summary written to MongoDB |
+| Redis unavailable | Automatic fallback to in-memory store |
+| MongoDB unavailable | Warning logged, write skipped |
