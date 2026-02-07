@@ -179,16 +179,18 @@ class ContextEngineService:
             Tuple of (langchain_memory, session_context, parallel_result)
         """
         tracker.start_stage("context_loading")
+        data_type = getattr(request, 'data_type', 'general')
 
         # Both tasks run concurrently via asyncio.gather
         business_resources_task = self.parallel_loader.load_all(
             business_id=request.business_id,
             session_id=request.session_id,
-            data_type=getattr(request, 'data_type', 'default')
+            data_type=data_type
         )
         session_memory_task = self.context_loader.load_session_context(
             business_id=request.business_id,
-            session_id=request.session_id
+            session_id=request.session_id,
+            data_type=data_type  # Pass data_type for MongoDB restoration
         )
         
         # return_exceptions=True: If one fails, we still get the other

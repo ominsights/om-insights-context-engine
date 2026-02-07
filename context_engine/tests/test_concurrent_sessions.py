@@ -409,10 +409,169 @@ async def run_redis_mongodb_verification_test():
         ContainerManager.reset()
 
 
+async def run_session_restoration_test():
+    """
+    Test session restoration from MongoDB when Redis TTL expires.
+    
+    Simulates the scenario:
+    1. User has a 10-turn conversation (MongoDB persists at turn 5 and 10)
+    2. Redis TTL expires (simulated by clearing Redis)
+    3. User returns with same session_id
+    4. Context Engine restores session from MongoDB
+    5. User continues conversation with context preserved
+    
+    This is the key test for session continuity across TTL boundaries.
+    """
+    import redis
+    
+    ContainerManager.reset()
+    
+    try:
+        container = ContainerManager.initialize()
+        service = container.context_engine_service()
+        
+        session_id = f"restore_test_{uuid.uuid4().hex[:6]}"
+        business_id = "restoration_law_firm"
+        
+        print("\n" + "="*70)
+        print("🔄 SESSION RESTORATION TEST")
+        print("="*70)
+        print(f"\nBusiness: {business_id}")
+        print(f"Session: {session_id}")
+        print("="*70)
+        
+        # Phase 1: Build up session history (10 turns to trigger MongoDB persistence)
+        print("\n📝 PHASE 1: Building session history (10 turns)...")
+        queries = LAW_FIRM_QUERIES["property_dispute"][:10]
+        
+        for turn_num, query in enumerate(queries, 1):
+            request = Request(
+                request_id=uuid.uuid4().hex[:8],
+                business_id=business_id,
+                session_id=session_id,
+                conversation_id=str(uuid.uuid4()),
+                domain="legal",
+                data_type="general",
+                query=query,
+                debug=False,
+            )
+            
+            await service.process_request(request)
+            print(f"  Turn {turn_num}/10 completed")
+        
+        # Wait for async persistence
+        print("\n  Waiting for MongoDB persistence...")
+        await asyncio.sleep(3)
+        
+        # Verify MongoDB has the session
+        mongo_adapter = container.mongo_adapter()
+        mongo_summary = mongo_adapter.get_summary("longterm_summaries", business_id, "general", session_id)
+        
+        if not mongo_summary or not mongo_summary.get("session_summary"):
+            print("❌ MongoDB persistence failed - cannot test restoration")
+            return False
+        
+        print(f"  ✅ MongoDB has session summary (turn_count: {mongo_summary.get('turn_count')})")
+        original_summary = mongo_summary.get("session_summary", "")[:100]
+        print(f"  Summary preview: {original_summary}...")
+        
+        # Phase 2: Simulate TTL expiry by clearing Redis
+        print("\n🗑️ PHASE 2: Simulating Redis TTL expiry...")
+        r = redis.Redis(host='localhost', port=6379, decode_responses=True)
+        
+        history_key = f"ctxeng:sess:{business_id}:{session_id}:history"
+        meta_key = f"ctxeng:sess:{business_id}:{session_id}:meta"
+        
+        # Clear Redis keys to simulate TTL expiry
+        r.delete(history_key)
+        r.delete(meta_key)
+        
+        # Verify Redis is empty
+        history_exists = r.exists(history_key)
+        meta_exists = r.exists(meta_key)
+        print(f"  Redis history cleared: {'✅' if not history_exists else '❌'}")
+        print(f"  Redis meta cleared: {'✅' if not meta_exists else '❌'}")
+        
+        # Phase 3: User returns - should trigger restoration
+        print("\n🔄 PHASE 3: User returns (should trigger MongoDB restoration)...")
+        
+        # Reset container to ensure fresh context loader
+        ContainerManager.reset()
+        container = ContainerManager.initialize()
+        service = container.context_engine_service()
+        
+        # Send a follow-up query that references prior context
+        follow_up_query = "Based on what we discussed about property disputes, what about stamp duty?"
+        
+        request = Request(
+            request_id=uuid.uuid4().hex[:8],
+            business_id=business_id,
+            session_id=session_id,  # Same session ID!
+            conversation_id=str(uuid.uuid4()),
+            domain="legal",
+            data_type="general",
+            query=follow_up_query,
+            debug=False,
+        )
+        
+        response = await service.process_request(request)
+        
+        # Phase 4: Verify restoration worked
+        print("\n✅ PHASE 4: Verifying restoration...")
+        
+        # Check Redis was re-hydrated
+        history_exists = r.exists(history_key)
+        meta_exists = r.exists(meta_key)
+        
+        print(f"  Redis history restored: {'✅' if history_exists else '❌'}")
+        print(f"  Redis meta restored: {'✅' if meta_exists else '❌'}")
+        
+        if meta_exists:
+            meta = r.hgetall(meta_key)
+            restored_flag = meta.get('restored_from_mongodb', 'False')
+            total_turns = meta.get('total_turns', '0')
+            rolling_summary = meta.get('rolling_summary', '')
+            
+            print(f"  Restored from MongoDB flag: {'✅' if restored_flag == 'True' else '❌'} ({restored_flag})")
+            print(f"  Total turns preserved: {total_turns}")
+            print(f"  Rolling summary restored: {'✅' if rolling_summary else '❌'}")
+            if rolling_summary:
+                print(f"  Summary preview: {rolling_summary[:100]}...")
+        
+        # Check response quality (should reference prior context)
+        response_text = response.get("response", "")
+        print(f"\n  Response length: {len(response_text)} chars")
+        print(f"  Response preview: {response_text[:200]}...")
+        
+        # Summary
+        print("\n" + "="*70)
+        restoration_success = (
+            history_exists and 
+            meta_exists and 
+            meta.get('restored_from_mongodb') == 'True' and
+            int(meta.get('total_turns', 0)) >= 10
+        )
+        
+        if restoration_success:
+            print("✅ SESSION RESTORATION TEST PASSED!")
+            print("   User can return after TTL expiry and continue with context.")
+        else:
+            print("❌ SESSION RESTORATION TEST FAILED")
+            print("   Check logs for details.")
+        print("="*70)
+        
+        return restoration_success
+        
+    finally:
+        ContainerManager.reset()
+
+
 if __name__ == "__main__":
     import sys
     
     if len(sys.argv) > 1 and sys.argv[1] == "verify":
         asyncio.run(run_redis_mongodb_verification_test())
+    elif len(sys.argv) > 1 and sys.argv[1] == "restore":
+        asyncio.run(run_session_restoration_test())
     else:
         asyncio.run(run_concurrent_sessions_test())

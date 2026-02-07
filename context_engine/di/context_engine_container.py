@@ -341,11 +341,13 @@ class ContextEngineContainer(containers.DeclarativeContainer):
     )
 
     # Context Loader (for loading session context and memory)
+    # Includes summary_store for MongoDB restoration when Redis TTL expires
     context_loader = providers.Singleton(
         ContextLoader,
         store=session_memory_store,
         language_model=llm,  # Use shared LLM
         max_token_limit=config.memory.max_token_limit,
+        summary_store=summary_store,  # For MongoDB restoration
     )
 
     # Persistence Coordinator (for persisting session memory and business summaries)
