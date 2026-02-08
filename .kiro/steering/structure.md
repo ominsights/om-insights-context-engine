@@ -58,8 +58,6 @@ context_engine/                    # Main application package
 │   ├── langchain_history_adapter.py
 │   ├── parallel_context_loader.py # ParallelContextLoader
 │   └── persistence_coordinator.py # PersistenceCoordinator
-├── metrics/                       # Performance tracking
-│   └── performance_metrics.py
 ├── models/                        # Data models
 │   ├── business_context.py        # BusinessContext
 │   ├── cache_models.py            # CacheStats, etc.
@@ -69,7 +67,7 @@ context_engine/                    # Main application package
 │   ├── phase_results.py           # PreLLMResult, LLMResult
 │   ├── request.py                 # Request schema
 │   └── session.py                 # SessionContext, ChatMessage
-├── observability/                 # Telemetry
+├── observability/                 # Telemetry & logging
 │   └── telemetry_coordinator.py   # TelemetryCoordinator
 ├── phases/                        # Phase implementations
 │   ├── pre_llm/

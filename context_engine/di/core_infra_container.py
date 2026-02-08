@@ -48,7 +48,6 @@ from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
-from context_engine.metrics.performance_metrics import PerformanceMetrics
 from context_engine.observability import TelemetryCoordinator
 from context_engine.resources.resource_loader import ResourceLoader
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
@@ -163,7 +162,6 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     - static_resource_store: Static resources (MongoDB)
     - llm: Shared language model
     - async_redis_client: Async Redis for caching
-    - performance_metrics: Metrics collection
     - telemetry_coordinator: Observability
     
     To extend:
@@ -220,8 +218,5 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     # OBSERVABILITY
     # ───────────────────────────────────────────────────────────────────────
 
-    performance_metrics = providers.Singleton(PerformanceMetrics, redis_client=async_redis_client,
-        retention_hours=config.performance.metrics_retention_hours, )
-
-    telemetry_coordinator = providers.Singleton(TelemetryCoordinator, performance_metrics=performance_metrics,
-        langfuse_enabled=config.observability.langfuse_enabled, min_log_level=config.observability.min_log_level, )
+    telemetry_coordinator = providers.Singleton(TelemetryCoordinator,
+        min_log_level=config.observability.min_log_level, )
