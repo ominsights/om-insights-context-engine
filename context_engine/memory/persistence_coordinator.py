@@ -12,15 +12,16 @@ PIVOT ENHANCEMENT:
 """
 
 import asyncio
+import time
 from typing import Optional, Dict, Any, List
 
 from langchain.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
-from context_engine.core.interfaces import PersistenceCoordinatorProtocol
+from context_engine.core.interfaces import PersistenceCoordinatorProtocol, MemoryCompressionProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
+from context_engine.memory.compression_strategy import DefaultCompressionStrategy
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
@@ -50,15 +51,16 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
     
     Key features:
     - Parallel execution of session and business summary persistence
-    - Intelligent memory compression when token budget is exceeded
+    - Intelligent memory compression when token budget is exceeded (via CompressionStrategy)
     - Deterministic rollup of conversation history at fixed intervals
     - Cross-turn persistence using external store (not LangChain's in-process memory)
     """
 
     def __init__(self, session_memory_store: SessionMemoryStore, summary_store: BusinessSummaryStore,
-                 language_model: BaseLanguageModel, *, max_token_limit: int = 1600, rollup_every_n_turns: int = 10,
-                 keep_last_messages: int = 4, compression_enabled: bool = True, compression_threshold: float = 0.8,
-                 compression_target: float = 0.6, compression_keep_recent: int = 3) -> None:
+            language_model: BaseLanguageModel, *, max_token_limit: int = 1600, rollup_every_n_turns: int = 10,
+            keep_last_messages: int = 4, compression_enabled: bool = True, compression_threshold: float = 0.8,
+            compression_target: float = 0.6, compression_keep_recent: int = 3,
+            compression_strategy: Optional[MemoryCompressionProtocol] = None, ) -> None:
         """
         Initialize the Persistence Coordinator with storage and configuration.
         
@@ -73,6 +75,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             compression_threshold: Token budget threshold to trigger compression (default: 0.8 = 80%)
             compression_target: Target compression ratio (default: 0.6 = 40% reduction)
             compression_keep_recent: Number of recent messages to keep in full during compression (default: 3)
+            compression_strategy: Optional injectable compression strategy (uses default if None)
         """
         self.session_memory_store = session_memory_store
         self.summary_store = summary_store
@@ -80,17 +83,20 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
         self.max_token_limit = max_token_limit
         self.rollup_every_n_turns = rollup_every_n_turns
         self.keep_last_messages = keep_last_messages
-
-        # Intelligent compression settings
         self.compression_enabled = compression_enabled
         self.compression_threshold = compression_threshold
         self.compression_keep_recent = compression_keep_recent
 
-        # Initialize intelligent compressor if enabled
-        if self.compression_enabled:
-            self.compressor = IntelligentMemoryCompressor(llm=language_model, compression_target=compression_target)
+        # Use injected compression strategy or create default
+        if compression_strategy:
+            self.compression_strategy = compression_strategy
+        elif compression_enabled:
+            self.compression_strategy = DefaultCompressionStrategy(language_model=language_model,
+                max_token_limit=max_token_limit, compression_threshold=compression_threshold,
+                compression_target=compression_target, compression_keep_recent=compression_keep_recent,
+                rollup_every_n_turns=rollup_every_n_turns, keep_last_messages=keep_last_messages, )
         else:
-            self.compressor = None
+            self.compression_strategy = None
 
     @log_operation(component="PersistenceCoordinator")
     async def persist_turn_async(self, *, business_id: str, session_id: str, user_query: str, ai_response: str,
@@ -196,16 +202,12 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
         ┌─────────────────────────────────────────────────────────────────────┐
         │ 1. Save user/AI exchange to Redis via LangChain adapter             │
         │ 2. Reload fresh context to avoid stale data                         │
-        │ 3. Check triggers:                                                  │
+        │ 3. Check triggers via CompressionStrategy:                          │
         │    ├─ Token budget > 80% → Unified Compress+Rollup (LLM call)       │
         │    ├─ Turn count >= 10   → Unified Compress+Rollup (LLM call)       │
         │    └─ Turn count % 5 == 0 AND no compress → Rolling Summary (LLM)   │
         │ 4. Update metadata and trim history if needed                       │
         └─────────────────────────────────────────────────────────────────────┘
-        
-        Key optimization: Compression and Rollup are merged into ONE operation
-        since both do the same thing (summarize older messages). This reduces
-        worst-case LLM calls from 4 to 1 per turn.
         
         Args:
             memory: LangChain memory instance for the session
@@ -218,8 +220,6 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
         Returns:
             Dictionary containing persistence metrics and rolling_summary for reuse
         """
-        import time
-
         timings = {}
 
         # Step 1: Save to Redis via LangChain adapter
@@ -248,58 +248,44 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
         summary_updated = False
         updated_summary = prior_summary
 
-        # Step 3: Check if UNIFIED compress+rollup is needed
-        # Trigger conditions: token budget exceeded OR turn count threshold reached
-        needs_compress_rollup = False
-        token_budget_exceeded = False
+        # Step 3: Check if compression/rollup is needed (via strategy)
+        if self.compression_strategy and langchain_messages:
+            should_compress, reason = self.compression_strategy.should_compress(langchain_messages, turn_count)
 
-        if self.compression_enabled and self.compressor and len(langchain_messages) > self.compression_keep_recent:
-            current_token_count = self.compressor._count_message_tokens(langchain_messages)
-            token_budget_threshold = int(self.max_token_limit * self.compression_threshold)
-            token_budget_exceeded = current_token_count >= token_budget_threshold
+            if should_compress:
+                # Use compression strategy for unified compress+rollup
+                compress_start = time.time()
+                keep_count = min(self.compression_keep_recent, self.keep_last_messages)
 
-        turn_threshold_reached = turn_count >= self.rollup_every_n_turns
-        needs_compress_rollup = token_budget_exceeded or turn_threshold_reached
+                result = self.compression_strategy.compress_and_rollup(messages=langchain_messages,
+                    prior_summary=prior_summary, keep_recent=keep_count, max_token_limit=self.max_token_limit, )
 
-        if needs_compress_rollup and langchain_messages:
-            # UNIFIED COMPRESS+ROLLUP: One LLM call handles both
-            compress_rollup_start = time.time()
-
-            # Determine how many messages to keep (use the smaller of the two settings)
-            keep_count = min(self.compression_keep_recent, self.keep_last_messages)
-            cutoff_index = max(0, len(langchain_messages) - keep_count)
-            older_messages = langchain_messages[:cutoff_index]
-            retained_messages = langchain_messages[cutoff_index:]
-
-            if older_messages:
-                # Single LLM call to summarize older messages
-                temporary_memory = ConversationSummaryBufferMemory(llm=self.language_model, return_messages=True)
-                new_summary = temporary_memory.predict_new_summary(older_messages, prior_summary)
-
-                # Update summary
-                updated_summary = new_summary
-                compression_applied = token_budget_exceeded
-                rollup_applied = turn_threshold_reached
-                summary_updated = True
-
-                # Convert retained messages back to CE format
-                retained_ce_messages = [self._to_context_engine_message(msg) for msg in retained_messages]
+                updated_summary = result["summary"]
+                compression_applied = result["compression_applied"]
+                rollup_applied = result["rollup_applied"]
+                summary_updated = result["summary_updated"]
+                timings.update(result.get("timings", {}))
 
                 # Save compressed history
-                latest_context.history = retained_ce_messages
-                self.session_memory_store.save_context(latest_context)
+                if result["retained_messages"]:
+                    retained_ce_messages = [self._to_context_engine_message(msg) for msg in result["retained_messages"]]
+                    latest_context.history = retained_ce_messages
+                    self.session_memory_store.save_context(latest_context)
 
-            timings["compress_rollup_ms"] = (time.time() - compress_rollup_start) * 1000
+                # Reset turn count if rollup was triggered
+                if reason == "turn_threshold_reached":
+                    turn_count = 0
 
-            # Reset turn count if rollup was triggered
-            if turn_threshold_reached:
-                turn_count = 0
+            elif turn_count % 5 == 0:
+                # Rolling summary update (no full compression needed)
+                summary_gen_start = time.time()
+                updated_summary = self.compression_strategy.generate_rolling_summary(user_text, ai_text, prior_summary)
+                summary_updated = True
+                timings["summary_generation_ms"] = (time.time() - summary_gen_start) * 1000
 
-        elif turn_count % 5 == 0:
-            # ROLLING SUMMARY: Only if compress+rollup didn't run
-            # Incremental update with just the current turn
+        elif turn_count % 5 == 0 and not self.compression_strategy:
+            # Fallback: rolling summary without compression strategy
             summary_gen_start = time.time()
-
             delta_messages: List[BaseMessage] = []
             if user_text:
                 delta_messages.append(HumanMessage(content=user_text))
@@ -327,9 +313,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 
         return {"compression_applied": compression_applied, "rollup_applied": rollup_applied,
             "summary_updated": summary_updated, "turn_count": turn_count, "total_turns": total_turns,
-            "actual_turn_for_mongo": total_turns, "rolling_summary": updated_summary,
-            # Expose for business summary reuse
-            "timings": timings}
+            "actual_turn_for_mongo": total_turns, "rolling_summary": updated_summary, "timings": timings}
 
     def _persist_business_summaries(self, mcp_context: MCPContext, total_turns: int,
                                     conversation_history: List[BaseMessage], rolling_summary: str = "") -> Dict[
@@ -372,7 +356,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 
             # Prepare summary dict for MongoDB
             mcp_context.response = {"session_summary": summary_to_store, "session_id": mcp_context.session_id,
-                "turn_count": total_turns, "last_updated": time.time()}
+                                    "turn_count": total_turns, "last_updated": time.time()}
 
             # Write to MongoDB
             self.summary_store.update_summaries(mcp_context)

@@ -1,12 +1,25 @@
-# context_engine/client/mcp/message_builder.py
+# context_engine/fusion/message_builder.py
+"""
+Message Builder - Constructs system messages and assembles final prompt sequence.
+
+Implements MessageBuilderProtocol from core/interfaces.py.
+"""
+
 from typing import List, Optional, Dict
 
 from langchain_core.messages import BaseMessage, SystemMessage
 
-from context_engine.fusion.interfaces.interfaces import MessageBuilder
+from context_engine.core.interfaces import MessageBuilderProtocol
 
 
-class DefaultMessageBuilder(MessageBuilder):
+class DefaultMessageBuilder(MessageBuilderProtocol):
+    """
+    Default implementation of message building.
+    
+    Builds system prefix with domain instructions and business context,
+    then assembles the final message sequence for LLM invocation.
+    """
+
     def __init__(self, domain_instructions: Optional[Dict[str, str]] = None):
         """
         Initialize message builder.

@@ -1,3 +1,19 @@
-# Fusion logic module
-# Combines retrieved data from various sources, removes duplicates,
-# constructs a coherent final prompt using weighted logic, and reranks chunks if needed.
+# context_engine/fusion/__init__.py
+"""
+Fusion module - Context assembly and prompt building.
+
+Combines retrieved data from various sources, removes duplicates,
+constructs a coherent final prompt using weighted logic, and reranks chunks if needed.
+"""
+
+from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembler
+from context_engine.fusion.message_builder import DefaultMessageBuilder
+from context_engine.fusion.prompt_builder import PromptBuilder
+from context_engine.fusion.smart_context_manager import SmartContextManager
+
+__all__ = [
+    "DefaultMCPContextAssembler",
+    "DefaultMessageBuilder",
+    "PromptBuilder",
+    "SmartContextManager",
+]
