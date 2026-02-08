@@ -1,11 +1,35 @@
 # context_engine/core/interfaces.py
 """
-Protocol interfaces for Context Engine components.
+Core Protocol Interfaces for Context Engine Pipeline.
 
-These define contracts that allow any component to be swapped.
-Implementations can be injected via DI container.
+These define contracts for the MAIN PIPELINE components:
+- Context loading (session memory, business resources)
+- Prompt building (message assembly, context optimization)
+- Persistence (session memory, business summaries)
+- Observability (telemetry, tracing)
 
-For phase protocols (PreLLM, LLM, PostLLM), see core/phases.py
+For PHASE protocols (PreLLM, LLM, PostLLM), see core/phases.py
+
+For MCP-SPECIFIC protocols (tool loading, selection, execution),
+see client/mcp/interfaces/interfaces.py - those are internal to
+the MCP client and not part of the main pipeline contract.
+
+Architecture:
+┌─────────────────────────────────────────────────────────────────────┐
+│  core/interfaces.py (THIS FILE)                                     │
+│  Main pipeline contracts - used by phases and DI container          │
+│  ├── ContextLoaderProtocol, ParallelLoaderProtocol                  │
+│  ├── PromptBuilderProtocol, MessageBuilderProtocol                  │
+│  ├── PersistenceCoordinatorProtocol, MemoryCompressionProtocol      │
+│  ├── ToolExecutorProtocol (high-level, used by PreLLMPhase)         │
+│  └── TelemetryProtocol, TracerProtocol, PostProcessorProtocol       │
+├─────────────────────────────────────────────────────────────────────┤
+│  client/mcp/interfaces/interfaces.py                                │
+│  MCP client internal contracts - used only within MCP client        │
+│  ├── ToolLoader, ToolSelector, ToolExecutor (MCP-specific)          │
+│  ├── MCPTransport, LLMClient                                        │
+│  └── PostProcessor, Tracer (MCP tool processing)                    │
+└─────────────────────────────────────────────────────────────────────┘
 """
 
 from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable
@@ -66,8 +90,8 @@ class MessageBuilderProtocol(Protocol):
         ...
 
     def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
-            current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-            tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
+                       current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
+                       tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
         """Assemble final message sequence for LLM invocation."""
         ...
 
@@ -77,8 +101,8 @@ class PromptBuilderProtocol(Protocol):
     """Builds prompts for LLM invocation."""
 
     async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
-            selection_message: Optional[Any] = None, tool_result_messages: List[BaseMessage], summary_memory: str, ) -> \
-    List[BaseMessage]:
+                         selection_message: Optional[Any] = None, tool_result_messages: List[BaseMessage],
+                         summary_memory: str, ) -> List[BaseMessage]:
         """Build final prompt messages."""
         ...
 
@@ -92,7 +116,8 @@ class PersistenceCoordinatorProtocol(Protocol):
     """Coordinates persistence of session and business data."""
 
     async def persist_turn_async(self, *, business_id: str, session_id: str, user_query: str, ai_response: str,
-            langchain_memory: Any, mcp_context: Any, session_context: Optional[Any] = None, ) -> Dict[str, Any]:
+                                 langchain_memory: Any, mcp_context: Any, session_context: Optional[Any] = None, ) -> \
+    Dict[str, Any]:
         """Persist turn data to storage."""
         ...
 
@@ -102,7 +127,7 @@ class MemoryCompressionProtocol(Protocol):
     """Compresses conversation history to fit token budgets."""
 
     def compress_and_rollup(self, *, messages: List[BaseMessage], prior_summary: str, keep_recent: int,
-            max_token_limit: int) -> Dict[str, Any]:
+                            max_token_limit: int) -> Dict[str, Any]:
         """
         Compress older messages and generate updated summary.
         
