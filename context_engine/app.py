@@ -54,3 +54,14 @@ app.add_middleware(LoggingMiddleware, service="context-engine")
 # Include routers
 app.include_router(query_router)
 app.include_router(health_router)
+
+
+if __name__ == "__main__":
+    import uvicorn
+    
+    uvicorn.run(
+        "context_engine.app:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+    )
