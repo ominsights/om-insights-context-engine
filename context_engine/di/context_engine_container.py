@@ -24,9 +24,9 @@ Architecture:
 └─────────────────────────────────────────────────────────────────────┘
 
 To extend further:
-    class PivotContainer(ContextEngineContainer):
-        # Add pivot-specific providers
-        pivot_service = providers.Singleton(PivotService, ...)
+    class CustomContainer(ContextEngineContainer):
+        # Add custom providers
+        custom_service = providers.Singleton(CustomService, ...)
 """
 
 from dependency_injector import containers, providers

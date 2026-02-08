@@ -12,7 +12,7 @@ Provides base infrastructure that can be reused across feature containers:
 - Business summary store
 
 This container is designed to be extended by feature-specific containers
-(ContextEngineContainer, PivotContainer, AnalyticsContainer, etc.)
+(ContextEngineContainer, AnalyticsContainer, etc.)
 
 Architecture:
 ┌─────────────────────────────────────────────────────────────────────┐

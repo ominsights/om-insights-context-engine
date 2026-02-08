@@ -19,8 +19,15 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
     - With pre-loading: 1 load_context() call per request
     """
 
-    def __init__(self, store: SessionMemoryStore, *, business_id: str, session_id: str,
-            initial_context: Optional[SessionContext] = None) -> None:
+    def __init__(
+        self, 
+        store: SessionMemoryStore, 
+        *, 
+        business_id: str, 
+        session_id: str,
+        user_id: Optional[str] = None,
+        initial_context: Optional[SessionContext] = None
+    ) -> None:
         """
         Initialize the LangChain message history adapter.
         
@@ -28,16 +35,13 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
             store: Session memory store for persistence
             business_id: Unique identifier for the business/tenant
             session_id: Unique identifier for the conversation session
+            user_id: Optional user identifier for per-user isolation
             initial_context: Optional pre-loaded context to avoid redundant loads.
-                           If provided, this context is cached and reused for the
-                           adapter's lifetime, avoiding multiple store.load_context() calls.
         """
         self.store = store
         self.business_id = business_id
         self.session_id = session_id
-        # Cache the initial context to avoid redundant loads
-        # This is especially important when the context was already loaded
-        # during memory coordinator's build phase
+        self.user_id = user_id
         self._cached_context = initial_context
 
     @property
@@ -54,26 +58,19 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
 
     # ---- helper ----
     def _load_or_empty(self) -> SessionContext:
-        """
-        Load session context with caching optimization.
-        
-        Returns cached context if available, otherwise loads from store
-        and caches the result. This prevents redundant load_context() calls
-        within the same request lifecycle.
-        
-        Returns:
-            SessionContext: The session context (cached or freshly loaded)
-        """
-        # Return cached context if available
+        """Load session context with caching optimization."""
         if self._cached_context is not None:
             return self._cached_context
 
-        # Load from store and cache it
-        context = self.store.load_context(self.business_id, self.session_id)
+        context = self.store.load_context(self.business_id, self.session_id, self.user_id)
         if context is None:
-            context = SessionContext(business_id=self.business_id, session_id=self.session_id, history=[])
+            context = SessionContext(
+                business_id=self.business_id, 
+                session_id=self.session_id, 
+                user_id=self.user_id,
+                history=[]
+            )
 
-        # Cache for subsequent calls
         self._cached_context = context
         return context
 
@@ -132,12 +129,6 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
         self.add_messages([message])
 
     def clear(self) -> None:
-        """
-        Clear all messages from the conversation history.
-        
-        Invalidates cache after clearing to ensure subsequent reads
-        reflect the empty state.
-        """
-        self.store.clear_context(self.business_id, self.session_id)
-        # Invalidate cache after clearing
+        """Clear all messages from the conversation history."""
+        self.store.clear_context(self.business_id, self.session_id, self.user_id)
         self._invalidate_cache()

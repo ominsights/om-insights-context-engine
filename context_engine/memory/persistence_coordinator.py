@@ -5,7 +5,7 @@ Persistence Coordinator for handling all post-turn data persistence.
 This module provides the PersistenceCoordinator class that orchestrates
 all WRITE operations after request processing completes.
 
-PIVOT ENHANCEMENT:
+ENHANCEMENT:
 - Added query cache population after full pipeline responses
 - Cache is populated asynchronously (fire-and-forget)
 - Enables Tier 1 cache hits for future similar queries
@@ -99,7 +99,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             self.compression_strategy = None
 
     @log_operation(component="PersistenceCoordinator")
-    async def persist_turn_async(self, *, business_id: str, session_id: str, user_query: str, ai_response: str,
+    async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
+                                 user_query: str, ai_response: str,
                                  langchain_memory: ConversationSummaryBufferMemory, mcp_context: MCPContext,
                                  session_context: Optional[SessionContext] = None) -> Dict[str, Any]:
         """
@@ -153,8 +154,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             # First persist session memory to get the turn count
             # Timeout prevents zombie threads if Redis/LLM hangs
             session_result = await asyncio.wait_for(
-                asyncio.to_thread(self._persist_session_memory, langchain_memory, business_id, session_id, user_query,
-                                  ai_response, session_context), timeout=20
+                asyncio.to_thread(self._persist_session_memory, langchain_memory, business_id, session_id, user_id,
+                                  user_query, ai_response, session_context), timeout=20
                 # 20s for session persistence (includes potential LLM summarization)
             )
 
@@ -193,8 +194,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             raise
 
     def _persist_session_memory(self, memory: ConversationSummaryBufferMemory, business_id: str, session_id: str,
-                                user_text: str, ai_text: str, context: Optional[SessionContext] = None) -> Dict[
-        str, Any]:
+                                user_id: Optional[str], user_text: str, ai_text: str, 
+                                context: Optional[SessionContext] = None) -> Dict[str, Any]:
         """
         Persist session memory with unified compression/rollup logic.
         
@@ -229,8 +230,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 
         # Step 2: Reload fresh context
         reload_start = time.time()
-        latest_context = self.session_memory_store.load_context(business_id, session_id) or SessionContext(
-            business_id=business_id, session_id=session_id, history=[], meta={})
+        latest_context = self.session_memory_store.load_context(business_id, session_id, user_id) or SessionContext(
+            business_id=business_id, session_id=session_id, user_id=user_id, history=[], meta={})
         latest_context.meta = dict(latest_context.meta or {})
         timings["redis_reload_ms"] = (time.time() - reload_start) * 1000
 
@@ -302,13 +303,13 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
         # Step 4: Update metadata
         meta_update_start = time.time()
         meta_patch = {"turn_count": turn_count, "total_turns": total_turns, "rolling_summary": str(updated_summary)}
-        self.session_memory_store.update_meta(business_id, session_id, meta_patch)
+        self.session_memory_store.update_meta(business_id, session_id, meta_patch, user_id)
         timings["redis_meta_update_ms"] = (time.time() - meta_update_start) * 1000
 
         # Trim history if rollup was applied
         if rollup_applied:
             trim_start = time.time()
-            self.session_memory_store.trim_history_keep_last(business_id, session_id, self.keep_last_messages)
+            self.session_memory_store.trim_history_keep_last(business_id, session_id, self.keep_last_messages, user_id)
             timings["redis_trim_history_ms"] = (time.time() - trim_start) * 1000
 
         return {"compression_applied": compression_applied, "rollup_applied": rollup_applied,

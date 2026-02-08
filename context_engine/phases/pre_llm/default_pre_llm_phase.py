@@ -115,9 +115,12 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
         # Both tasks run concurrently
         business_resources_task = self.parallel_loader.load_all(business_id=request.business_id,
                                                                 session_id=request.session_id, data_type=data_type)
-        session_memory_task = self.context_loader.load_session_context(business_id=request.business_id,
-                                                                       session_id=request.session_id,
-                                                                       data_type=data_type)
+        session_memory_task = self.context_loader.load_session_context(
+            business_id=request.business_id,
+            session_id=request.session_id,
+            user_id=request.user_id,
+            data_type=data_type
+        )
 
         results = await asyncio.gather(business_resources_task, session_memory_task, return_exceptions=True)
 
@@ -157,8 +160,12 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
         from langchain.memory import ConversationSummaryBufferMemory
         from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
 
-        history_adapter = LCMessageHistoryAdapter(store=self.context_loader.store, business_id=request.business_id,
-                                                  session_id=request.session_id)
+        history_adapter = LCMessageHistoryAdapter(
+            store=self.context_loader.store, 
+            business_id=request.business_id,
+            session_id=request.session_id,
+            user_id=request.user_id
+        )
         return ConversationSummaryBufferMemory(llm=self.context_loader.language_model, chat_memory=history_adapter,
                                                return_messages=True, max_token_limit=1600)
 

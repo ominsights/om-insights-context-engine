@@ -69,8 +69,14 @@ class ContextLoader(ContextLoaderProtocol):
         self.summary_store = summary_store
 
     @log_operation(component="ContextLoader")
-    async def load_session_context(self, *, business_id: str, session_id: str, data_type: str = "general") -> Tuple[
-        ConversationSummaryBufferMemory, Optional[SessionContext]]:
+    async def load_session_context(
+        self, 
+        *, 
+        business_id: str, 
+        session_id: str, 
+        user_id: Optional[str] = None,
+        data_type: str = "general"
+    ) -> Tuple[ConversationSummaryBufferMemory, Optional[SessionContext]]:
         """
         Load session context and build LangChain memory object (async).
         
@@ -119,11 +125,11 @@ class ContextLoader(ContextLoaderProtocol):
         """
         try:
             # Load context from store in thread pool to avoid blocking event loop
-            context = await asyncio.to_thread(self.store.load_context, business_id, session_id)
+            context = await asyncio.to_thread(self.store.load_context, business_id, session_id, user_id)
 
             # Check if Redis is empty but MongoDB might have data (TTL expiry case)
             if (context is None or not context.history) and self.summary_store:
-                context = await self._try_restore_from_mongodb(business_id, session_id, data_type, context)
+                context = await self._try_restore_from_mongodb(business_id, session_id, user_id, data_type, context)
 
             # Safely extract prior summary with multiple fallback levels
             prior_summary = ""
@@ -132,8 +138,13 @@ class ContextLoader(ContextLoaderProtocol):
                     prior_summary = context.meta.get("rolling_summary", "") or ""
 
             # Create history adapter with pre-loaded context
-            history_adapter = LCMessageHistoryAdapter(store=self.store, business_id=business_id, session_id=session_id,
-                initial_context=context)
+            history_adapter = LCMessageHistoryAdapter(
+                store=self.store, 
+                business_id=business_id, 
+                session_id=session_id,
+                user_id=user_id,
+                initial_context=context
+            )
 
             # Build LangChain memory object
             memory = ConversationSummaryBufferMemory(llm=self.language_model, chat_memory=history_adapter,
@@ -142,7 +153,8 @@ class ContextLoader(ContextLoaderProtocol):
             # Log restoration status
             was_restored = context.meta.get("restored_from_mongodb", False) if context and context.meta else False
             logger.debug(f"Session context loaded successfully for session {session_id}",
-                extra={"business_id": business_id, "session_id": session_id, "has_context": context is not None,
+                extra={"business_id": business_id, "user_id": user_id, "session_id": session_id, 
+                    "has_context": context is not None,
                     "summary_length": len(prior_summary),
                     "history_count": len(context.history) if context and context.history else 0,
                     "restored_from_mongodb": was_restored})
@@ -151,12 +163,19 @@ class ContextLoader(ContextLoaderProtocol):
 
         except Exception as e:
             logger.error(f"Failed to load session context for session {session_id}: {str(e)}",
-                extra={"business_id": business_id, "session_id": session_id, "error_type": type(e).__name__},
+                extra={"business_id": business_id, "user_id": user_id, "session_id": session_id, 
+                    "error_type": type(e).__name__},
                 exc_info=True)
             raise
 
-    async def _try_restore_from_mongodb(self, business_id: str, session_id: str, data_type: str,
-            existing_context: Optional[SessionContext]) -> Optional[SessionContext]:
+    async def _try_restore_from_mongodb(
+        self, 
+        business_id: str, 
+        session_id: str, 
+        user_id: Optional[str],
+        data_type: str,
+        existing_context: Optional[SessionContext]
+    ) -> Optional[SessionContext]:
         """
         Attempt to restore session context from MongoDB when Redis is empty.
         
@@ -193,19 +212,26 @@ class ContextLoader(ContextLoaderProtocol):
                     "summary_length": len(session_summary)})
 
             # Create restored context
-            restored_context = SessionContext(business_id=business_id, session_id=session_id, history=[],
-                # No message history, just the summary
-                meta={"turn_count": "0",  # Reset for compression logic (fresh segment)
-                    "total_turns": str(restored_turn_count),  # Continue cumulative count
-                    "rolling_summary": session_summary, "restored_from_mongodb": "True",
-                    # String for Redis compatibility
-                    "restored_at": datetime.utcnow().isoformat(), "restored_from_turn": str(restored_turn_count)})
+            restored_context = SessionContext(
+                business_id=business_id, 
+                session_id=session_id, 
+                user_id=user_id,
+                history=[],
+                meta={
+                    "turn_count": "0",
+                    "total_turns": str(restored_turn_count),
+                    "rolling_summary": session_summary, 
+                    "restored_from_mongodb": "True",
+                    "restored_at": datetime.utcnow().isoformat(), 
+                    "restored_from_turn": str(restored_turn_count)
+                }
+            )
 
             # Hydrate Redis so subsequent calls don't hit MongoDB again
             await asyncio.to_thread(self.store.save_context, restored_context)
 
             # Also update meta separately to ensure all fields are set
-            await asyncio.to_thread(self.store.update_meta, business_id, session_id, restored_context.meta)
+            await asyncio.to_thread(self.store.update_meta, business_id, session_id, restored_context.meta, user_id)
 
             logger.info(f"Session restored successfully from MongoDB",
                 extra={"business_id": business_id, "session_id": session_id,

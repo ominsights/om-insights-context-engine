@@ -105,6 +105,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
                 self.persistence_coordinator.persist_turn_async(
                     business_id=request.business_id,
                     session_id=request.session_id,
+                    user_id=request.user_id,
                     user_query=request.query,
                     ai_response=llm_result.response_text,
                     langchain_memory=pre_llm_result.langchain_memory,
