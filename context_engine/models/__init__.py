@@ -33,6 +33,9 @@ from context_engine.models.context_loading import ParallelLoadResult
 # Business Context
 from context_engine.models.business_context import BusinessContext
 
+# Phase Results
+from context_engine.models.phase_results import PreLLMResult, LLMResult
+
 __all__ = [
     "CachedResponse",
     "SemanticCacheEntry",
@@ -43,5 +46,8 @@ __all__ = [
     "OptimizedContext",
     "ParallelLoadResult",
     "MetricsSnapshot",
-    "BusinessContext"
+    "BusinessContext",
+    # Phase results
+    "PreLLMResult",
+    "LLMResult",
 ]

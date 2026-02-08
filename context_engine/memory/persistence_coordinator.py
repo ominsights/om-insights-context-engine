@@ -18,6 +18,7 @@ from langchain.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
+from context_engine.core.interfaces import PersistenceCoordinatorProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.intelligent_compressor import IntelligentMemoryCompressor
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
@@ -28,7 +29,7 @@ from shared_layer.logging import StructuredLogger, log_operation
 logger = StructuredLogger.get_logger("context-engine")
 
 
-class PersistenceCoordinator:
+class PersistenceCoordinator(PersistenceCoordinatorProtocol):
     """
     Coordinates all persistence operations after turn completion.
     

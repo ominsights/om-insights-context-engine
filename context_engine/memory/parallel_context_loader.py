@@ -5,6 +5,7 @@ Parallel context loader for concurrent data fetching.
 import asyncio
 from typing import Optional, Dict, List, Any
 
+from context_engine.core.interfaces import ParallelLoaderProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.models.context_loading import ParallelLoadResult
 from context_engine.resources.resource_loader import ResourceLoader
@@ -13,7 +14,7 @@ from shared_layer.logging import StructuredLogger
 logger = StructuredLogger.get_logger("parallel-loader")
 
 
-class ParallelContextLoader:
+class ParallelContextLoader(ParallelLoaderProtocol):
     """
     Loads multiple context sources in parallel to reduce latency.
 

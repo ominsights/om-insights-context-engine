@@ -32,6 +32,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, List
 
+from context_engine.core.interfaces import TelemetryProtocol
 from context_engine.metrics.performance_metrics import PerformanceMetrics
 from shared_layer.logging import StructuredLogger, LogContext
 
@@ -225,7 +226,7 @@ class RequestTracker:
         # Metrics removed - use structured logs + CloudWatch/Prometheus instead
 
 
-class TelemetryCoordinator:
+class TelemetryCoordinator(TelemetryProtocol):
     """
     Centralized coordinator for all observability concerns.
     

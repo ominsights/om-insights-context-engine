@@ -20,6 +20,7 @@ from typing import Optional, List, Any
 
 from context_engine.client.mcp.interfaces.interfaces import (ToolLoader, ToolSelector, ToolExecutor, PostProcessor,
                                                              Tracer, MCPTransport, LLMClient)
+from context_engine.core.interfaces import ToolExecutorProtocol
 from context_engine.models.business_context import BusinessContext
 from shared_layer.logging import log_operation, StructuredLogger
 from .models import ToolStageResult
@@ -27,7 +28,7 @@ from .models import ToolStageResult
 logger = StructuredLogger.get_logger("mcp-client")
 
 
-class MCPClient:
+class MCPClient(ToolExecutorProtocol):
     """
     MCP client for tool discovery, selection, and execution.
     

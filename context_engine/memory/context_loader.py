@@ -18,6 +18,7 @@ from typing import Tuple, Optional
 from langchain.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 
+from context_engine.core.interfaces import ContextLoaderProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
@@ -27,7 +28,7 @@ from shared_layer.logging import StructuredLogger, log_operation
 logger = StructuredLogger.get_logger("context-engine")
 
 
-class ContextLoader:
+class ContextLoader(ContextLoaderProtocol):
     """
     Loads all context needed for request processing.
     

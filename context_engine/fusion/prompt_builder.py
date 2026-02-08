@@ -3,6 +3,7 @@ from typing import List, Optional
 
 from langchain_core.messages import BaseMessage, HumanMessage
 
+from context_engine.core.interfaces import PromptBuilderProtocol
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.models.mcp_context import MCPContext
@@ -11,7 +12,7 @@ from shared_layer.logging import log_operation, StructuredLogger
 logger = StructuredLogger.get_logger("prompt-builder")
 
 
-class PromptBuilder:
+class PromptBuilder(PromptBuilderProtocol):
     """
     Builds final chat messages for LLM invocation from context and tool results.
     

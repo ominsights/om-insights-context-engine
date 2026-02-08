@@ -434,11 +434,21 @@ mongo:
 ```
 om-insights-context-engine/
 ├── context_engine/
-│   ├── app.py                          # FastAPI application
-│   ├── handler.py                      # AWS Lambda handler
+│   ├── app.py                          # FastAPI application (lean, uses routers)
+│   ├── handler.py                      # Request handler (bridges API to service)
+│   │
+│   ├── core/                           # Interfaces and contracts
+│   │   ├── __init__.py
+│   │   └── interfaces.py               # Protocol classes (pluggable components)
+│   │
+│   ├── api/                            # API layer (router-based)
+│   │   ├── __init__.py
+│   │   └── routers/
+│   │       ├── query.py                # /v1/context-engine, /v1/metrics
+│   │       └── health.py               # /health, /version
 │   │
 │   ├── service/
-│   │   └── context_engine_service.py   # Main orchestration (PRE/LLM/POST)
+│   │   └── context_engine_service.py   # Lean orchestrator (PRE/LLM/POST)
 │   │
 │   ├── memory/
 │   │   ├── session_memory/             # Redis session storage
@@ -469,6 +479,10 @@ om-insights-context-engine/
 │   ├── config/
 │   │   └── context_engine_config.yaml  # Main configuration
 │   │
+│   ├── di/                             # Dependency injection
+│   │   ├── container_manager.py
+│   │   └── context_engine_container.py
+│   │
 │   └── observability/                  # Telemetry & logging
 │
 ├── shared_layer/                       # Shared utilities
@@ -482,13 +496,44 @@ om-insights-context-engine/
 
 | File | Purpose |
 |------|---------|
-| `service/context_engine_service.py` | **Start here** - Main orchestration of all 3 phases |
+| `service/context_engine_service.py` | **Start here** - Lean orchestrator of all 3 phases |
+| `core/interfaces.py` | Protocol classes - defines pluggable contracts |
+| `api/routers/query.py` | API endpoints - easy to add new endpoints |
 | `memory/persistence_coordinator.py` | POST-LLM persistence logic |
 | `memory/context_loader.py` | PRE-LLM session loading |
-| `memory/intelligent_compressor.py` | How compression works |
 | `fusion/prompt_builder.py` | How prompts are assembled |
 | `client/mcp/client.py` | How tools are executed |
 | `config/context_engine_config.yaml` | All configuration |
+
+---
+
+## Extensibility
+
+The Context Engine is designed to be **pluggable** and **lean**:
+
+**Protocol Interfaces** (`core/interfaces.py`):
+- `ContextLoaderProtocol` - Swap session loading implementation
+- `ToolExecutorProtocol` - Swap tool execution implementation
+- `PromptBuilderProtocol` - Swap prompt building implementation
+- `PersistenceCoordinatorProtocol` - Swap persistence implementation
+
+**Router-based API** (`api/routers/`):
+- Add new endpoints without touching existing ones
+- Each router is independent and testable
+
+**Future Agent Integration**:
+```python
+# In your agent repo, import and use Context Engine
+from context_engine import ContextEngineService
+from context_engine.core.interfaces import ContextLoaderProtocol
+
+# Use default implementation
+engine = container.context_engine_service()
+response = await engine.process_request(request)
+
+# Or inject custom implementations
+custom_loader: ContextLoaderProtocol = MyCustomLoader()
+```
 
 ---
 
