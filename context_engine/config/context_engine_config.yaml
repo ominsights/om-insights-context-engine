@@ -3,7 +3,7 @@
 # Environment variables can override these values.
 
 # Legacy MCP server URL (deprecated, use mcp.servers instead)
-mcp_server_url: "http://127.0.0.1:8000/sse"
+mcp_server_url: "http://127.0.0.1:8001/sse"
 
 # LLM Configuration (shared across all components)
 # This is the single source of truth for LLM settings
@@ -80,8 +80,8 @@ mcp:
   # MCP Server Configuration (required)
   servers:
     default:
-      # Server URL (required)
-      url: "http://localhost:8000/sse"
+      # Server URL (required) - MCP Server runs on port 8001
+      url: "http://localhost:8001/sse"
       # Transport protocol (default: sse)
       transport: "sse"
   
