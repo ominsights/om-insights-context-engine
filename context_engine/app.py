@@ -12,7 +12,7 @@ from context_engine.api.routers import query_router, health_router
 from context_engine.di.container_manager import ContainerManager
 from context_engine.exceptions import register_context_engine_errors
 from shared_layer.exceptions import register_exception_handlers
-from shared_layer.logging import StructuredLogger, LoggingMiddleware
+from shared_layer.logging import StructuredLogger, LoggingMiddleware, DevLoggingMiddleware
 
 logger = StructuredLogger.get_logger("context-engine")
 
@@ -50,6 +50,11 @@ async def add_trace_id(request: FastAPIRequest, call_next):
 
 # Logging middleware
 app.add_middleware(LoggingMiddleware, service="context-engine")
+
+# Dev request/response logging (local only — logs full bodies)
+import os as _os
+if _os.getenv("ENVIRONMENT", "local") != "production":
+    app.add_middleware(DevLoggingMiddleware, service_name="context-engine")
 
 # Include routers
 app.include_router(query_router)
