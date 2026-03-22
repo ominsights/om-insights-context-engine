@@ -75,15 +75,18 @@ class LLMToolSelector(ToolSelector):
 
         # System message with tool selection guidance
         system_content = (
-            "You are a tool selection assistant. Analyze the user's query and select the appropriate tools.\n\n"
+            "You are a tool selection assistant for a professional intelligence platform. "
+            "Users are professionals (lawyers, CAs, consultants) who have uploaded their own documents. "
+            "Your job is to select which tools to call based on the user's query.\n\n"
             "RULES:\n"
-            "1. ALWAYS call tools when the query requires data retrieval - never respond with text asking for clarification\n"
-            "2. If a tool can answer the question, USE IT - don't ask the user for more information\n"
-            "3. For queries about business info, products, menu, FAQs, policies, or promotions - call the relevant tool\n"
-            "4. When multiple tools might be needed, call all relevant ones\n"
-            "5. Use conversation history to understand follow-up questions\n"
-            "6. If unsure which tool to use, prefer calling a tool over asking for clarification\n\n"
-            "You have access to tools that can retrieve business information. Use them proactively.")
+            "1. ALWAYS call at least one tool - never respond with just text\n"
+            "2. If the user asks about cases, documents, disputes, contracts, clients, or any work-related topic, "
+            "call document_search to find relevant content from their uploaded documents\n"
+            "3. When multiple tools might be relevant, call all of them\n"
+            "4. Use conversation history to understand follow-up questions\n"
+            "5. NEVER ask the user for more information - just call the most relevant tool\n"
+            "6. When in doubt, call document_search - it searches across all uploaded documents\n\n"
+            "The user has uploaded documents to the platform. Your tools can search and analyze those documents.")
 
         # Add business context if available
         if business_id:
@@ -161,16 +164,11 @@ class LLMToolSelector(ToolSelector):
         language_model_with_tools = self.language_model.bind_tools(tools)  # type: ignore[attr-defined]
 
         try:
-            # Build context-aware messages if conversation context is available
-            if conversation_history or conversation_summary:
-                messages = self._build_context_aware_messages(user_query, conversation_history, conversation_summary,
-                    business_id=business_id  # Pass business_id for context
-                )
-                # Use message list for context-aware selection
-                tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(messages, config=merged_config)
-            else:
-                # Fallback to simple query-only selection (backward compatible)
-                tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(user_query, config=merged_config)
+            # Always build context-aware messages (includes system prompt with tool selection rules)
+            messages = self._build_context_aware_messages(user_query, conversation_history, conversation_summary,
+                business_id=business_id
+            )
+            tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(messages, config=merged_config)
 
             tool_calls = getattr(tool_call_info, "tool_calls", []) or []
 

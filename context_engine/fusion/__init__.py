@@ -9,11 +9,13 @@ constructs a coherent final prompt using weighted logic, and reranks chunks if n
 from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembler
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.prompt_builder import PromptBuilder
+from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.smart_context_manager import SmartContextManager
 
 __all__ = [
     "DefaultMCPContextAssembler",
     "DefaultMessageBuilder",
     "PromptBuilder",
+    "PromptComposer",
     "SmartContextManager",
 ]

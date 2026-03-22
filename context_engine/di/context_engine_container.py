@@ -43,6 +43,7 @@ from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembler
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.prompt_builder import PromptBuilder
+from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.smart_context_manager import SmartContextManager
 # Context components
 from context_engine.memory.context_loader import ContextLoader
@@ -130,8 +131,10 @@ class ContextEngineContainer(CoreInfraContainer):
     # CONTEXT COMPONENTS
     # ═══════════════════════════════════════════════════════════════════════════
 
+    prompt_composer = providers.Singleton(PromptComposer.from_yaml)
+
     message_builder = providers.Singleton(DefaultMessageBuilder,
-                                          domain_instructions=CoreInfraContainer.config.domain.instructions)
+                                          prompt_composer=prompt_composer)
 
     smart_context_manager = providers.Singleton(SmartContextManager, reranker=None,
         # Can inject a reranker implementation later

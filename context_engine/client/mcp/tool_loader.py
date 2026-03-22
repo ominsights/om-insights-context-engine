@@ -75,10 +75,31 @@ class MCPToolLoader(ToolLoader):
             return {"tools": []}
         return {"tools": []}
 
+    def _compose_rich_description(self, tool_def: Dict[str, Any]) -> str:
+        """
+        Compose a rich tool description from all available guidance fields.
+        
+        The LLM tool selector sees this description when deciding which tools to call.
+        Richer descriptions = better tool selection accuracy.
+        """
+        parts = [tool_def.get("description", "")]
+
+        if tool_def.get("selection_hint"):
+            parts.append(f"When to use: {tool_def['selection_hint']}")
+
+        if tool_def.get("usage_examples"):
+            examples = "; ".join(tool_def["usage_examples"][:4])
+            parts.append(f"Example queries: {examples}")
+
+        if tool_def.get("similar_tools_note"):
+            parts.append(f"Note: {tool_def['similar_tools_note']}")
+
+        return "\n".join(parts)
+
     def _build_tool_wrapper(self, tool_def: Dict[str, Any], session) -> BaseTool:
         """Build a LangChain tool that calls execute_tool gateway."""
         tool_name = tool_def["name"]
-        description = tool_def.get("description", "")
+        description = self._compose_rich_description(tool_def)
         input_schema = tool_def.get("input_schema", {})
 
         args_model = self._build_args_model(tool_name, input_schema)

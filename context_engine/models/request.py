@@ -115,7 +115,7 @@ class Request(BaseModel):
         default_factory=dict, 
         description="Optional dictionary of user preferences"
     )
-    response_mode: Optional[Literal["auto", "summary", "tabular", "chart", "raw_json"]] = Field(
+    response_mode: Optional[Literal["auto", "summary", "tabular", "detailed", "raw_json"]] = Field(
         "auto", 
         description="Desired format for the response"
     )
