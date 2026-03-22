@@ -1,15 +1,54 @@
 # context_engine/api/routers/health.py
 """Health and version endpoints."""
 
+import os
+
 from fastapi import APIRouter
+
+from shared_layer.logging import StructuredLogger
+
+logger = StructuredLogger.get_logger("context-engine")
 
 router = APIRouter(tags=["health"])
 
 
 @router.get("/health")
 def health_check():
-    """Health check endpoint."""
-    return {"status": "ok"}
+    """Deep health check — verifies MongoDB and Redis connectivity."""
+    checks = {"status": "healthy", "service": "context-engine"}
+
+    # Check MongoDB
+    try:
+        from context_engine.di.container_manager import ContainerManager
+        container = ContainerManager.get_container()
+        mongo_adapter = container.core.mongo_adapter()
+        mongo_adapter.client.admin.command("ping")
+        checks["mongodb"] = "connected"
+    except Exception as e:
+        checks["status"] = "unhealthy"
+        checks["mongodb"] = f"error: {str(e)[:100]}"
+        logger.error("Health check: MongoDB failed", error=str(e))
+
+    # Check Redis
+    try:
+        redis_url = os.getenv("REDIS_URL", "")
+        if redis_url:
+            import redis
+            r = redis.from_url(redis_url, socket_connect_timeout=3, socket_timeout=3)
+            r.ping()
+            checks["redis"] = "connected"
+        else:
+            checks["redis"] = "not_configured"
+    except Exception as e:
+        checks["status"] = "unhealthy"
+        checks["redis"] = f"error: {str(e)[:100]}"
+        logger.error("Health check: Redis failed", error=str(e))
+
+    if checks["status"] == "unhealthy":
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=503, content=checks)
+
+    return checks
 
 
 @router.get("/version")

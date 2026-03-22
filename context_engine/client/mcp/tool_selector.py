@@ -1,4 +1,5 @@
 # context_engine/client/mcp/tool_selector.py
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -7,6 +8,9 @@ from langchain_core.tools import BaseTool
 
 from context_engine.client.mcp.interfaces.interfaces import ToolSelector
 from shared_layer.logging import StructuredLogger
+
+# Timeout for tool selection LLM call (seconds)
+TOOL_SELECTION_TIMEOUT = 30.0
 
 
 class LLMToolSelector(ToolSelector):
@@ -168,7 +172,10 @@ class LLMToolSelector(ToolSelector):
             messages = self._build_context_aware_messages(user_query, conversation_history, conversation_summary,
                 business_id=business_id
             )
-            tool_call_info: BaseMessage = await language_model_with_tools.ainvoke(messages, config=merged_config)
+            tool_call_info: BaseMessage = await asyncio.wait_for(
+                language_model_with_tools.ainvoke(messages, config=merged_config),
+                timeout=TOOL_SELECTION_TIMEOUT
+            )
 
             tool_calls = getattr(tool_call_info, "tool_calls", []) or []
 
@@ -178,6 +185,10 @@ class LLMToolSelector(ToolSelector):
                 "response_content": str(tool_call_info.content)[:200] if tool_call_info else None})
 
             return {"selection_message": tool_call_info, "tool_calls": tool_calls, }
+        except asyncio.TimeoutError:
+            logger.error(f"Tool selection timed out after {TOOL_SELECTION_TIMEOUT}s",
+                         extra={"query": user_query, "business_id": business_id})
+            return {"selection_message": None, "tool_calls": [], "debug_error": f"Tool selection timed out after {TOOL_SELECTION_TIMEOUT}s", }
         except Exception as error:
             logger.error(f"Tool selection failed: {error}",
                          extra={"query": user_query, "error_type": type(error).__name__})
