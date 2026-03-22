@@ -62,17 +62,37 @@ class MCPToolLoader(ToolLoader):
         return tools
 
     def _extract_tool_data(self, result: Any) -> Dict[str, Any]:
-        """Extract tool data from MCP response."""
+        """Extract tool data from MCP response with robust error handling."""
         if isinstance(result, dict):
             return result
+
         if hasattr(result, "content"):
             content = result.content
             if isinstance(content, list) and content:
                 first = content[0]
                 if hasattr(first, "text"):
-                    import json
-                    return json.loads(first.text)
+                    text = first.text
+                    if not text or not text.strip():
+                        logger.error("MCP response has empty text field",
+                                     extra={"content_type": type(first).__name__,
+                                            "content_attrs": dir(first)})
+                        return {"tools": []}
+                    try:
+                        import json
+                        return json.loads(text)
+                    except json.JSONDecodeError as e:
+                        logger.error(f"Failed to parse MCP response JSON: {e}",
+                                     extra={"text_preview": text[:200], "error": str(e)})
+                        return {"tools": []}
+                # Some MCP responses may use different content structures
+                logger.warning("MCP response content item has no 'text' attribute",
+                               extra={"content_type": type(first).__name__})
+            elif isinstance(content, list) and not content:
+                logger.warning("MCP response has empty content list")
             return {"tools": []}
+
+        logger.warning("Unexpected MCP response type",
+                       extra={"type": type(result).__name__})
         return {"tools": []}
 
     def _compose_rich_description(self, tool_def: Dict[str, Any]) -> str:
