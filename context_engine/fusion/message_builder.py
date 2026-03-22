@@ -72,8 +72,15 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
         """
         Assemble the final message sequence for LLM invocation.
 
-        Injects a tool-result framing SystemMessage before tool results
-        so the LLM knows how to interpret the raw JSON.
+        Message order:
+          [SystemMessage(s)]  — system prefix + optional summary + optional tool frame
+          [chat history]
+          [HumanMessage]      — current user turn
+          [AIMessage]         — tool_selection_message (has tool_calls)
+          [ToolMessage(s)]    — must IMMEDIATELY follow AIMessage (OpenAI contract)
+
+        The tool-result framing text (Layer 7) is placed in the system prefix
+        area so it never breaks the AIMessage → ToolMessage adjacency rule.
         """
         messages: list[BaseMessage] = []
         messages += system_prefix
@@ -83,17 +90,36 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
                 SystemMessage(content=f"Conversation Summary: {summary_memory}")
             )
 
-        messages += chat_history
-        messages.append(current_user_turn)
-
-        if tool_selection_message:
-            messages.append(tool_selection_message)
-
-        # Layer 7: inject tool result frame before tool messages
+        # Layer 7: tool result frame goes in system area, NOT between AI+Tool messages
         if tool_result_messages:
             frame = self._composer.get_tool_result_frame()
             if frame:
                 messages.append(SystemMessage(content=frame))
+
+        messages += chat_history
+        messages.append(current_user_turn)
+
+        # Ensure AIMessage → ToolMessage adjacency (OpenAI contract).
+        # If SmartContextManager dropped some ToolMessages, only keep
+        # tool_calls that still have a matching ToolMessage response.
+        if tool_selection_message and tool_result_messages:
+            result_ids = {
+                getattr(msg, "tool_call_id", None)
+                for msg in tool_result_messages
+            }
+            tool_calls = getattr(tool_selection_message, "tool_calls", None)
+            if tool_calls:
+                matched = [tc for tc in tool_calls if tc.get("id") in result_ids]
+                if len(matched) < len(tool_calls):
+                    # Rebuild AIMessage with only the matched tool_calls
+                    tool_selection_message = tool_selection_message.copy()
+                    tool_selection_message.tool_calls = matched
+
+            messages.append(tool_selection_message)
             messages += tool_result_messages
+        elif tool_selection_message and not tool_result_messages:
+            # No tool results — drop the AIMessage with tool_calls entirely
+            # to avoid the "must be followed by tool messages" error
+            pass
 
         return messages
