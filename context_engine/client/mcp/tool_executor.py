@@ -91,6 +91,12 @@ class ToolInvoker(ToolExecutor):
             except Exception as e:
                 logger.error(f"Tool execution failed for {tool_name}: {e}",
                     extra={"business_id": business_id, "tool_name": tool_name})
-                raise
+                # Return error as ToolMessage so LLM can respond gracefully
+                # instead of crashing the entire pipeline
+                results.append(ToolMessage(
+                    content=f"Tool '{tool_name}' failed: {str(e)}",
+                    tool_call_id=tool_call["id"],
+                    name=tool_name
+                ))
 
         return results

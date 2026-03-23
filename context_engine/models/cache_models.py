@@ -49,17 +49,6 @@ class ToolCacheEntry(BaseModel):
     hit_count: int = 0
 
 
-class RequestTiming(BaseModel):
-    """Timing breakdown for a request."""
-    total_time: float = 0.0
-    cache_check_time: float = 0.0
-    memory_load_time: float = 0.0
-    tool_execution_time: float = 0.0
-    context_optimization_time: float = 0.0
-    llm_time: float = 0.0
-    persistence_time: float = 0.0
-
-
 class CacheStatisticsSnapshot(BaseModel):
     """Cache performance statistics snapshot."""
     model_config = ConfigDict(
@@ -110,20 +99,3 @@ class OptimizedContext(BaseModel):
     selected_resources: List[Any] = Field(default_factory=list)
     total_tokens: int
     ranking_scores: Dict[str, float] = Field(default_factory=dict)
-
-
-class MetricsSnapshot(BaseModel):
-    """Snapshot of performance metrics."""
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat()}
-    )
-    
-    total_requests: int = 0
-    cache_hit_rate: float = 0.0
-    avg_response_time: float = 0.0
-    p95_response_time: float = 0.0
-    p99_response_time: float = 0.0
-    stage_timings: Dict[str, float] = Field(default_factory=dict)
-    token_savings: int = 0
-    compression_ratio: float = 0.0
-    timestamp: datetime = Field(default_factory=datetime.utcnow)

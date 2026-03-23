@@ -1,93 +1,125 @@
-# context_engine/client/mcp/message_builder.py
-from typing import List, Optional, Dict
+# context_engine/fusion/message_builder.py
+"""
+Message Builder - Constructs system messages and assembles final prompt sequence.
+
+Uses PromptComposer for layered, YAML-driven system prompts.
+Implements MessageBuilderProtocol from core/interfaces.py.
+"""
+
+from typing import List, Optional
 
 from langchain_core.messages import BaseMessage, SystemMessage
 
-from context_engine.fusion.interfaces.interfaces import MessageBuilder
+from context_engine.core.interfaces import MessageBuilderProtocol
+from context_engine.fusion.prompt_composer import PromptComposer
 
 
-class DefaultMessageBuilder(MessageBuilder):
-    def __init__(self, domain_instructions: Optional[Dict[str, str]] = None):
-        """
-        Initialize message builder.
-        
-        Args:
-            domain_instructions: Domain-specific instructions from config
-        """
-        self.domain_instructions = domain_instructions or {}
+class DefaultMessageBuilder(MessageBuilderProtocol):
+    """
+    Message builder powered by PromptComposer.
+
+    Composes a rich, domain-aware system prompt from YAML templates,
+    then assembles the full message sequence for LLM invocation.
+    """
+
+    def __init__(self, prompt_composer: PromptComposer) -> None:
+        self._composer = prompt_composer
 
     def build_system_prefix(self, mcp_context) -> List[BaseMessage]:
-        domain = getattr(mcp_context.request, 'domain', 'all')
+        domain = getattr(mcp_context.request, "domain", "all") or "all"
+        response_mode = getattr(mcp_context.request, "response_mode", "auto") or "auto"
 
-        # Base prompt
-        base = "You are OmniInsights AI."
-
-        # Add domain-specific instructions from config
-        domain_instruction = self.domain_instructions.get(domain, "")
-        if domain_instruction:
-            base = f"{base} {domain_instruction}"
-
-        # Collect resources and business context
-        resource_chunks = []
+        # Extract business description from resources
         business_description = ""
+        resource_chunks: list[str] = []
 
-        for resource in (mcp_context.resources or []):
-            resource_name = resource.get("name", "resource")
-            resource_content = resource.get("content", "")
+        for resource in mcp_context.resources or []:
+            name = resource.get("name", "resource")
+            content = resource.get("content", "")
+            if name == "business_description" and content:
+                business_description = content
+            elif content:
+                resource_chunks.append(f"[{name}]: {content}")
 
-            # Check for business description (from registration)
-            if resource_name == "business_description" and resource_content:
-                business_description = resource_content
-            elif resource_content:
-                resource_chunks.append(f"[{resource_name}]: {resource_content}")
+        for key, value in (mcp_context.memory or {}).items():
+            if value:
+                resource_chunks.append(
+                    f"[{key.replace('_', ' ').title()}]: {value}"
+                )
 
-        for memory_key, memory_value in (mcp_context.memory or {}).items():
-            if memory_value:
-                resource_chunks.append(f"[{memory_key.replace('_', ' ').title()}]: {memory_value}")
+        # Compose layered system prompt
+        system_prompt = self._composer.compose(
+            domain=domain,
+            response_mode=response_mode,
+            business_description=business_description,
+        )
 
-        # Build final system prompt
-        parts = [base]
-
-        if business_description:
-            parts.append(f"Business context: {business_description}")
-
-        parts.append("Use the following reference materials to answer precisely.")
-
+        # Append resource chunks if any
         if resource_chunks:
-            parts.append("\n".join(resource_chunks))
+            system_prompt += "\n\nREFERENCE MATERIALS:\n" + "\n".join(resource_chunks)
 
-        system_prompt = "\n".join(parts)
         return [SystemMessage(content=system_prompt)]
 
-    def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
-                       current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-                       tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
+    def assemble_final(
+        self,
+        system_prefix: List[BaseMessage],
+        chat_history: List[BaseMessage],
+        current_user_turn: BaseMessage,
+        tool_selection_message: Optional[BaseMessage],
+        tool_result_messages: List[BaseMessage],
+        summary_memory: str,
+    ) -> List[BaseMessage]:
         """
         Assemble the final message sequence for LLM invocation.
-        
-        Args:
-            system_prefix: System messages with instructions and context
-            chat_history: Previous conversation messages
-            current_user_turn: Current user query message
-            tool_selection_message: Optional tool selection reasoning
-            tool_result_messages: Tool execution results
-            summary_memory: Rolling summary of older conversation (string)
-            
-        Returns:
-            Complete ordered message list ready for LLM
+
+        Message order:
+          [SystemMessage(s)]  — system prefix + optional summary + optional tool frame
+          [chat history]
+          [HumanMessage]      — current user turn
+          [AIMessage]         — tool_selection_message (has tool_calls)
+          [ToolMessage(s)]    — must IMMEDIATELY follow AIMessage (OpenAI contract)
+
+        The tool-result framing text (Layer 7) is placed in the system prefix
+        area so it never breaks the AIMessage → ToolMessage adjacency rule.
         """
-        messages = []
+        messages: list[BaseMessage] = []
         messages += system_prefix
 
-        # Add summary memory as a system message if present (FIX: was adding string directly)
         if summary_memory:
-            messages.append(SystemMessage(content=f"Conversation Summary: {summary_memory}"))
+            messages.append(
+                SystemMessage(content=f"Conversation Summary: {summary_memory}")
+            )
+
+        # Layer 7: tool result frame goes in system area, NOT between AI+Tool messages
+        if tool_result_messages:
+            frame = self._composer.get_tool_result_frame()
+            if frame:
+                messages.append(SystemMessage(content=frame))
 
         messages += chat_history
-        messages += [current_user_turn]
+        messages.append(current_user_turn)
 
-        if tool_selection_message:
-            messages += [tool_selection_message]
+        # Ensure AIMessage → ToolMessage adjacency (OpenAI contract).
+        # If SmartContextManager dropped some ToolMessages, only keep
+        # tool_calls that still have a matching ToolMessage response.
+        if tool_selection_message and tool_result_messages:
+            result_ids = {
+                getattr(msg, "tool_call_id", None)
+                for msg in tool_result_messages
+            }
+            tool_calls = getattr(tool_selection_message, "tool_calls", None)
+            if tool_calls:
+                matched = [tc for tc in tool_calls if tc.get("id") in result_ids]
+                if len(matched) < len(tool_calls):
+                    # Rebuild AIMessage with only the matched tool_calls
+                    tool_selection_message = tool_selection_message.copy()
+                    tool_selection_message.tool_calls = matched
 
-        messages += tool_result_messages
+            messages.append(tool_selection_message)
+            messages += tool_result_messages
+        elif tool_selection_message and not tool_result_messages:
+            # No tool results — drop the AIMessage with tool_calls entirely
+            # to avoid the "must be followed by tool messages" error
+            pass
+
         return messages

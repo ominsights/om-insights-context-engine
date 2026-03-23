@@ -1,0 +1,187 @@
+# context_engine/core/interfaces.py
+"""
+Core Protocol Interfaces for Context Engine Pipeline.
+
+These define contracts for the MAIN PIPELINE components:
+- Context loading (session memory, business resources)
+- Prompt building (message assembly, context optimization)
+- Persistence (session memory, business summaries)
+- Observability (telemetry, tracing)
+
+For PHASE protocols (PreLLM, LLM, PostLLM), see core/phases.py
+
+For MCP-SPECIFIC protocols (tool loading, selection, execution),
+see client/mcp/interfaces/interfaces.py - those are internal to
+the MCP client and not part of the main pipeline contract.
+
+Architecture:
+┌─────────────────────────────────────────────────────────────────────┐
+│  core/interfaces.py (THIS FILE)                                     │
+│  Main pipeline contracts - used by phases and DI container          │
+│  ├── ContextLoaderProtocol, ParallelLoaderProtocol                  │
+│  ├── PromptBuilderProtocol, MessageBuilderProtocol                  │
+│  ├── PersistenceCoordinatorProtocol, MemoryCompressionProtocol      │
+│  ├── ToolExecutorProtocol (high-level, used by PreLLMPhase)         │
+│  └── TelemetryProtocol, TracerProtocol, PostProcessorProtocol       │
+├─────────────────────────────────────────────────────────────────────┤
+│  client/mcp/interfaces/interfaces.py                                │
+│  MCP client internal contracts - used only within MCP client        │
+│  ├── ToolLoader, ToolSelector, ToolExecutor (MCP-specific)          │
+│  ├── MCPTransport, LLMClient                                        │
+│  └── PostProcessor, Tracer (MCP tool processing)                    │
+└─────────────────────────────────────────────────────────────────────┘
+"""
+
+from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable
+
+from langchain_core.messages import BaseMessage
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# CONTEXT LOADING PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class ContextLoaderProtocol(Protocol):
+    """Loads session context from storage."""
+
+    # Expose store for fallback memory creation
+    store: Any
+    language_model: Any
+
+    async def load_session_context(
+        self, 
+        *, 
+        business_id: str, 
+        session_id: str, 
+        user_id: Optional[str] = None,
+        data_type: str = "general"
+    ) -> Tuple[Any, Optional[Any]]:
+        """Load session memory and context."""
+        ...
+
+
+@runtime_checkable
+class ParallelLoaderProtocol(Protocol):
+    """Loads business resources in parallel."""
+
+    async def load_all(self, *, business_id: str, session_id: str, data_type: str) -> Any:
+        """Load all business resources."""
+        ...
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TOOL EXECUTION PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class ToolExecutorProtocol(Protocol):
+    """Executes MCP tools based on context."""
+
+    async def run_tools_async(self, mcp_context: Any) -> Any:
+        """Execute tools and return results."""
+        ...
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# PROMPT BUILDING PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class MessageBuilderProtocol(Protocol):
+    """Builds system messages and assembles final prompt sequence."""
+
+    def build_system_prefix(self, mcp_context: Any) -> List[BaseMessage]:
+        """Build system prefix messages with instructions and context."""
+        ...
+
+    def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
+                       current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
+                       tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
+        """Assemble final message sequence for LLM invocation."""
+        ...
+
+
+@runtime_checkable
+class PromptBuilderProtocol(Protocol):
+    """Builds prompts for LLM invocation."""
+
+    async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
+                         selection_message: Optional[Any] = None, tool_result_messages: List[BaseMessage],
+                         summary_memory: str, ) -> List[BaseMessage]:
+        """Build final prompt messages."""
+        ...
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# PERSISTENCE PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class PersistenceCoordinatorProtocol(Protocol):
+    """Coordinates persistence of session and business data."""
+
+    async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
+                                 user_query: str, ai_response: str,
+                                 langchain_memory: Any, mcp_context: Any, session_context: Optional[Any] = None, ) -> \
+    Dict[str, Any]:
+        """Persist turn data to storage."""
+        ...
+
+
+@runtime_checkable
+class MemoryCompressionProtocol(Protocol):
+    """Compresses conversation history to fit token budgets."""
+
+    def compress_and_rollup(self, *, messages: List[BaseMessage], prior_summary: str, keep_recent: int,
+                            max_token_limit: int) -> Dict[str, Any]:
+        """
+        Compress older messages and generate updated summary.
+        
+        Returns:
+            Dict with keys: summary, retained_messages, compression_applied, rollup_applied
+        """
+        ...
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# OBSERVABILITY PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class TelemetryProtocol(Protocol):
+    """Telemetry and observability."""
+
+    def track_request(self, request: Any, trace_id: Optional[str] = None) -> Any:
+        """Track request lifecycle."""
+        ...
+
+
+@runtime_checkable
+class TracerProtocol(Protocol):
+    """Tracing for tool execution and LLM calls."""
+
+    def start(self, name: str, **kwargs) -> Any:
+        """Start a trace span."""
+        ...
+
+    def update(self, **kwargs) -> None:
+        """Update current trace with data."""
+        ...
+
+    def flush(self) -> None:
+        """Flush trace data."""
+        ...
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# POST-PROCESSING PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class PostProcessorProtocol(Protocol):
+    """Post-processes tool result messages."""
+
+    def process_tool_messages(self, messages: List[BaseMessage]) -> List[BaseMessage]:
+        """Process and transform tool result messages."""
+        ...

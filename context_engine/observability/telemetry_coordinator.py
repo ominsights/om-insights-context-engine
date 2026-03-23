@@ -1,16 +1,11 @@
 # context_engine/observability/telemetry_coordinator.py
 """
-Centralized Telemetry Coordinator for logging, metrics, and tracing.
+Centralized Telemetry Coordinator for logging and tracing.
 
 This module provides a single point of control for all observability concerns:
 - Structured logging with consistent metadata
-- Performance metrics collection
 - Distributed tracing via LogContext (trace_id correlation)
 - Error tracking and debugging
-
-Note: This module has been updated to use the centralized logging framework
-(StructuredLogger, LogContext) instead of Langfuse. The track_request context
-manager continues to work but now uses LogContext for trace correlation.
 
 Usage:
     telemetry = TelemetryCoordinator(...)
@@ -32,7 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, List
 
-from context_engine.metrics.performance_metrics import PerformanceMetrics
+from context_engine.core.interfaces import TelemetryProtocol
 from shared_layer.logging import StructuredLogger, LogContext
 
 
@@ -79,13 +74,8 @@ class RequestTracker:
     via LogContext.
     """
 
-    def __init__(
-        self,
-        context: RequestContext,
-        performance_metrics: Optional[Any]  # Deprecated - kept for signature compatibility
-    ):
+    def __init__(self, context: RequestContext):
         self.context = context
-        self.performance_metrics = None  # Always None - metrics removed
         self._stage_start_times: Dict[str, float] = {}
 
     def log_stage(
@@ -222,64 +212,31 @@ class RequestTracker:
             **(metadata or {})
         )
 
-        # Metrics removed - use structured logs + CloudWatch/Prometheus instead
 
-
-class TelemetryCoordinator:
+class TelemetryCoordinator(TelemetryProtocol):
     """
     Centralized coordinator for all observability concerns.
     
     This coordinator provides a single interface for:
     - Structured logging with consistent metadata via StructuredLogger
-    - Performance metrics collection
     - Distributed tracing via LogContext (trace_id correlation)
     - Error tracking
     
     All telemetry is automatically enriched with request context
     (trace_id, business_id, session_id) for easy correlation in dashboards.
-    
-    Note: This class no longer depends on Langfuse. Trace correlation is now
-    handled via LogContext which automatically injects trace_id into all logs.
     """
 
-    def __init__(
-        self,
-        performance_metrics: Optional[Any] = None,  # Deprecated - kept for backward compatibility
-        langfuse_enabled: bool = False,  # Deprecated parameter, kept for backward compatibility
-        min_log_level: str = "INFO"
-    ):
+    def __init__(self, min_log_level: str = "INFO"):
         """
         Initialize the Telemetry Coordinator.
         
         Args:
-            performance_metrics: DEPRECATED - Redis metrics removed. Use CloudWatch/Prometheus instead.
-            langfuse_enabled: DEPRECATED - This parameter is ignored. Langfuse integration
-                has been removed in favor of the centralized logging framework.
             min_log_level: Minimum log level to emit ("DEBUG", "INFO", "WARNING", "ERROR")
         """
-        self.performance_metrics = None  # Always None - metrics removed
-        
-        # Langfuse is no longer used - log a warning if someone tries to enable it
-        if langfuse_enabled:
-            logger.warning(
-                "langfuse_enabled parameter is deprecated and ignored. "
-                "Langfuse integration has been removed. Use StructuredLogger and "
-                "LogContext for trace correlation instead."
-            )
-        self.langfuse_enabled = False  # Always disabled
-        
-        # Performance metrics removed - log warning if provided
-        if performance_metrics:
-            logger.warning(
-                "performance_metrics parameter is deprecated. Redis metrics storage "
-                "has been removed. Use structured logs + CloudWatch/Prometheus for monitoring."
-            )
-
-        # Set log level
         if min_log_level:
             logger.set_level(min_log_level)
 
-        logger.info("TelemetryCoordinator initialized with centralized logging framework")
+        logger.info("TelemetryCoordinator initialized")
 
     @contextmanager
     def track_request(self, request: Any, trace_id: Optional[str] = None):
@@ -340,10 +297,7 @@ class TelemetryCoordinator:
         )
 
         # Create tracker
-        tracker = RequestTracker(
-            context=context,
-            performance_metrics=self.performance_metrics
-        )
+        tracker = RequestTracker(context=context)
 
         try:
             yield tracker

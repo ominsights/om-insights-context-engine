@@ -1,3 +1,8 @@
+# Shared Layer (OmInsights common utilities)
+# Local dev: pip install -e ../ominsights-shared
+# Lambda deploy: pip install ../ominsights-shared -t layer/python/
+-e ../ominsights-shared
+
 annotated-types==0.7.0
 anyio==4.9.0
 aws-lambda-powertools==3.11.0

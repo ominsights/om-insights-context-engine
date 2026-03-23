@@ -20,11 +20,9 @@ from context_engine.models.cache_models import (
     CachedResponse,
     SemanticCacheEntry,
     ToolCacheEntry,
-    RequestTiming,
     CacheStatisticsSnapshot,
     CompressedHistory,
     OptimizedContext,
-    MetricsSnapshot
 )
 
 # Context Loading Models
@@ -33,15 +31,19 @@ from context_engine.models.context_loading import ParallelLoadResult
 # Business Context
 from context_engine.models.business_context import BusinessContext
 
+# Phase Results
+from context_engine.models.phase_results import PreLLMResult, LLMResult
+
 __all__ = [
     "CachedResponse",
     "SemanticCacheEntry",
     "ToolCacheEntry",
-    "RequestTiming",
     "CacheStatisticsSnapshot",
     "CompressedHistory",
     "OptimizedContext",
     "ParallelLoadResult",
-    "MetricsSnapshot",
-    "BusinessContext"
+    "BusinessContext",
+    # Phase results
+    "PreLLMResult",
+    "LLMResult",
 ]

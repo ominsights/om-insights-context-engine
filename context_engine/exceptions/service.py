@@ -151,3 +151,32 @@ class PromptBuildingError(ServiceError):
             component=component,
             cause=cause
         )
+
+
+class LLMInvocationError(ServiceError):
+    """Exception raised when LLM invocation fails.
+    
+    This exception is raised when the language model call fails
+    due to timeout, API errors, or invalid responses.
+    
+    Examples:
+        - LLM API timeout
+        - Rate limiting
+        - Invalid response format
+        - Model unavailable
+    """
+    pass
+
+
+class ContextLoadingError(ServiceError):
+    """Exception raised when context loading fails.
+    
+    This exception is raised when session or business context
+    cannot be loaded from storage.
+    
+    Examples:
+        - Redis connection failure
+        - MongoDB query timeout
+        - Invalid session data format
+    """
+    pass

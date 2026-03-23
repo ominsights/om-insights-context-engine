@@ -129,8 +129,8 @@ class MCPContext(BaseModel):
         description="Final generated response from the LLM"
     )
     response_mode: Optional[str] = Field(
-        "text", 
-        description="Format mode for the response (text, summary, tabular, chart, raw_json)"
+        "auto", 
+        description="Format mode for the response (auto, summary, tabular, detailed, raw_json)"
     )
 
     # For debug + logs

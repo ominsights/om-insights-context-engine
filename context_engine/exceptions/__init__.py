@@ -8,6 +8,8 @@ from .service import (
     MCPExecutionError,
     MemoryError,
     PromptBuildingError,
+    LLMInvocationError,
+    ContextLoadingError,
 )
 from .external import (
     ExternalServiceError,
@@ -33,6 +35,8 @@ __all__ = [
     "MCPExecutionError",
     "MemoryError",
     "PromptBuildingError",
+    "LLMInvocationError",
+    "ContextLoadingError",
     # External services
     "ExternalServiceError",
     "MongoDBError",

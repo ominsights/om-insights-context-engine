@@ -1,14 +1,19 @@
 """
 Cache interceptor for wrapping ContextEngineService with semantic caching.
+
+Design principles:
+- Cache is a performance optimization, not a reliability layer
+- On cache failure: skip cache, hit LLM (never return stale/approximate answers)
+- No mutable shared state (thread-safe under concurrent requests)
+- Professionals make legal/financial decisions — wrong answers are worse than slow answers
 """
 import time
-from typing import Dict, Optional
-
-from shared_layer.logging import StructuredLogger
+from typing import Dict
 
 from context_engine.cache.semantic_cache import SemanticCache
-from context_engine.service.context_engine_service import ContextEngineService
 from context_engine.models.request import Request
+from context_engine.service.context_engine_service import ContextEngineService
+from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("cache-interceptor")
 
@@ -16,180 +21,99 @@ logger = StructuredLogger.get_logger("cache-interceptor")
 class CacheInterceptor:
     """
     Interceptor that wraps ContextEngineService with semantic caching.
-    
+
     Checks cache before service invocation and stores results after successful responses.
-    Handles cache invalidation on session changes.
+    On any cache error, falls through to the real service — never returns degraded answers.
     """
-    
-    def __init__(
-        self,
-        service: ContextEngineService,
-        semantic_cache: SemanticCache
-    ):
-        """
-        Initialize cache interceptor.
-        
-        Args:
-            service: The ContextEngineService to wrap
-            semantic_cache: Semantic cache instance
-        """
+
+    def __init__(self, service: ContextEngineService, semantic_cache: SemanticCache):
         self.service = service
         self.cache = semantic_cache
-        self._last_session_queries: Dict[str, str] = {}
-    
+
     async def process_request(self, request: Request, trace_id: str = None) -> Dict:
-        """
-        Process request with caching layer.
-        
-        Args:
-            request: The incoming request
-            trace_id: Optional trace ID for tracking
-            
-        Returns:
-            Dictionary containing response, response_mode, and optional debug logs
-        """
+        """Process request with caching layer."""
         trace_id = trace_id or "unknown"
-        
-        # Check cache first
-        cache_start = time.time()
-        cached_response = await self.cache.get_similar(request.query, request.session_id)
-        cache_check_time = time.time() - cache_start
-        
-        if cached_response:
-            logger.info(
-                f"[{trace_id}] Cache hit for session {request.session_id} "
-                f"(similarity: {cached_response.similarity_score:.4f}, "
-                f"check_time: {cache_check_time*1000:.2f}ms)"
-            )
-            
-            return {
-                "response": cached_response.response,
-                "response_mode": None,
-                "debug_logs": [],
-                "cache_hit": True,
-                "cache_check_time": cache_check_time,
-                "similarity_score": cached_response.similarity_score
-            }
-        
-        logger.info(
-            f"[{trace_id}] Cache miss for session {request.session_id} "
-            f"(check_time: {cache_check_time*1000:.2f}ms)"
-        )
-        
-        # Check if session changed (invalidate cache if needed)
-        await self._check_session_change(request)
-        
-        # Process request through service with LLM fallback
-        service_start = time.time()
+
+        # Scope by business_id so cache persists across sessions
+        cache_scope = request.business_id
+        cache_check_time = 0.0
+
+        # --- CACHE READ ---
         try:
-            result = self.service.process_request(request, trace_id)
-            service_time = time.time() - service_start
-        except Exception as e:
-            logger.error(
-                f"[{trace_id}] Service processing failed: {e}",
-                extra={"error_type": type(e).__name__}
-            )
-            
-            # Try to return cached response if available (even if similarity is lower)
-            logger.info(f"[{trace_id}] Attempting to find any cached response for fallback")
-            
-            # Lower the similarity threshold temporarily for fallback
-            original_threshold = self.cache.similarity_threshold
-            self.cache.similarity_threshold = 0.7  # Lower threshold for fallback
-            
-            try:
-                fallback_response = await self.cache.get_similar(request.query, request.session_id)
-                self.cache.similarity_threshold = original_threshold
-                
-                if fallback_response:
-                    logger.warning(
-                        f"[{trace_id}] Returning cached response as fallback "
-                        f"(similarity: {fallback_response.similarity_score:.4f})",
-                        extra={"degraded_mode": True, "component": "llm"}
-                    )
-                    return {
-                        "response": fallback_response.response,
-                        "response_mode": None,
-                        "debug_logs": [],
-                        "cache_hit": True,
-                        "fallback": True,
-                        "error": str(e)
-                    }
-            except Exception as cache_error:
-                logger.error(f"[{trace_id}] Fallback cache lookup also failed: {cache_error}")
-                self.cache.similarity_threshold = original_threshold
-            
-            # No cached response available, return error
-            logger.error(
-                f"[{trace_id}] No cached response available for fallback",
-                extra={"degraded_mode": True, "component": "llm"}
-            )
-            return {
-                "response": "I apologize, but I'm currently experiencing technical difficulties and cannot process your request. Please try again in a moment.",
-                "response_mode": None,
-                "debug_logs": [],
-                "cache_hit": False,
-                "error": str(e),
-                "fallback": True
-            }
-        
-        # Store in cache if successful
-        if result and "response" in result:
-            cache_write_start = time.time()
-            success = await self.cache.set_response(
-                query=request.query,
-                response=result["response"],
-                session_id=request.session_id,
-                metadata={
-                    "business_id": request.business_id,
-                    "conversation_id": request.conversation_id,
-                    "trace_id": trace_id,
-                    "service_time": service_time
+            cache_start = time.time()
+            cached_response = await self.cache.get_similar(request.query, cache_scope)
+            cache_check_time = time.time() - cache_start
+
+            if cached_response:
+                logger.info(f"[{trace_id}] Cache hit for business {request.business_id} "
+                            f"(similarity: {cached_response.similarity_score:.4f}, "
+                            f"check_time: {cache_check_time * 1000:.2f}ms)")
+
+                return {
+                    "response": cached_response.response,
+                    "response_mode": cached_response.metadata.get("response_mode"),
+                    "debug_logs": [],
+                    "cache_hit": True,
+                    "cache_check_time": cache_check_time,
+                    "similarity_score": cached_response.similarity_score
                 }
-            )
-            cache_write_time = time.time() - cache_write_start
-            
-            if success:
-                logger.info(
-                    f"[{trace_id}] Stored response in cache for session {request.session_id} "
-                    f"(write_time: {cache_write_time*1000:.2f}ms)"
+
+            logger.info(f"[{trace_id}] Cache miss for business {request.business_id} "
+                        f"(check_time: {cache_check_time * 1000:.2f}ms)")
+
+        except Exception as e:
+            # Cache read failed — log and continue to service (cache is optional)
+            logger.warning(f"[{trace_id}] Cache read failed, skipping: {e}")
+
+        # --- SERVICE CALL ---
+        # Let exceptions propagate — the API layer handles error responses
+        service_start = time.time()
+        result = await self.service.process_request(request, trace_id)
+        service_time = time.time() - service_start
+
+        # --- CACHE WRITE (best-effort, never blocks response) ---
+        if result and "response" in result:
+            try:
+                cache_write_start = time.time()
+                await self.cache.set_response(
+                    query=request.query,
+                    response=result["response"],
+                    session_id=cache_scope,
+                    metadata={
+                        "business_id": request.business_id,
+                        "session_id": request.session_id,
+                        "conversation_id": request.conversation_id,
+                        "response_mode": result.get("response_mode"),
+                        "trace_id": trace_id,
+                        "service_time": service_time
+                    }
                 )
-            
-            # Track last query for session change detection
-            self._last_session_queries[request.session_id] = request.query
-        
+                cache_write_time = time.time() - cache_write_start
+                logger.info(f"[{trace_id}] Cached response for business {request.business_id} "
+                            f"(write_time: {cache_write_time * 1000:.2f}ms)")
+            except Exception as e:
+                # Cache write failed — log and move on (response already computed)
+                logger.warning(f"[{trace_id}] Cache write failed, skipping: {e}")
+
         # Add cache metadata to result
         result["cache_hit"] = False
         result["cache_check_time"] = cache_check_time
         result["service_time"] = service_time
-        
+
         return result
-    
-    async def _check_session_change(self, request: Request) -> None:
-        """
-        Check if session has changed and invalidate cache if needed.
-        
-        Session changes are detected by comparing conversation_id or business_id.
-        """
-        # For now, we don't invalidate on session changes
-        # This could be enhanced to track conversation_id changes
-        pass
-    
+
     async def invalidate_session(self, session_id: str) -> bool:
+        """Manually invalidate all cache entries for a session."""
+        return await self.cache.invalidate(session_id)
+
+    async def invalidate_business(self, business_id: str) -> bool:
         """
-        Manually invalidate all cache entries for a session.
-        
-        Args:
-            session_id: Session identifier
-            
-        Returns:
-            True if invalidated successfully
+        Invalidate all cache entries for a business.
+        Call after document upload/deletion so stale cached answers don't persist.
         """
-        success = await self.cache.invalidate(session_id)
-        if success and session_id in self._last_session_queries:
-            del self._last_session_queries[session_id]
-        return success
-    
+        logger.info(f"Invalidating cache for business {business_id}")
+        return await self.cache.invalidate(business_id)
+
     async def get_cache_stats(self) -> Dict:
         """Get cache statistics."""
         return await self.cache.get_stats()
