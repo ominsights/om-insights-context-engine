@@ -19,6 +19,8 @@ async def process_request(request: Request, trace_id: str = None) -> dict:
     setup_request_context(trace_id=trace_id, business_id=request.business_id, session_id=request.session_id, )
 
     container = ContainerManager.get_container()
-    service = container.context_engine_service()
+    # Use cache_interceptor to wrap service with semantic caching
+    # This checks cache before running the full pipeline (saves ~15-20s on cache hits)
+    service = container.cache_interceptor()
 
     return await service.process_request(request, trace_id=trace_id)

@@ -106,10 +106,13 @@ caching:
     enabled: true
     # Similarity threshold for cache hits (default: 0.92, range: 0-1)
     similarity_threshold: 0.92
-    # Cache entry TTL in seconds (default: 3600 = 1 hour)
-    ttl_seconds: 3600
-    # Maximum number of cache entries (default: 10000)
+    # Cache entry TTL in seconds (default: 600 = 10 minutes)
+    # Most repeated queries happen within minutes; short TTL naturally limits memory
+    ttl_seconds: 600
+    # Maximum number of cache entries globally (default: 10000)
     max_entries: 10000
+    # Maximum entries per business (prevents one business from hogging cache)
+    max_entries_per_scope: 50
     # Embedding model for semantic similarity (default: sentence-transformers/all-MiniLM-L6-v2)
     embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
   

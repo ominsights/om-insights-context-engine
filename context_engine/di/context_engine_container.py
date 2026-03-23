@@ -123,9 +123,11 @@ class ContextEngineContainer(CoreInfraContainer):
                                          similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.get(
                                              'similarity_threshold', 0.92),
                                          ttl_seconds=CoreInfraContainer.config.caching.semantic_cache.get('ttl_seconds',
-                                                                                                          3600),
+                                                                                                          600),
                                          max_entries=CoreInfraContainer.config.caching.semantic_cache.get('max_entries',
-                                                                                                          10000), )
+                                                                                                          10000),
+                                         max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.get(
+                                             'max_entries_per_scope', 50), )
 
     # ═══════════════════════════════════════════════════════════════════════════
     # CONTEXT COMPONENTS
