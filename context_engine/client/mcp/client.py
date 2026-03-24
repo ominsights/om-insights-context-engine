@@ -133,7 +133,18 @@ class MCPClient(ToolExecutorProtocol):
                     
                     # Generate unique IDs for tool calls (required by ToolMessage)
                     import uuid
-                    tool_calls = [{"name": tool_name, "args": {}, "id": str(uuid.uuid4())} for tool_name in valid_tools]
+                    import re
+                    
+                    # If the request provides a primary query, inject it into the bypassed tool arguments 
+                    # so tools like 'document_search' have the necessary context to execute.
+                    # If the frontend sent a system context prefix, strip it so vector search only gets the question.
+                    clean_query = query
+                    if query and "[System Context:" in query:
+                        match = re.search(r'User Question:\s*(.*)', query, re.IGNORECASE | re.DOTALL)
+                        if match:
+                            clean_query = match.group(1).strip()
+                    base_args = {"query": clean_query} if query else {}
+                    tool_calls = [{"name": tool_name, "args": base_args.copy(), "id": str(uuid.uuid4())} for tool_name in valid_tools]
                     selection_message = None
                     
                     logger.info("Using frontend-specified active_tools, skipping LLM selection",
