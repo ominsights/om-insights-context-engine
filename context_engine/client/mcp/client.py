@@ -94,6 +94,10 @@ class MCPClient(ToolExecutorProtocol):
                 session_id=request.session_id, tags=["mcp", "tools"],
                 input={"query": query, "business_id": business_id, "domain": domain, "tier": tier})
 
+        # Extract request-level filters (e.g. document_id for scoped search)
+        # These will be injected into tool_call args to flow through to MCP handlers
+        request_filters = getattr(request, 'filters', None) or {}
+
         try:
             async with self.transport:
                 # ─────────────────────────────────────────────────────────────
@@ -150,7 +154,16 @@ class MCPClient(ToolExecutorProtocol):
                 logger.info("Tools selected",
                     extra={"business_id": business_id, "selected_count": len(tool_calls),
                         "selected_tools": [tc.get("name") for tc in tool_calls] if tool_calls else [],
-                        "selection_mode": "active_tools" if active_tools else "llm"})
+                        "selection_mode": "active_tools" if active_tools else "llm",
+                        "has_filters": bool(request_filters)})
+
+                # Inject request-level filters (e.g. document_id) into tool call args
+                # This ensures filters flow through to MCP tool handlers
+                if request_filters:
+                    for tc in tool_calls:
+                        if tc.get("args") is None:
+                            tc["args"] = {}
+                        tc["args"].update(request_filters)
 
                 # ─────────────────────────────────────────────────────────────
                 # STEP 3: Execute selected tools
