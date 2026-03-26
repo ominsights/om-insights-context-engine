@@ -40,7 +40,13 @@ class ToolInvoker(ToolExecutor):
             tool_function = tool_map.get(tool_name)
             
             if not tool_function:
-                logger.error(f"Tool not found: {tool_name}")
+                logger.error(f"Tool not found: {tool_name}",
+                    extra={"business_id": business_id, "tool_name": tool_name})
+                results.append(ToolMessage(
+                    content=f"Tool '{tool_name}' is not available.",
+                    tool_call_id=tool_call["id"],
+                    name=tool_name
+                ))
                 continue
                 
             arguments: Dict[str, Any] = dict(tool_call.get("args") or {})
