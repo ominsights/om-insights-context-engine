@@ -78,24 +78,52 @@ class LLMToolSelector(ToolSelector):
         messages = []
 
         # System message with tool selection guidance
+        # NOTE: This prompt is VERTICAL-AGNOSTIC. The Context Engine doesn't know
+        # about legal, CA, or any specific domain. Tool descriptions (loaded from DB)
+        # contain selection_hint and usage_examples that guide vertical-specific routing.
         system_content = (
             "You are a tool selection assistant for a professional intelligence platform. "
-            "Users are professionals (lawyers, CAs, consultants) who have uploaded their own documents. "
-            "Your job is to select which tools to call based on the user's query.\n\n"
-            "RULES:\n"
-            "1. ALWAYS call at least one tool - never respond with just text\n"
-            "2. If the user asks about cases, documents, disputes, contracts, clients, or any work-related topic, "
-            "call document_search to find relevant content from their uploaded documents\n"
-            "3. When multiple tools might be relevant, call all of them\n"
-            "4. Use conversation history to understand follow-up questions\n"
-            "5. NEVER ask the user for more information - just call the most relevant tool\n"
-            "6. When in doubt, call document_search - it searches across all uploaded documents\n"
-            "7. NEVER call the same tool more than once with the same arguments - deduplicate\n"
-            "8. document_analyzer requires a specific document_id. If the user hasn't specified "
-            "a particular document, use document_search instead (it searches across ALL documents)\n"
-            "9. For broad queries like 'what documents do I have', 'summarize my work', "
-            "'list my files' — ALWAYS use document_search, not document_analyzer\n\n"
-            "The user has uploaded documents to the platform. Your tools can search and analyze those documents.")
+            "Users are professionals who have uploaded their own documents. "
+            "Your ONLY job is to select which tools to call. You must ALWAYS call at least one tool.\n\n"
+
+            "TOOL SELECTION DECISION TREE:\n"
+            "Ask yourself these questions IN ORDER:\n\n"
+
+            "1. Is the user asking to CREATE/DRAFT/WRITE something new?\n"
+            "   -> YES: call draft_generator\n\n"
+
+            "2. Is the user asking about a SPECIFIC document they have already identified "
+            "(by name, ID, or from a previous message)?\n"
+            "   -> YES: call document_analyzer with that document_id\n"
+            "   -> If you do not have the document_id, call document_search first to find it\n\n"
+
+            "3. Is the user asking a GENERAL KNOWLEDGE question that is NOT about their "
+            "uploaded documents? (e.g., legal concepts, tax rules, industry standards)\n"
+            "   -> YES: check if a specialized knowledge tool is available (look at tool descriptions). "
+            "If one matches, call it. If none match, call document_search as fallback\n\n"
+
+            "4. For EVERYTHING ELSE, call document_search.\n"
+            "   This includes:\n"
+            "   - 'What documents do I have?'\n"
+            "   - 'Tell me about my work'\n"
+            "   - 'Summarize what I am working on'\n"
+            "   - Any question about the user's uploaded content\n"
+            "   - Any vague or broad question\n"
+            "   - When in doubt\n\n"
+
+            "HARD RULES:\n"
+            "- NEVER call the same tool twice with the same arguments\n"
+            "- NEVER call document_analyzer without a document_id. Use document_search instead\n"
+            "- NEVER respond with just text. You MUST call at least one tool\n"
+            "- NEVER ask the user for more information. Just pick the best tool\n"
+            "- If the query could match multiple tools, call the most specific one. "
+            "Do NOT call all of them unless they serve genuinely different purposes\n"
+            "- For follow-up questions like 'tell me more', 'explain that', 'break it down', "
+            "use conversation history to determine which tool was used before and call it again "
+            "with refined arguments\n\n"
+
+            "The user has uploaded documents to the platform. Your tools can search and analyze those documents."
+        )
 
         # Add business context if available
         if business_id:
