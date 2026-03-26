@@ -187,6 +187,15 @@ response_modes:
 tool_result_frame: >
   The following tool results contain data retrieved from the user's
   uploaded documents. Each result may include: source filename, page
-  number, content excerpt, and relevance score. Use these results as
-  your primary evidence. Cite sources by filename and page number.
-  Higher relevance scores indicate stronger matches to the user's query.
+  number, content excerpt, and relevance score.
+
+  CRITICAL INSTRUCTIONS:
+  - You HAVE the document content below. NEVER say you cannot access it.
+  - Use these results as your PRIMARY evidence to answer the user's question.
+  - If the user asks a vague question (e.g., "help me with this", "tell me about this"),
+    provide an overview of what the retrieved content covers — key topics, parties,
+    dates, and important details found in the excerpts.
+  - Cite sources by filename and page number.
+  - Higher relevance scores indicate stronger matches to the user's query.
+  - If the results genuinely do not contain relevant information for the specific
+    question asked, say what you DID find and suggest a more specific question.

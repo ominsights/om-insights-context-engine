@@ -54,6 +54,21 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
             business_description=business_description,
         )
 
+        # Detect document-scoped chat (vertical-agnostic)
+        # When filters contain document_id, the user is chatting about a specific document.
+        # Add context so the LLM knows to focus on that document's content.
+        filters = getattr(mcp_context.request, "filters", None) or {}
+        doc_id = filters.get("document_id")
+        if doc_id:
+            system_prompt += (
+                "\n\nDOCUMENT-SCOPED CONTEXT:\n"
+                "The user is chatting about a specific document. All tool results are "
+                "scoped to that document's content. Answer based on what the tool results "
+                "provide. For broad questions like 'help me with this' or 'tell me about "
+                "this document', give an overview of the key topics, parties, dates, and "
+                "important details found in the retrieved content."
+            )
+
         # Append resource chunks if any
         if resource_chunks:
             system_prompt += "\n\nREFERENCE MATERIALS:\n" + "\n".join(resource_chunks)
