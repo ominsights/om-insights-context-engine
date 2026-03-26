@@ -48,20 +48,23 @@ elasticache:
 
 # Memory Management Configuration
 memory:
-  # Maximum token limit for LangChain buffer memory (default: 1600)
-  max_token_limit: 1600
+  # Maximum token limit for LangChain buffer memory (default: 2400)
+  # Controls when compression/rollup triggers. Higher = more raw history before summarizing.
+  # At 2400 tokens (~12-15 messages), users get good conversational continuity
+  # before the system starts compressing older messages into summaries.
+  max_token_limit: 2400
   # Number of turns before triggering history rollup (default: 10)
   rollup_every_n_turns: 10
-  # Number of recent messages to keep after rollup (default: 4)
-  keep_last_messages: 4
+  # Number of recent messages to keep after rollup (default: 6)
+  keep_last_messages: 6
   # Enable intelligent memory compression (default: true)
   compression_enabled: true
   # Token budget threshold to trigger compression (default: 0.8 = 80%)
   compression_threshold: 0.8
   # Target compression ratio (default: 0.6 = 40% reduction)
   compression_target: 0.6
-  # Number of recent messages to keep in full during compression (default: 3)
-  compression_keep_recent: 3
+  # Number of recent messages to keep in full during compression (default: 4)
+  compression_keep_recent: 4
 
 # MongoDB Configuration (required)
 mongo:
@@ -164,8 +167,14 @@ caching:
 
 # Performance Configuration
 performance:
-  # Maximum context tokens for LLM (default: 4000)
-  max_context_tokens: 4000
+  # Maximum context tokens for LLM (default: 16000)
+  # gpt-4o-mini supports 128K context. 16K gives ample room for:
+  #   - System prompt (~800 tokens)
+  #   - Tool results / document chunks (~3000-5000 tokens)
+  #   - Conversation history (~2000-4000 tokens)
+  #   - Summaries and resources (~1000 tokens)
+  # While keeping costs reasonable (~$0.01 per request at 16K input tokens)
+  max_context_tokens: 16000
   # Timeout for background persistence in seconds (default: 30)
   persistence_timeout_seconds: 30
   # Use CloudWatch/Prometheus for production monitoring

@@ -79,7 +79,7 @@ class SmartContextManager:
     """
 
     def __init__(self, reranker: Optional[Any] = None, token_counter: Optional[Callable[[str], int]] = None,
-                 max_tokens: int = 4000, encoding_name: str = "cl100k_base", recent_message_count: int = 5):
+                 max_tokens: int = 16000, encoding_name: str = "cl100k_base", recent_message_count: int = 8):
         """
         Initialize the Smart Context Manager.
         

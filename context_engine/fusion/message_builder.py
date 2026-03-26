@@ -8,7 +8,7 @@ Implements MessageBuilderProtocol from core/interfaces.py.
 
 from typing import List, Optional
 
-from langchain_core.messages import BaseMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
 from context_engine.core.interfaces import MessageBuilderProtocol
 from context_engine.fusion.prompt_composer import PromptComposer
@@ -117,7 +117,23 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
         # Ensure AIMessage → ToolMessage adjacency (OpenAI contract).
         # If SmartContextManager dropped some ToolMessages, only keep
         # tool_calls that still have a matching ToolMessage response.
-        if tool_selection_message and tool_result_messages:
+        if tool_result_messages:
+            if not tool_selection_message:
+                # active_tools path: frontend specified tools, so no LLM selection
+                # happened and selection_message is None. Synthesize an AIMessage
+                # with matching tool_calls so the OpenAI contract is satisfied.
+                tool_selection_message = AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": getattr(msg, "name", "tool"),
+                            "args": {},
+                            "id": getattr(msg, "tool_call_id", ""),
+                        }
+                        for msg in tool_result_messages
+                    ],
+                )
+
             result_ids = {
                 getattr(msg, "tool_call_id", None)
                 for msg in tool_result_messages
