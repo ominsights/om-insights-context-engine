@@ -16,6 +16,7 @@ Flow:
 """
 
 import asyncio
+import json
 from typing import Optional, List, Any
 
 from context_engine.client.mcp.interfaces.interfaces import (ToolLoader, ToolSelector, ToolExecutor, PostProcessor,
@@ -162,6 +163,24 @@ class MCPClient(ToolExecutorProtocol):
                     selection_message = selection.get("selection_message")
                     tool_calls = selection.get("tool_calls", [])
 
+                # ─── DEDUP: Collapse identical tool calls ────────────────
+                # LLM sometimes returns the same tool 5x with identical args.
+                # No sane scenario needs that — collapse to 1 call per unique (name, args).
+                if len(tool_calls) > 1:
+                    seen = set()
+                    deduped = []
+                    for tc in tool_calls:
+                        key = (tc.get("name"), json.dumps(tc.get("args", {}), sort_keys=True))
+                        if key not in seen:
+                            seen.add(key)
+                            deduped.append(tc)
+                    if len(deduped) < len(tool_calls):
+                        logger.info(f"Deduped tool calls: {len(tool_calls)} → {len(deduped)}",
+                            extra={"business_id": business_id,
+                                   "original": [tc.get("name") for tc in tool_calls],
+                                   "deduped": [tc.get("name") for tc in deduped]})
+                        tool_calls = deduped
+
                 logger.info("Tools selected",
                     extra={"business_id": business_id, "selected_count": len(tool_calls),
                         "selected_tools": [tc.get("name") for tc in tool_calls] if tool_calls else [],
@@ -182,6 +201,28 @@ class MCPClient(ToolExecutorProtocol):
                 tool_result_messages = await self.tool_executor.execute(tool_calls, tools,
                     config=getattr(mcp_context, "langchain_config", None), business_id=business_id,
                     session_id=mcp_context.session_id, conversation_id=mcp_context.conversation_id, )
+
+                # ─── FALLBACK: If all results empty and document_search wasn't tried ───
+                # When the LLM picks the wrong tool (e.g., document_analyzer without a doc_id)
+                # and gets nothing back, try document_search as a safety net.
+                # One retry, not a chain — keeps it simple.
+                called_tool_names = {tc.get("name") for tc in tool_calls}
+                all_empty = all(
+                    not msg.content or msg.content.strip() in ("", "{}", "null", "None", "No results found")
+                    for msg in tool_result_messages
+                ) if tool_result_messages else True
+
+                if all_empty and "document_search" not in called_tool_names and not active_tools:
+                    import uuid
+                    logger.info("All tool results empty — falling back to document_search",
+                        extra={"business_id": business_id, "original_tools": list(called_tool_names)})
+                    fallback_calls = [{"name": "document_search", "args": {"query": query}, "id": str(uuid.uuid4())}]
+                    fallback_results = await self.tool_executor.execute(fallback_calls, tools,
+                        config=getattr(mcp_context, "langchain_config", None), business_id=business_id,
+                        session_id=mcp_context.session_id, conversation_id=mcp_context.conversation_id, )
+                    if fallback_results:
+                        tool_result_messages = fallback_results
+                        tool_calls = fallback_calls
 
                 # ─────────────────────────────────────────────────────────────
                 # STEP 4: Post-process results

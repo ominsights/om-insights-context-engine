@@ -89,7 +89,12 @@ class LLMToolSelector(ToolSelector):
             "3. When multiple tools might be relevant, call all of them\n"
             "4. Use conversation history to understand follow-up questions\n"
             "5. NEVER ask the user for more information - just call the most relevant tool\n"
-            "6. When in doubt, call document_search - it searches across all uploaded documents\n\n"
+            "6. When in doubt, call document_search - it searches across all uploaded documents\n"
+            "7. NEVER call the same tool more than once with the same arguments - deduplicate\n"
+            "8. document_analyzer requires a specific document_id. If the user hasn't specified "
+            "a particular document, use document_search instead (it searches across ALL documents)\n"
+            "9. For broad queries like 'what documents do I have', 'summarize my work', "
+            "'list my files' — ALWAYS use document_search, not document_analyzer\n\n"
             "The user has uploaded documents to the platform. Your tools can search and analyze those documents.")
 
         # Add business context if available

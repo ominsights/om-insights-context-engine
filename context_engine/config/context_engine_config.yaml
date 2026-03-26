@@ -113,8 +113,8 @@ caching:
     max_entries: 10000
     # Maximum entries per business (prevents one business from hogging cache)
     max_entries_per_scope: 50
-    # Embedding model for semantic similarity (default: sentence-transformers/all-MiniLM-L6-v2)
-    embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+    # Embedding model for semantic similarity (OpenAI — no local model to maintain)
+    embedding_model: "text-embedding-3-small"
   
   # MCP Tool Result Cache Configuration
   tool_cache:

@@ -118,8 +118,9 @@ class ContextEngineContainer(CoreInfraContainer):
     # ═══════════════════════════════════════════════════════════════════════════
 
     semantic_cache = providers.Singleton(SemanticCache, redis_client=CoreInfraContainer.async_redis_client,
+                                         openai_api_key=CoreInfraContainer.config.llm.api_key,
                                          embedding_model_name=CoreInfraContainer.config.caching.semantic_cache.get(
-                                             'embedding_model', 'sentence-transformers/all-MiniLM-L6-v2'),
+                                             'embedding_model', 'text-embedding-3-small'),
                                          similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.get(
                                              'similarity_threshold', 0.92),
                                          ttl_seconds=CoreInfraContainer.config.caching.semantic_cache.get('ttl_seconds',

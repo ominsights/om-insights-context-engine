@@ -6,13 +6,14 @@ Design principles:
 - If Redis is down, cache methods return None/False — caller skips cache gracefully
 - No mutable shared state on the singleton (thread-safe)
 - Eviction uses Redis ZCARD instead of SCAN for O(1) size checks
+- Uses OpenAI embeddings (text-embedding-3-small) — no local model to maintain
 """
 import hashlib
 import json
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 import numpy as np
-from sentence_transformers import SentenceTransformer
+from openai import AsyncOpenAI
 from redis.asyncio import Redis as AsyncRedis
 
 from shared_layer.cache import BaseCache
@@ -35,7 +36,8 @@ class SemanticCache(BaseCache):
     def __init__(
         self,
         redis_client: AsyncRedis,
-        embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
+        openai_api_key: str,
+        embedding_model_name: str = "text-embedding-3-small",
         similarity_threshold: float = 0.92,
         ttl_seconds: int = 600,
         max_entries: int = 10000,
@@ -46,10 +48,10 @@ class SemanticCache(BaseCache):
         self.ttl_seconds = ttl_seconds
         self.max_entries = max_entries
         self.max_entries_per_scope = max_entries_per_scope
+        self.embedding_model_name = embedding_model_name
 
-        # Load embedding model
-        logger.info(f"Loading embedding model: {embedding_model_name}")
-        self.embedding_model = SentenceTransformer(embedding_model_name)
+        # Use OpenAI for embeddings — no local model to download/maintain
+        self.openai_client = AsyncOpenAI(api_key=openai_api_key)
 
         # Statistics tracking
         self.stats = CacheStatisticsSnapshot()
@@ -59,10 +61,15 @@ class SemanticCache(BaseCache):
         self.lru_key = f"{self.cache_prefix}:lru"
         self.stats_key = f"{self.cache_prefix}:stats"
 
-    def _generate_embedding(self, text: str) -> List[float]:
-        """Generate embedding vector for text."""
-        embedding = self.embedding_model.encode(text, convert_to_numpy=True)
-        return embedding.tolist()
+        logger.info(f"SemanticCache initialized with OpenAI model: {embedding_model_name}")
+
+    async def _generate_embedding(self, text: str) -> List[float]:
+        """Generate embedding vector via OpenAI API."""
+        response = await self.openai_client.embeddings.create(
+            model=self.embedding_model_name,
+            input=text
+        )
+        return response.data[0].embedding
 
     def _compute_similarity(self, embedding1: List[float], embedding2: List[float]) -> float:
         """Compute cosine similarity between two embeddings (0-1)."""
@@ -107,7 +114,7 @@ class SemanticCache(BaseCache):
             CachedResponse if similarity > threshold, None otherwise
         """
         # Generate query embedding
-        query_embedding = self._generate_embedding(query)
+        query_embedding = await self._generate_embedding(query)
 
         # Get all cache entries for this scope
         pattern = f"{self.cache_prefix}:{scope_id}:*"
@@ -199,7 +206,7 @@ class SemanticCache(BaseCache):
             True if successful, False otherwise
         """
         # Generate embedding once — reuse in both happy path and error handling
-        query_embedding = self._generate_embedding(query)
+        query_embedding = await self._generate_embedding(query)
 
         # Evict per-scope if needed (cheap: single SCAN on scope, not global)
         await self._evict_scope_if_needed(session_id)
