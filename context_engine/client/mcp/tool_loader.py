@@ -139,20 +139,21 @@ class MCPToolLoader(ToolLoader):
                               args_schema=args_model)
 
     def _build_args_model(self, tool_name: str, input_schema: Dict[str, Any]):
-        """Build Pydantic model from JSON schema."""
+        """Build Pydantic model from JSON schema.
+        
+        All fields are made optional at the LangChain level to allow
+        MCP Server resolvers to inject missing values (e.g., auto_document_resolver
+        injects document_id when not provided by the user). The MCP Server
+        validates required fields AFTER resolvers run.
+        """
         properties = input_schema.get("properties", {})
-        required = set(input_schema.get("required", []))
 
         fields = {}
         for field_name, field_info in properties.items():
             field_type = self._json_type_to_python(field_info.get("type", "string"))
             field_desc = field_info.get("description", "")
-
-            if field_name in required:
-                fields[field_name] = (field_type, Field(description=field_desc))
-            else:
-                default = field_info.get("default")
-                fields[field_name] = (Optional[field_type], Field(default=default, description=field_desc))
+            default = field_info.get("default")
+            fields[field_name] = (Optional[field_type], Field(default=default, description=field_desc))
 
         model_name = f"{tool_name.title().replace('_', '')}Args"
         return create_model(model_name, **fields)
