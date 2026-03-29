@@ -72,7 +72,18 @@ class CacheInterceptor:
         service_time = time.time() - service_start
 
         # --- CACHE WRITE (best-effort, never blocks response) ---
-        if result and "response" in result:
+        # Only cache responses where tools executed successfully.
+        # Don't cache fallback/error responses — they'd poison the cache.
+        tool_failed = result.get("tool_error", False)
+        response_text = result.get("response", "")
+        # Heuristic: if the response asks user to upload/provide documents, it's a tool failure fallback
+        is_fallback_response = any(phrase in response_text.lower() for phrase in [
+            "please upload", "please ensure that the documents", "please provide",
+            "i will need to review", "could not find a relevant document",
+            "unable to access", "i need to analyze the specific document",
+        ])
+
+        if result and "response" in result and not tool_failed and not is_fallback_response:
             try:
                 cache_write_start = time.time()
                 await self.cache.set_response(
