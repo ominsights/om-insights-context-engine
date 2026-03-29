@@ -119,16 +119,11 @@ class ContextEngineContainer(CoreInfraContainer):
 
     semantic_cache = providers.Singleton(SemanticCache, redis_client=CoreInfraContainer.async_redis_client,
                                          openai_api_key=CoreInfraContainer.config.llm.api_key,
-                                         embedding_model_name=CoreInfraContainer.config.caching.semantic_cache.get(
-                                             'embedding_model', 'text-embedding-3-small'),
-                                         similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.get(
-                                             'similarity_threshold', 0.92),
-                                         ttl_seconds=CoreInfraContainer.config.caching.semantic_cache.get('ttl_seconds',
-                                                                                                          600),
-                                         max_entries=CoreInfraContainer.config.caching.semantic_cache.get('max_entries',
-                                                                                                          10000),
-                                         max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.get(
-                                             'max_entries_per_scope', 50), )
+                                         embedding_model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model,
+                                         similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
+                                         ttl_seconds=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
+                                         max_entries=CoreInfraContainer.config.caching.semantic_cache.max_entries,
+                                         max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope, )
 
     # ═══════════════════════════════════════════════════════════════════════════
     # CONTEXT COMPONENTS
