@@ -53,7 +53,8 @@ class LLMToolSelector(ToolSelector):
         return cfg
 
     def _build_context_aware_messages(self, user_query: str, conversation_history: Optional[List[BaseMessage]] = None,
-            conversation_summary: Optional[str] = None, business_id: Optional[str] = None) -> List[BaseMessage]:
+            conversation_summary: Optional[str] = None, business_id: Optional[str] = None,
+            domain: str = "all", document_filenames: Optional[List[str]] = None) -> List[BaseMessage]:
         """
         Build context-aware message list for tool selection.
         
@@ -83,7 +84,8 @@ class LLMToolSelector(ToolSelector):
         # contain selection_hint and usage_examples that guide vertical-specific routing.
         system_content = (
             "You are a tool selection assistant for a professional intelligence platform. "
-            "Users are professionals who have uploaded their own documents. "
+            "Users are professionals who have uploaded their own documents (case files, contracts, "
+            "financial statements, compliance docs, etc.). "
             "Your ONLY job is to select which tools to call. You must ALWAYS call at least one tool.\n\n"
 
             "TOOL SELECTION DECISION TREE:\n"
@@ -94,40 +96,50 @@ class LLMToolSelector(ToolSelector):
 
             "2. Is the user asking about a SPECIFIC document they have already identified "
             "(by name, ID, or from a previous message)?\n"
-            "   -> YES: call document_analyzer with that document_id\n"
-            "   -> If you do not have the document_id, call document_search first to find it\n\n"
+            "   -> YES: call document_analyzer (the system will auto-find the right document)\n\n"
 
-            "3. Is the user asking a GENERAL KNOWLEDGE question that is NOT about their "
-            "uploaded documents? (e.g., legal concepts, tax rules, industry standards)\n"
-            "   -> YES: check if a specialized knowledge tool is available (look at tool descriptions). "
-            "If one matches, call it. If none match, call document_search as fallback\n\n"
+            "3. Is the user asking for RISK ASSESSMENT or due diligence or similar words?\n"
+            "   -> YES: call risk_analyzer (the system will auto-find the right document)\n\n"
 
-            "4. For EVERYTHING ELSE, call document_search.\n"
+            "4. Is the user asking for CONTRACT REVIEW, clause analysis, or obligation mapping?\n"
+            "   -> YES: call contract_analyzer (the system will auto-find the right document)\n\n"
+
+            "5. Is the user asking for FINANCIAL ANALYSIS, ratios, or audit checks?\n"
+            "   -> YES: call financial_analyzer (the system will auto-find the right document)\n\n"
+
+            "6. Is the user asking a GENERAL KNOWLEDGE question about law, tax, or regulations "
+            "(NOT about their specific documents)?\n"
+            "   -> Legal question: call legal_research\n"
+            "   -> Tax question: call tax_advisor\n\n"
+
+            "7. For EVERYTHING ELSE, call document_search.\n"
             "   This includes:\n"
             "   - 'What documents do I have?'\n"
             "   - 'Tell me about my work'\n"
-            "   - 'Summarize what I am working on'\n"
             "   - Any question about the user's uploaded content\n"
             "   - Any vague or broad question\n"
             "   - When in doubt\n\n"
 
             "HARD RULES:\n"
             "- NEVER call the same tool twice with the same arguments\n"
-            "- NEVER call document_analyzer without a document_id. Use document_search instead\n"
             "- NEVER respond with just text. You MUST call at least one tool\n"
             "- NEVER ask the user for more information. Just pick the best tool\n"
-            "- If the query could match multiple tools, call the most specific one. "
-            "Do NOT call all of them unless they serve genuinely different purposes\n"
-            "- For follow-up questions like 'tell me more', 'explain that', 'break it down', "
-            "use conversation history to determine which tool was used before and call it again "
-            "with refined arguments\n\n"
-
-            "The user has uploaded documents to the platform. Your tools can search and analyze those documents."
+            "- You do NOT need to provide document_id — the system auto-resolves it\n"
+            "- For follow-up questions like 'tell me more', 'explain that', use conversation "
+            "history to determine which tool was used before and call it again\n"
         )
 
-        # Add business context if available
+        # Add business and document context
+        context_parts = []
         if business_id:
-            system_content += f"\n\nContext: You are operating for business_id='{business_id}'. Use this when calling tools."
+            context_parts.append(f"Business: {business_id}")
+        if domain and domain != "all":
+            context_parts.append(f"Domain: {domain}")
+        if document_filenames:
+            doc_list = ", ".join(document_filenames[:15])
+            context_parts.append(f"User's uploaded documents: {doc_list}")
+        if context_parts:
+            system_content += "\n\nCONTEXT:\n" + "\n".join(f"- {p}" for p in context_parts)
 
         messages.append(SystemMessage(content=system_content))
 
@@ -188,6 +200,10 @@ class LLMToolSelector(ToolSelector):
         session_id = kwargs.pop("session_id", None)
         conversation_id = kwargs.pop("conversation_id", None)
 
+        # Pull document and domain context
+        domain = kwargs.pop("domain", "all")
+        document_filenames = kwargs.pop("document_filenames", [])
+
         # Merge IDs into config.metadata so they travel with the run (works with Langfuse too)
         merged_config = self._merge_metadata(config, request_id=request_id, business_id=business_id,
             session_id=session_id, conversation_id=conversation_id, )
@@ -203,7 +219,7 @@ class LLMToolSelector(ToolSelector):
         try:
             # Always build context-aware messages (includes system prompt with tool selection rules)
             messages = self._build_context_aware_messages(user_query, conversation_history, conversation_summary,
-                business_id=business_id
+                business_id=business_id, domain=domain, document_filenames=document_filenames
             )
             tool_call_info: BaseMessage = await asyncio.wait_for(
                 language_model_with_tools.ainvoke(messages, config=merged_config),

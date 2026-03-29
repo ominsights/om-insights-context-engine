@@ -49,7 +49,4 @@ class ResourceLoader:
         # 1. Static FAQs (from Mongo)
         resources += self._get_static_resources(business_id)
 
-        # TODO: Future extensibility for long-term summaries, entity-aware lookups, S3, policies, etc.
-        # Requires discussion on summarizer agent integration strategy
-
         return resources
