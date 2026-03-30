@@ -105,8 +105,12 @@ mcp:
 caching:
   # Semantic Cache Configuration
   semantic_cache:
-    # Enable semantic caching (default: true)
-    enabled: true
+    # Enable semantic caching (default: false)
+    # DISABLED: Analysis showed net-negative impact — adds 0.4-2.3s overhead per request
+    # via OpenAI embedding generation + O(n) Redis scan, with near-zero hit rate for
+    # professional document queries. Re-enable when replaced with exact-match or
+    # Redis vector search implementation.
+    enabled: false
     # Similarity threshold for cache hits (default: 0.92, range: 0-1)
     similarity_threshold: 0.92
     # Cache entry TTL in seconds (default: 600 = 10 minutes)

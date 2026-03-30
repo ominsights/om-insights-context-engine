@@ -187,4 +187,5 @@ class ContextEngineContainer(CoreInfraContainer):
                                                  telemetry=CoreInfraContainer.telemetry_coordinator, )
 
     cache_interceptor = providers.Singleton(CacheInterceptor, service=context_engine_service,
-                                            semantic_cache=semantic_cache, )
+                                            semantic_cache=semantic_cache,
+                                            enabled=CoreInfraContainer.config.caching.semantic_cache.enabled, )

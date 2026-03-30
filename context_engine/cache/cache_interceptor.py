@@ -6,9 +6,10 @@ Design principles:
 - On cache failure: skip cache, hit LLM (never return stale/approximate answers)
 - No mutable shared state (thread-safe under concurrent requests)
 - Professionals make legal/financial decisions — wrong answers are worse than slow answers
+- When disabled, acts as a transparent passthrough with zero overhead
 """
 import time
-from typing import Dict
+from typing import Dict, Optional
 
 from context_engine.cache.semantic_cache import SemanticCache
 from context_engine.models.request import Request
@@ -24,16 +25,37 @@ class CacheInterceptor:
 
     Checks cache before service invocation and stores results after successful responses.
     On any cache error, falls through to the real service — never returns degraded answers.
+
+    When `enabled=False`, acts as a zero-overhead passthrough — no embedding calls,
+    no Redis scans, no cache writes. The service is called directly.
     """
 
-    def __init__(self, service: ContextEngineService, semantic_cache: SemanticCache):
+    def __init__(self, service: ContextEngineService, semantic_cache: Optional[SemanticCache] = None,
+                 enabled: bool = True):
         self.service = service
         self.cache = semantic_cache
+        self.enabled = enabled and semantic_cache is not None
+
+        if not self.enabled:
+            logger.info("Semantic cache DISABLED — passthrough mode (zero overhead)")
+        else:
+            logger.info("Semantic cache enabled")
 
     async def process_request(self, request: Request, trace_id: str = None) -> Dict:
-        """Process request with caching layer."""
+        """Process request, bypassing cache entirely when disabled."""
         trace_id = trace_id or "unknown"
 
+        # --- PASSTHROUGH MODE (cache disabled) ---
+        if not self.enabled:
+            service_start = time.time()
+            result = await self.service.process_request(request, trace_id)
+            service_time = time.time() - service_start
+            result["cache_hit"] = False
+            result["cache_check_time"] = 0.0
+            result["service_time"] = service_time
+            return result
+
+        # --- CACHE-ENABLED MODE ---
         # Scope by business_id so cache persists across sessions
         cache_scope = request.business_id
         cache_check_time = 0.0
@@ -115,6 +137,8 @@ class CacheInterceptor:
 
     async def invalidate_session(self, session_id: str) -> bool:
         """Manually invalidate all cache entries for a session."""
+        if not self.enabled or not self.cache:
+            return False
         return await self.cache.invalidate(session_id)
 
     async def invalidate_business(self, business_id: str) -> bool:
@@ -122,9 +146,13 @@ class CacheInterceptor:
         Invalidate all cache entries for a business.
         Call after document upload/deletion so stale cached answers don't persist.
         """
+        if not self.enabled or not self.cache:
+            return False
         logger.info(f"Invalidating cache for business {business_id}")
         return await self.cache.invalidate(business_id)
 
     async def get_cache_stats(self) -> Dict:
         """Get cache statistics."""
+        if not self.enabled or not self.cache:
+            return {"enabled": False}
         return await self.cache.get_stats()

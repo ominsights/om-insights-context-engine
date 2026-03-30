@@ -1,4 +1,5 @@
-from typing import List, Dict, Any
+import time
+from typing import List, Dict, Any, Optional, Tuple
 
 from shared_layer.logging import StructuredLogger
 
@@ -7,6 +8,11 @@ from context_engine.models.request import Request
 
 logger = StructuredLogger.get_logger("resource-loader")
 
+# In-memory cache for static resources (avoids redundant MongoDB queries)
+# Key: business_id, Value: (resources, timestamp)
+_resource_cache: Dict[str, Tuple[List[Dict[str, Any]], float]] = {}
+_CACHE_TTL_SECONDS = 300  # 5 minutes
+
 
 class ResourceLoader:
     """
@@ -14,6 +20,8 @@ class ResourceLoader:
     and dynamic resources (AI summaries, DB insights).
 
     Uses BusinessSummaryStore + MongoDB-backed static resources.
+    Caches results in-memory to avoid redundant MongoDB queries (was hitting
+    MongoDB twice per request for an empty collection — pure waste).
     """
 
     def __init__(self, repository: Any, collection_name: str = "static_resources") -> None:
@@ -28,7 +36,16 @@ class ResourceLoader:
         """
         Fetch static resources (FAQs, rules, etc.) for a given business_id.
         Falls back to 'global' if nothing is found.
+        Uses in-memory cache with 5-minute TTL to avoid redundant MongoDB queries.
         """
+        now = time.time()
+
+        # Check in-memory cache first
+        if business_id in _resource_cache:
+            cached_resources, cached_at = _resource_cache[business_id]
+            if now - cached_at < _CACHE_TTL_SECONDS:
+                return cached_resources
+
         document = self.repository.find_one(
             self.static_collection,
             {"business_id": business_id, "resource_type": "faq"}
@@ -41,7 +58,12 @@ class ResourceLoader:
                 {"business_id": "global", "resource_type": "faq"}
             )
 
-        return document.get("faqs", []) if document else []
+        resources = document.get("faqs", []) if document else []
+
+        # Cache the result (even empty results — that's the common case)
+        _resource_cache[business_id] = (resources, now)
+
+        return resources
 
     def load_resources(self,  business_id: str) -> List[Dict[str, Any]]:
         resources: List[Dict[str, Any]] = []
