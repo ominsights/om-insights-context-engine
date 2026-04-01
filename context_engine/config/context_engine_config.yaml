@@ -107,7 +107,7 @@ caching:
   semantic_cache:
     # Master switch for tiered cache (Tier 1 exact match)
     # Set to true only after verifying in staging/dev
-    enabled: false
+    enabled: true
     # Tier 2 (semantic/vector search) — separate feature flag
     # Enable when scale justifies the embedding model overhead (~200MB RAM)
     tier2_enabled: false

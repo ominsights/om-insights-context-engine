@@ -17,10 +17,7 @@
 
 # Cache Models
 from context_engine.models.cache_models import (
-    CachedResponse,
-    SemanticCacheEntry,
     ToolCacheEntry,
-    CacheStatisticsSnapshot,
     CompressedHistory,
     OptimizedContext,
 )
@@ -35,10 +32,7 @@ from context_engine.models.business_context import BusinessContext
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 
 __all__ = [
-    "CachedResponse",
-    "SemanticCacheEntry",
     "ToolCacheEntry",
-    "CacheStatisticsSnapshot",
     "CompressedHistory",
     "OptimizedContext",
     "ParallelLoadResult",

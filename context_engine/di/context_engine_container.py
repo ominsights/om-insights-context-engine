@@ -17,7 +17,7 @@ Architecture:
 ├─────────────────────────────────────────────────────────────────────┤
 │  ContextEngineContainer (this file)                                 │
 │  ├── MCP (tool_cache, mcp_client)                                   │
-│  ├── Caching (semantic_cache)                                       │
+│  ├── Caching (tiered_cache: exact + semantic)                       │
 │  ├── Context Components (context_loader, persistence, prompt)       │
 │  ├── Phases (pre_llm, llm, post_llm)                                │
 │  └── Service (context_engine_service, cache_interceptor)            │
@@ -33,10 +33,7 @@ from dependency_injector import containers, providers
 
 from context_engine.cache.cache_interceptor import CacheInterceptor
 from context_engine.cache.mcp_tool_cache import MCPToolCache
-# Caching (legacy)
-from context_engine.cache.semantic_cache import SemanticCache
 # Caching (V2 tiered)
-from context_engine.cache.cache_scope import CacheScope
 from context_engine.cache.cache_stats import CacheStats
 from context_engine.cache.embedding_service import LocalEmbeddingService
 from context_engine.cache.exact_match_cache import ExactMatchCache
@@ -123,15 +120,6 @@ class ContextEngineContainer(CoreInfraContainer):
     # ═══════════════════════════════════════════════════════════════════════════
     # CACHING
     # ═══════════════════════════════════════════════════════════════════════════
-
-    # Legacy semantic cache (deprecated — kept for rollback)
-    semantic_cache = providers.Singleton(SemanticCache, redis_client=CoreInfraContainer.async_redis_client,
-                                         openai_api_key=CoreInfraContainer.config.llm.api_key,
-                                         embedding_model_name="text-embedding-3-small",
-                                         similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
-                                         ttl_seconds=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
-                                         max_entries=CoreInfraContainer.config.caching.semantic_cache.max_entries,
-                                         max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope, )
 
     # V2 Tiered Cache Components
     embedding_service = providers.Singleton(
