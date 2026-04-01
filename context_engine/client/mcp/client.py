@@ -144,6 +144,11 @@ class MCPClient(ToolExecutorProtocol):
                         extra={"business_id": business_id, "active_tools": valid_tools})
                 else:
                     # LLM selects tools based on query
+                    # IMPORTANT: Exclude custom tools from LLM auto-selection.
+                    # Custom tools (slug starts with "custom_") only run when
+                    # explicitly selected by the user via active_tools.
+                    system_tools = [t for t in tools if not getattr(t, 'name', '').startswith('custom_')]
+
                     conversation_history = getattr(mcp_context, "history", None) or []
                     conversation_summary = getattr(mcp_context, "summary_memory", None) or ""
 
@@ -151,7 +156,7 @@ class MCPClient(ToolExecutorProtocol):
                     document_filenames = getattr(request, 'document_filenames', None) or []
 
                     selection = await asyncio.wait_for(
-                        self.tool_selector.select_tool(query, tools,
+                        self.tool_selector.select_tool(query, system_tools,
                             conversation_history=conversation_history, conversation_summary=conversation_summary,
                             config=getattr(mcp_context, "langchain_config", None), business_id=business_id,
                             session_id=mcp_context.session_id, conversation_id=mcp_context.conversation_id,
