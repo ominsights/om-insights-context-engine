@@ -33,8 +33,15 @@ from dependency_injector import containers, providers
 
 from context_engine.cache.cache_interceptor import CacheInterceptor
 from context_engine.cache.mcp_tool_cache import MCPToolCache
-# Caching
+# Caching (legacy)
 from context_engine.cache.semantic_cache import SemanticCache
+# Caching (V2 tiered)
+from context_engine.cache.cache_scope import CacheScope
+from context_engine.cache.cache_stats import CacheStats
+from context_engine.cache.embedding_service import LocalEmbeddingService
+from context_engine.cache.exact_match_cache import ExactMatchCache
+from context_engine.cache.semantic_cache_v2 import SemanticCacheV2
+from context_engine.cache.tiered_cache import TieredCache
 from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
 # MCP
 from context_engine.di.mcp_client_container import MCPClientContainer
@@ -117,13 +124,49 @@ class ContextEngineContainer(CoreInfraContainer):
     # CACHING
     # ═══════════════════════════════════════════════════════════════════════════
 
+    # Legacy semantic cache (deprecated — kept for rollback)
     semantic_cache = providers.Singleton(SemanticCache, redis_client=CoreInfraContainer.async_redis_client,
                                          openai_api_key=CoreInfraContainer.config.llm.api_key,
-                                         embedding_model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model,
+                                         embedding_model_name="text-embedding-3-small",
                                          similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
                                          ttl_seconds=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
                                          max_entries=CoreInfraContainer.config.caching.semantic_cache.max_entries,
                                          max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope, )
+
+    # V2 Tiered Cache Components
+    embedding_service = providers.Singleton(
+        LocalEmbeddingService,
+        model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model,
+    )
+
+    exact_match_cache = providers.Singleton(
+        ExactMatchCache,
+        redis_client=CoreInfraContainer.async_redis_client,
+        default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
+    )
+
+    semantic_cache_v2 = providers.Singleton(
+        SemanticCacheV2,
+        redis_client=CoreInfraContainer.async_redis_client,
+        embedding_service=embedding_service,
+        similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
+        default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
+        max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope,
+    )
+
+    cache_stats = providers.Singleton(
+        CacheStats,
+        redis_client=CoreInfraContainer.async_redis_client,
+    )
+
+    tiered_cache = providers.Singleton(
+        TieredCache,
+        exact_cache=exact_match_cache,
+        semantic_cache=semantic_cache_v2,
+        stats=cache_stats,
+        enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
+        tier2_enabled=CoreInfraContainer.config.caching.semantic_cache.tier2_enabled,
+    )
 
     # ═══════════════════════════════════════════════════════════════════════════
     # CONTEXT COMPONENTS
@@ -187,5 +230,5 @@ class ContextEngineContainer(CoreInfraContainer):
                                                  telemetry=CoreInfraContainer.telemetry_coordinator, )
 
     cache_interceptor = providers.Singleton(CacheInterceptor, service=context_engine_service,
-                                            semantic_cache=semantic_cache,
+                                            tiered_cache=tiered_cache,
                                             enabled=CoreInfraContainer.config.caching.semantic_cache.enabled, )

@@ -41,6 +41,36 @@ async def startup_event():
         # Non-fatal — transport will auto-connect on first request
         logger.warning(f"MCP transport startup connection failed (will retry on first request): {e}")
 
+    # Initialize tiered cache (V2): preload embedding model + ensure vector index
+    try:
+        container = ContainerManager.get_container()
+        cache_enabled = container.config.caching.semantic_cache.enabled()
+        tier2_enabled = container.config.caching.semantic_cache.tier2_enabled()
+
+        if cache_enabled:
+            logger.info("Tiered cache enabled (Tier 1: exact match)")
+
+            if tier2_enabled:
+                # Preload embedding model to avoid first-request latency (~10s cold load)
+                embedding_svc = container.embedding_service()
+                embedding_svc.preload()
+                logger.info("Embedding model preloaded for Tier 2")
+
+                # Ensure Redis vector search index exists for Tier 2
+                sem_cache = container.semantic_cache_v2()
+                index_ok = await sem_cache.ensure_index()
+                if index_ok:
+                    logger.info("Tier 2 (semantic) vector index ready")
+                else:
+                    logger.warning("Tier 2 (semantic) index creation failed — Tier 2 disabled at runtime")
+            else:
+                logger.info("Tier 2 (semantic) disabled by feature flag — Tier 1 only")
+        else:
+            logger.info("Tiered cache disabled — skipping all cache setup")
+    except Exception as e:
+        # Non-fatal — cache is optional, pipeline works without it
+        logger.warning(f"Tiered cache startup failed (non-fatal): {e}")
+
     logger.info("Context Engine startup complete")
 
 

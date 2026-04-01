@@ -103,25 +103,30 @@ mcp:
 
 # Caching Configuration
 caching:
-  # Semantic Cache Configuration
+  # Semantic Cache Configuration (V2 — Tiered: Exact Match + Vector Search)
   semantic_cache:
-    # Enable semantic caching (default: false)
-    # DISABLED: Analysis showed net-negative impact — adds 0.4-2.3s overhead per request
-    # via OpenAI embedding generation + O(n) Redis scan, with near-zero hit rate for
-    # professional document queries. Re-enable when replaced with exact-match or
-    # Redis vector search implementation.
+    # Master switch for tiered cache (Tier 1 exact match)
+    # Set to true only after verifying in staging/dev
     enabled: false
-    # Similarity threshold for cache hits (default: 0.92, range: 0-1)
+    # Tier 2 (semantic/vector search) — separate feature flag
+    # Enable when scale justifies the embedding model overhead (~200MB RAM)
+    tier2_enabled: false
+    # Similarity threshold for Tier 2 semantic hits (default: 0.92, range: 0-1)
     similarity_threshold: 0.92
     # Cache entry TTL in seconds (default: 600 = 10 minutes)
-    # Most repeated queries happen within minutes; short TTL naturally limits memory
     ttl_seconds: 600
     # Maximum number of cache entries globally (default: 10000)
     max_entries: 10000
     # Maximum entries per business (prevents one business from hogging cache)
     max_entries_per_scope: 50
-    # Embedding model for semantic similarity (OpenAI — no local model to maintain)
-    embedding_model: "text-embedding-3-small"
+    # Local embedding model for Tier 2 semantic similarity
+    # all-MiniLM-L6-v2: 384 dims, ~5ms on CPU, zero external API calls
+    embedding_model: "all-MiniLM-L6-v2"
+    # HNSW index parameters for Tier 2 (Redis Vector Search)
+    hnsw:
+      m: 16
+      ef_construction: 200
+      ef_runtime: 50
   
   # MCP Tool Result Cache Configuration
   tool_cache:

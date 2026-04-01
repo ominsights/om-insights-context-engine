@@ -99,3 +99,12 @@ class OptimizedContext(BaseModel):
     selected_resources: List[Any] = Field(default_factory=list)
     total_tokens: int
     ranking_scores: Dict[str, float] = Field(default_factory=dict)
+
+
+class TieredCacheResult(BaseModel):
+    """Result from the tiered cache system."""
+    response: str
+    response_mode: Optional[str] = None
+    cache_tier: str = Field(description="Which tier served this: 'exact' or 'semantic'")
+    similarity_score: Optional[float] = Field(None, ge=0.0, le=1.0)
+    query_text: Optional[str] = None
