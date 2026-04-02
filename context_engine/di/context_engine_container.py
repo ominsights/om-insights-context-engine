@@ -204,7 +204,8 @@ class ContextEngineContainer(CoreInfraContainer):
                                         parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
                                         tool_executor=mcp.mcp_client, prompt_builder=prompt_builder, )
 
-    llm_phase = providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm, timeout_seconds=60, )
+    llm_phase = providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
+                                    timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
 
     post_llm_phase = providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
                                          timeout_seconds=30, )

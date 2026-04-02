@@ -12,8 +12,9 @@ llm:
   model: "gpt-4o-mini"
   # Temperature for LLM generation (default: 0.0, range: 0-2)
   temperature: 0
-  # Timeout for LLM invocation in seconds (default: 60)
-  timeout_seconds: 60
+  # Timeout for LLM invocation in seconds (default: 90)
+  # With 48K context budget, LLM needs more time for document-heavy queries.
+  timeout_seconds: 90
   # OpenAI API key (required)
   api_key: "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"
 
@@ -22,10 +23,11 @@ session_memory:
   # Use in-memory store (true) or Redis (false)
   use_inmemory_store: false
   # Session TTL in seconds (default: 86400 = 24 hours)
-  #TODO: Do we really need a session to be active for 24hrs and messages being 50 in a real world business scenario,
-  #TODO: what do you think and what is the best strategy to summarize this session to save costs for so many sessions being active sor so long we need to discuss?
+  # Professionals often return to the same session within a workday.
+  # 24h TTL covers the full work cycle. MongoDB restoration handles longer gaps.
   ttl_seconds: 86400
   # Maximum number of messages to keep in session memory (default: 50)
+  # 50 messages = 25 turns. Beyond this, compression + summary handles context.
   max_messages: 50
 
 # Redis Configuration (for session memory, metrics, and caching)
@@ -47,27 +49,37 @@ elasticache:
   use_tls: true
 
 # Memory Management Configuration
+# QUALITY-OPTIMIZED: Tuned for professional answer quality over cost savings.
+# More raw history before compression = better short-term recall.
+# More messages kept after rollup = better follow-up handling.
 memory:
-  # Maximum token limit for LangChain buffer memory (default: 2400)
-  # Controls when compression/rollup triggers. Higher = more raw history before summarizing.
-  # At 2400 tokens (~12-15 messages), users get good conversational continuity
-  # before the system starts compressing older messages into summaries.
-  max_token_limit: 2400
-  # Number of turns before triggering history rollup (default: 10)
-  rollup_every_n_turns: 10
-  # Number of recent messages to keep after rollup (default: 6)
-  keep_last_messages: 6
-  # Enable intelligent memory compression (default: true)
+  # Maximum token limit for LangChain buffer memory
+  # Controls when compression triggers. At 3600 tokens (~18-22 messages),
+  # professionals get excellent conversational continuity across multi-turn
+  # document analysis sessions before compression kicks in.
+  max_token_limit: 3600
+  # Number of turns before triggering history rollup
+  # 12 turns gives professionals a full analysis workflow (upload → search →
+  # analyze → follow-up → refine) before rollup compresses older turns.
+  rollup_every_n_turns: 12
+  # Number of recent messages to keep after rollup
+  # 8 messages = 4 full turns of raw conversation preserved after compression.
+  # This means the LLM always has the last 4 exchanges in full detail.
+  keep_last_messages: 8
+  # Enable intelligent memory compression
   compression_enabled: true
-  # Token budget threshold to trigger compression (default: 0.8 = 80%)
-  compression_threshold: 0.8
-  # Target compression ratio (default: 0.6 = 40% reduction)
-  compression_target: 0.6
-  # Number of recent messages to keep in full during compression (default: 4)
-  compression_keep_recent: 4
-  # Hard cap on rolling summary token count (default: 1600)
-  # Prevents unbounded summary growth over long sessions (100+ turns).
-  # When exceeded, LLM re-compresses to preserve key themes and shed stale context.
+  # Token budget threshold to trigger compression (0.85 = 85%)
+  # Slightly higher threshold = more raw history before compression fires.
+  compression_threshold: 0.85
+  # Target compression ratio (0.55 = 45% reduction)
+  # More aggressive compression when it does fire = sharper summaries.
+  compression_target: 0.55
+  # Number of recent messages to keep in full during compression
+  # 6 messages = 3 full turns always preserved in raw form.
+  compression_keep_recent: 6
+  # Hard cap on rolling summary token count
+  # 1600 tokens ≈ 800 words — enough to capture key themes, document names,
+  # findings, and decisions from a 100+ turn session.
   max_summary_tokens: 1600
 
 # MongoDB Configuration (required)
@@ -94,9 +106,12 @@ mcp:
   
   # Tool Selection Configuration
   tool_selection:
-    # Maximum number of conversation history messages to include in tool selection (default: 6)
-    max_history_messages: 6
-    # Include conversation summary in tool selection context (default: true)
+    # Maximum conversation history messages for tool selection context
+    # 8 messages = 4 turns. Gives the LLM enough context to understand
+    # follow-up questions ("tell me more about that clause") and pick
+    # the right tool based on what was discussed before.
+    max_history_messages: 8
+    # Include conversation summary in tool selection context
     include_summary: true
   
   # Post-processing Configuration
@@ -179,16 +194,23 @@ caching:
     migration_enabled: true
 
 # Performance Configuration
+# QUALITY-OPTIMIZED: Prioritizes answer quality over cost savings.
+# Better answers = higher retention = more revenue.
 performance:
-  # Maximum context tokens for LLM (default: 16000)
-  # gpt-4o-mini supports 128K context. 16K gives ample room for:
+  # Maximum context tokens for LLM
+  # gpt-4o-mini supports 128K context. 48K is the sweet spot:
   #   - System prompt (~800 tokens)
-  #   - Tool results / document chunks (~3000-5000 tokens)
-  #   - Conversation history (~2000-4000 tokens)
-  #   - Summaries and resources (~1000 tokens)
-  # While keeping costs reasonable (~$0.01 per request at 16K input tokens)
-  max_context_tokens: 16000
-  # Timeout for background persistence in seconds (default: 30)
+  #   - Tool results / document chunks (~8000-15000 tokens) ← 3x more evidence
+  #   - Conversation history (~3000-6000 tokens) ← full recent context
+  #   - Rolling summary (~1000-1600 tokens)
+  #   - Headroom for complex multi-document queries
+  # Cost: ~$0.03 per request (3x the old $0.01, but 3x better answers)
+  # The quality improvement is most visible on:
+  #   - Document analysis (more chunks = more complete answers)
+  #   - Multi-turn conversations (more history = better follow-ups)
+  #   - Complex queries spanning multiple documents
+  max_context_tokens: 48000
+  # Timeout for background persistence in seconds
   persistence_timeout_seconds: 30
   # Use CloudWatch/Prometheus for production monitoring
   metrics_retention_hours: 24

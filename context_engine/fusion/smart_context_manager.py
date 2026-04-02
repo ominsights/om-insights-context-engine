@@ -79,7 +79,7 @@ class SmartContextManager:
     """
 
     def __init__(self, reranker: Optional[Any] = None, token_counter: Optional[Callable[[str], int]] = None,
-                 max_tokens: int = 16000, encoding_name: str = "cl100k_base", recent_message_count: int = 8):
+                 max_tokens: int = 16000, encoding_name: str = "cl100k_base", recent_message_count: int = 10):
         """
         Initialize the Smart Context Manager.
         
@@ -88,7 +88,8 @@ class SmartContextManager:
             token_counter: Optional custom token counting function
             max_tokens: Maximum tokens allowed in optimized context
             encoding_name: Tiktoken encoding name for token counting
-            recent_message_count: Number of recent messages to preserve (default: 5)
+            recent_message_count: Default recent messages to preserve (default: 10)
+                                  Adaptive window adjusts this per-query (4-16).
         """
         self.reranker = reranker
         self.max_tokens = max_tokens
@@ -153,12 +154,12 @@ class SmartContextManager:
         )
 
         if is_followup:
-            # Give more history for follow-ups (up to 12 messages = 6 turns)
-            return min(12, chat_history_length)
+            # Give more history for follow-ups (up to 16 messages = 8 turns)
+            return min(16, chat_history_length)
 
         # Long, self-contained query → standalone, needs less history
         if word_count >= 20:
-            return min(4, chat_history_length)
+            return min(6, chat_history_length)
 
         # Default
         return min(self.recent_message_count, chat_history_length)
