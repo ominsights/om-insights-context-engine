@@ -52,10 +52,9 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
         # Extract human messages from history
         history = [m for m in langchain_memory.chat_memory.messages if isinstance(m, HumanMessage)]
 
-        # Get resources from parallel load result
+        # Resources slot — currently empty, ready for future data sources
+        # (e.g., business profile from registration, admin-configured knowledge base)
         resources = []
-        if business_resources and hasattr(business_resources, 'business_resources'):
-            resources = business_resources.business_resources or []
 
         mcp_context = MCPContext(request=request, session_id=request.session_id,
             conversation_id=request.conversation_id, history=history,

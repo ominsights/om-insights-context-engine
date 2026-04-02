@@ -60,6 +60,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             language_model: BaseLanguageModel, *, max_token_limit: int = 1600, rollup_every_n_turns: int = 10,
             keep_last_messages: int = 4, compression_enabled: bool = True, compression_threshold: float = 0.8,
             compression_target: float = 0.6, compression_keep_recent: int = 3,
+            max_summary_tokens: int = 1600,
             compression_strategy: Optional[MemoryCompressionProtocol] = None, ) -> None:
         """
         Initialize the Persistence Coordinator with storage and configuration.
@@ -75,6 +76,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             compression_threshold: Token budget threshold to trigger compression (default: 0.8 = 80%)
             compression_target: Target compression ratio (default: 0.6 = 40% reduction)
             compression_keep_recent: Number of recent messages to keep in full during compression (default: 3)
+            max_summary_tokens: Hard cap on rolling summary token count (default: 1600)
             compression_strategy: Optional injectable compression strategy (uses default if None)
         """
         self.session_memory_store = session_memory_store
@@ -94,7 +96,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             self.compression_strategy = DefaultCompressionStrategy(language_model=language_model,
                 max_token_limit=max_token_limit, compression_threshold=compression_threshold,
                 compression_target=compression_target, compression_keep_recent=compression_keep_recent,
-                rollup_every_n_turns=rollup_every_n_turns, keep_last_messages=keep_last_messages, )
+                rollup_every_n_turns=rollup_every_n_turns, keep_last_messages=keep_last_messages,
+                max_summary_tokens=max_summary_tokens, )
         else:
             self.compression_strategy = None
 

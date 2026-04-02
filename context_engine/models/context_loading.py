@@ -18,10 +18,6 @@ class ParallelLoadResult(BaseModel):
         None,
         description="Loaded business summaries (session-level or business-level)"
     )
-    business_resources: List[Dict[str, Any]] = Field(
-        default_factory=list,
-        description="Loaded business resources"
-    )
     load_times: Dict[str, float] = Field(
         default_factory=dict,
         description="Load time in seconds for each source"

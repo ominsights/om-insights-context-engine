@@ -65,6 +65,10 @@ memory:
   compression_target: 0.6
   # Number of recent messages to keep in full during compression (default: 4)
   compression_keep_recent: 4
+  # Hard cap on rolling summary token count (default: 1600)
+  # Prevents unbounded summary growth over long sessions (100+ turns).
+  # When exceeded, LLM re-compresses to preserve key themes and shed stale context.
+  max_summary_tokens: 1600
 
 # MongoDB Configuration (required)
 mongo:

@@ -12,7 +12,7 @@ Architecture:
 ┌─────────────────────────────────────────────────────────────────────┐
 │  CoreInfraContainer (inherited)                                     │
 │  ├── config, core, mongo_adapter, session_memory_store              │
-│  ├── summary_store, static_resource_store, llm                      │
+│  ├── summary_store, llm                                             │
 │  └── async_redis_client, performance_metrics, telemetry             │
 ├─────────────────────────────────────────────────────────────────────┤
 │  ContextEngineContainer (this file)                                 │
@@ -174,7 +174,6 @@ class ContextEngineContainer(CoreInfraContainer):
         context_manager=smart_context_manager, )
 
     parallel_context_loader = providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
-                                                  resource_loader=CoreInfraContainer.static_resource_store,
                                                   timeout=2.0, )
 
     context_loader = providers.Singleton(ContextLoader, store=CoreInfraContainer.session_memory_store,
@@ -192,7 +191,8 @@ class ContextEngineContainer(CoreInfraContainer):
                                                   compression_enabled=CoreInfraContainer.config.memory.compression_enabled,
                                                   compression_threshold=CoreInfraContainer.config.memory.compression_threshold,
                                                   compression_target=CoreInfraContainer.config.memory.compression_target,
-                                                  compression_keep_recent=CoreInfraContainer.config.memory.compression_keep_recent, )
+                                                  compression_keep_recent=CoreInfraContainer.config.memory.compression_keep_recent,
+                                                  max_summary_tokens=CoreInfraContainer.config.memory.max_summary_tokens, )
 
     # ═══════════════════════════════════════════════════════════════════════════
     # PHASES
