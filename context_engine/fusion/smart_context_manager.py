@@ -110,6 +110,59 @@ class SmartContextManager:
         # Token count cache for performance optimization
         self._token_cache: Dict[str, int] = {}
 
+    # ── Adaptive History Window ─────────────────────────────────
+    # Follow-up queries need more history; standalone queries need less.
+    # This optimizes token budget — more room for tool results when
+    # history isn't needed, more history when it is.
+    _FOLLOWUP_INDICATORS = frozenset({
+        "this", "that", "these", "those", "it", "them",
+        "above", "previous", "earlier", "before",
+        "next", "also", "another", "more", "further",
+        "same", "similar", "again", "continue",
+        "what about", "how about", "and the", "but what",
+    })
+
+    def _compute_adaptive_message_count(self, query: str, chat_history_length: int) -> int:
+        """
+        Dynamically adjust history window based on query type.
+        
+        - Follow-up queries (short, referential): more history (up to 12)
+        - Standalone queries (long, self-contained): less history (4-6)
+        - Default: configured recent_message_count
+        
+        Vertical-agnostic — works for any domain.
+        
+        Args:
+            query: Current user query
+            chat_history_length: Number of messages in chat history
+            
+        Returns:
+            Number of recent messages to include
+        """
+        if chat_history_length == 0:
+            return 0
+
+        query_lower = query.lower().strip()
+        query_words = query_lower.split()
+        word_count = len(query_words)
+
+        # Short query with referential words → follow-up, needs more history
+        is_followup = (
+            word_count <= 10
+            and any(indicator in query_lower for indicator in self._FOLLOWUP_INDICATORS)
+        )
+
+        if is_followup:
+            # Give more history for follow-ups (up to 12 messages = 6 turns)
+            return min(12, chat_history_length)
+
+        # Long, self-contained query → standalone, needs less history
+        if word_count >= 20:
+            return min(4, chat_history_length)
+
+        # Default
+        return min(self.recent_message_count, chat_history_length)
+
     def _count_tokens_tiktoken(self, text: str) -> int:
         """
         Count tokens using tiktoken encoder.
@@ -193,9 +246,13 @@ class SmartContextManager:
         query_tokens = self.token_counter(query) + 4
         used_tokens += query_tokens
 
-        # Step 1: Include recent messages only (summary handles older context)
-        recent_messages = chat_history[-self.recent_message_count:] if chat_history else []
-        dropped_elements["messages"] = max(0, len(chat_history) - self.recent_message_count)
+        # Step 1: Include recent messages (adaptive window based on query type)
+        adaptive_count = self._compute_adaptive_message_count(query, len(chat_history))
+        if adaptive_count > 0 and chat_history:
+            recent_messages = chat_history[-adaptive_count:]
+        else:
+            recent_messages = []
+        dropped_elements["messages"] = max(0, len(chat_history) - len(recent_messages))
 
         selected_messages = []
         for msg in recent_messages:

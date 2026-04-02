@@ -80,6 +80,23 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
         # Initialize intelligent compressor
         self.compressor = IntelligentMemoryCompressor(llm=language_model, compression_target=compression_target)
 
+    # ── Custom summary prompt (vertical-agnostic, professional-grade) ────
+    SUMMARY_PROMPT = (
+        "You are summarizing a professional's work session with an AI assistant. "
+        "Produce a concise, information-dense summary that preserves:\n"
+        "- Document names, section/clause numbers, and specific findings\n"
+        "- Names of people, organizations, and project/matter identifiers\n"
+        "- Dates, amounts, deadlines, and quantitative facts\n"
+        "- The professional's conclusions, decisions, and next steps\n"
+        "- Tools used and what data they returned\n\n"
+        "Drop: greetings, repeated questions, tool execution mechanics, "
+        "generic AI disclaimers, and any content that wouldn't help continue "
+        "the conversation later.\n\n"
+        "Existing summary:\n{existing_summary}\n\n"
+        "New messages:\n{new_messages}\n\n"
+        "Updated summary:"
+    )
+
     def compress_and_rollup(self, *, messages: List[BaseMessage], prior_summary: str, keep_recent: int,
             max_token_limit: int, ) -> Dict[str, Any]:
         """
@@ -113,9 +130,8 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
             return {"summary": prior_summary, "retained_messages": retained_messages, "compression_applied": False,
                 "rollup_applied": False, "summary_updated": False, "timings": {"compress_rollup_ms": 0.0}}
 
-        # Single LLM call to summarize older messages
-        temporary_memory = ConversationSummaryBufferMemory(llm=self.language_model, return_messages=True)
-        new_summary = temporary_memory.predict_new_summary(older_messages, prior_summary)
+        # Single LLM call to summarize older messages with professional-grade prompt
+        new_summary = self._generate_professional_summary(older_messages, prior_summary)
 
         # Enforce hard cap on summary size to prevent unbounded growth
         new_summary = self._enforce_summary_cap(new_summary)
@@ -174,11 +190,49 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
         if not delta_messages:
             return prior_summary
 
-        temporary_memory = ConversationSummaryBufferMemory(llm=self.language_model, return_messages=True)
-        updated = temporary_memory.predict_new_summary(delta_messages, prior_summary)
+        updated = self._generate_professional_summary(delta_messages, prior_summary)
 
         # Enforce hard cap on summary size to prevent unbounded growth
         return self._enforce_summary_cap(updated)
+
+    def _generate_professional_summary(self, messages: List[BaseMessage], prior_summary: str) -> str:
+        """
+        Generate a professional-grade summary using our custom prompt.
+        
+        Unlike LangChain's generic predict_new_summary, this prompt is tuned
+        for professional work sessions — preserving document names, findings,
+        dates, and decisions while dropping conversational noise.
+        
+        Args:
+            messages: Messages to summarize
+            prior_summary: Existing rolling summary
+            
+        Returns:
+            Updated summary string
+        """
+        if not messages:
+            return prior_summary
+
+        # Format messages as readable text
+        msg_lines = []
+        for msg in messages:
+            role = "User" if isinstance(msg, HumanMessage) else "AI"
+            content = getattr(msg, "content", "") or ""
+            msg_lines.append(f"{role}: {content}")
+        new_messages_text = "\n".join(msg_lines)
+
+        prompt = self.SUMMARY_PROMPT.format(
+            existing_summary=prior_summary or "(no prior summary)",
+            new_messages=new_messages_text,
+        )
+
+        try:
+            return self.language_model.predict(prompt)
+        except Exception as e:
+            # Fallback to LangChain's default if custom prompt fails
+            logger.warning(f"Custom summary prompt failed, falling back to default: {e}")
+            temporary_memory = ConversationSummaryBufferMemory(llm=self.language_model, return_messages=True)
+            return temporary_memory.predict_new_summary(messages, prior_summary)
 
     def _enforce_summary_cap(self, summary: str) -> str:
         """

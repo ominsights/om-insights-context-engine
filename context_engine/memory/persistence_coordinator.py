@@ -162,6 +162,15 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
                 # 20s for session persistence (includes potential LLM summarization)
             )
 
+            # Enrich the last AI message with turn metadata (tools used, documents referenced)
+            # This makes summaries more informative — "analyzed clause 4.2 of contract.pdf"
+            # instead of just "discussed contract clauses"
+            turn_meta = self._extract_turn_metadata(mcp_context)
+            if turn_meta:
+                await asyncio.to_thread(
+                    self._enrich_last_ai_message, business_id, session_id, user_id, turn_meta
+                )
+
             # Get actual_turn_for_mongo (never resets) for business summary tracking
             # This is the true cumulative turn count, not affected by rollup resets
             actual_turn_for_mongo = session_result.get("actual_turn_for_mongo", session_result.get("total_turns", 0))
@@ -358,9 +367,26 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             # The rolling summary already captures conversation context and user intent
             summary_to_store = rolling_summary if rolling_summary else "No summary available yet"
 
+            # Save last N raw messages for session restoration (Enhancement 3)
+            # When Redis TTL expires and user returns, these messages provide
+            # specific recall ("you found clause 4.2 has a $500K cap") instead of
+            # just vague summary context ("you discussed contract clauses")
+            recent_messages_for_restore = []
+            if conversation_history:
+                keep_count = min(self.keep_last_messages, len(conversation_history))
+                for msg in conversation_history[-keep_count:]:
+                    role = "human" if isinstance(msg, HumanMessage) else "ai"
+                    content = getattr(msg, "content", "") or ""
+                    recent_messages_for_restore.append({"role": role, "content": content})
+
             # Prepare summary dict for MongoDB
-            mcp_context.response = {"session_summary": summary_to_store, "session_id": mcp_context.session_id,
-                                    "turn_count": total_turns, "last_updated": time.time()}
+            mcp_context.response = {
+                "session_summary": summary_to_store,
+                "session_id": mcp_context.session_id,
+                "turn_count": total_turns,
+                "last_updated": time.time(),
+                "recent_messages": recent_messages_for_restore,
+            }
 
             # Write to MongoDB
             self.summary_store.update_summaries(mcp_context)
@@ -370,6 +396,77 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
             timings["mongo_write_ms"] = 0.0
 
         return {"timings": timings, "summary_persisted": summary_persisted}
+
+    @staticmethod
+    def _extract_turn_metadata(mcp_context: MCPContext) -> Dict[str, Any]:
+        """
+        Extract structured metadata from the current turn's MCP context.
+        
+        This metadata enriches the AI message in session history, making
+        rolling summaries more informative. Vertical-agnostic — works for
+        any professional domain.
+        
+        Args:
+            mcp_context: MCP context containing request and tool results
+            
+        Returns:
+            Dict with tools_used, documents_referenced, and domain
+        """
+        meta = {}
+
+        # Tools that were executed this turn
+        retrieved_chunks = getattr(mcp_context, "retrieved_chunks", None)
+        active_tools = getattr(mcp_context.request, "active_tools", None)
+        if active_tools:
+            meta["tools_used"] = active_tools
+
+        # Documents referenced (from request filters or filenames)
+        filters = getattr(mcp_context.request, "filters", None) or {}
+        doc_id = filters.get("document_id")
+        if doc_id:
+            meta["document_id"] = doc_id
+
+        doc_filenames = getattr(mcp_context.request, "document_filenames", None)
+        if doc_filenames:
+            meta["documents_referenced"] = doc_filenames[:5]  # Cap to avoid bloat
+
+        # Domain context
+        domain = getattr(mcp_context.request, "domain", None)
+        if domain and domain != "all":
+            meta["domain"] = domain
+
+        return meta
+
+    def _enrich_last_ai_message(self, business_id: str, session_id: str,
+                                 user_id: Optional[str], turn_meta: Dict[str, Any]) -> None:
+        """
+        Enrich the last AI message in Redis with turn metadata.
+        
+        Loads the session, updates the last AI message's meta field,
+        and saves back. This is a best-effort operation — if it fails,
+        the message is still saved without metadata.
+        
+        Args:
+            business_id: Business identifier
+            session_id: Session identifier
+            user_id: Optional user identifier
+            turn_meta: Metadata to attach to the last AI message
+        """
+        try:
+            context = self.session_memory_store.load_context(business_id, session_id, user_id)
+            if not context or not context.history:
+                return
+
+            # Find the last AI message and enrich it
+            for msg in reversed(context.history):
+                if msg.role in ("ai", "assistant"):
+                    msg.meta = {**(msg.meta or {}), **turn_meta}
+                    break
+
+            self.session_memory_store.save_context(context)
+        except Exception as e:
+            # Best-effort — don't fail the turn persistence
+            logger.warning(f"Failed to enrich AI message with metadata: {e}")
 
     @staticmethod
     def _to_langchain_message(message: CEChatMessage) -> BaseMessage:
