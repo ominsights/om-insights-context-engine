@@ -10,6 +10,7 @@ Design principles:
 - When disabled, acts as a transparent passthrough with zero overhead
 """
 
+import asyncio
 import time
 from typing import Dict, Optional
 
@@ -124,7 +125,6 @@ class CacheInterceptor:
 
         # ── CACHE WRITE (fire-and-forget, never blocks response) ──
         if self._should_cache(result):
-            import asyncio
 
             async def _write_cache():
                 try:
