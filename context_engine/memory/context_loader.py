@@ -12,7 +12,7 @@ continuity for users who return after the Redis TTL window (default 24hrs).
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Tuple, Optional
 
 from langchain.memory import ConversationSummaryBufferMemory
@@ -211,18 +211,33 @@ class ContextLoader(ContextLoaderProtocol):
                 extra={"business_id": business_id, "session_id": session_id, "restored_turn_count": restored_turn_count,
                     "summary_length": len(session_summary)})
 
+            # Restore recent messages if available (Enhancement 3)
+            # These provide specific recall instead of just vague summary context
+            restored_messages = []
+            raw_messages = mongo_summary.get("recent_messages", [])
+            if raw_messages:
+                from context_engine.models.session import ChatMessage
+                for msg_dict in raw_messages:
+                    restored_messages.append(ChatMessage(
+                        role=msg_dict.get("role", "ai"),
+                        content=msg_dict.get("content", ""),
+                        meta={"restored_from_mongodb": True}
+                    ))
+                logger.info(f"Restored {len(restored_messages)} recent messages from MongoDB",
+                    extra={"business_id": business_id, "session_id": session_id})
+
             # Create restored context
             restored_context = SessionContext(
                 business_id=business_id, 
                 session_id=session_id, 
                 user_id=user_id,
-                history=[],
+                history=restored_messages,
                 meta={
                     "turn_count": "0",
                     "total_turns": str(restored_turn_count),
                     "rolling_summary": session_summary, 
                     "restored_from_mongodb": "True",
-                    "restored_at": datetime.utcnow().isoformat(), 
+                    "restored_at": datetime.now(timezone.utc).isoformat(), 
                     "restored_from_turn": str(restored_turn_count)
                 }
             )

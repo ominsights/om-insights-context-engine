@@ -44,6 +44,19 @@ def health_check():
         checks["redis"] = f"error: {str(e)[:100]}"
         logger.error("Health check: Redis failed", error=str(e))
 
+    # Check Tiered Cache status
+    try:
+        from context_engine.di.container_manager import ContainerManager
+        container = ContainerManager.get_container()
+        cache_enabled = container.config.caching.semantic_cache.enabled()
+        tier2_enabled = container.config.caching.semantic_cache.tier2_enabled()
+        checks["cache"] = {
+            "tier1_enabled": bool(cache_enabled),
+            "tier2_enabled": bool(tier2_enabled),
+        }
+    except Exception:
+        checks["cache"] = {"tier1_enabled": False, "tier2_enabled": False}
+
     if checks["status"] == "unhealthy":
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=503, content=checks)

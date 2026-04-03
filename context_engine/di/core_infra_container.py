@@ -49,7 +49,6 @@ from context_engine.memory.business_memory.business_memory_store import Business
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
 from context_engine.observability import TelemetryCoordinator
-from context_engine.resources.resource_loader import ResourceLoader
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.core_container import CoreContainer
 from shared_layer.logging import StructuredLogger
@@ -159,7 +158,6 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     - mongo_adapter: MongoDB connection
     - session_memory_store: Redis or in-memory session storage
     - summary_store: Business summary storage (MongoDB)
-    - static_resource_store: Static resources (MongoDB)
     - llm: Shared language model
     - async_redis_client: Async Redis for caching
     - telemetry_coordinator: Observability
@@ -196,10 +194,6 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     # Business Summaries Store
     summary_store = providers.Singleton(BusinessSummaryStore, repository=mongo_adapter,
         collection_name=config.mongo.collection_name, )
-
-    # Static Resources Store
-    static_resource_store = providers.Singleton(ResourceLoader, repository=mongo_adapter,
-        collection_name="static_resources", )
 
     # ───────────────────────────────────────────────────────────────────────
     # ASYNC CLIENTS

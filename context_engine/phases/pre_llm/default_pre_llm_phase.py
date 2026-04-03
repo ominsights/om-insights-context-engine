@@ -148,8 +148,6 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
                                                            langchain_memory.moving_summary_buffer) if langchain_memory.moving_summary_buffer else 0,
                                                        "history_message_count": len(
                                                            langchain_memory.chat_memory.messages),
-                                                       "resource_count": len(
-                                                           business_resources.business_resources) if business_resources.business_resources else 0,
                                                        "load_errors": business_resources.errors if hasattr(
                                                            business_resources, 'errors') else []})
 

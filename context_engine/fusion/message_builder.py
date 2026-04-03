@@ -8,7 +8,7 @@ Implements MessageBuilderProtocol from core/interfaces.py.
 
 from typing import List, Optional
 
-from langchain_core.messages import BaseMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
 from context_engine.core.interfaces import MessageBuilderProtocol
 from context_engine.fusion.prompt_composer import PromptComposer
@@ -53,6 +53,21 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
             response_mode=response_mode,
             business_description=business_description,
         )
+
+        # Detect document-scoped chat (vertical-agnostic)
+        # When filters contain document_id, the user is chatting about a specific document.
+        # Add context so the LLM knows to focus on that document's content.
+        filters = getattr(mcp_context.request, "filters", None) or {}
+        doc_id = filters.get("document_id")
+        if doc_id:
+            system_prompt += (
+                "\n\nDOCUMENT-SCOPED CONTEXT:\n"
+                "The user is chatting about a specific document. All tool results are "
+                "scoped to that document's content. Answer based on what the tool results "
+                "provide. For broad questions like 'help me with this' or 'tell me about "
+                "this document', give an overview of the key topics, parties, dates, and "
+                "important details found in the retrieved content."
+            )
 
         # Append resource chunks if any
         if resource_chunks:
@@ -102,7 +117,23 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
         # Ensure AIMessage → ToolMessage adjacency (OpenAI contract).
         # If SmartContextManager dropped some ToolMessages, only keep
         # tool_calls that still have a matching ToolMessage response.
-        if tool_selection_message and tool_result_messages:
+        if tool_result_messages:
+            if not tool_selection_message:
+                # active_tools path: frontend specified tools, so no LLM selection
+                # happened and selection_message is None. Synthesize an AIMessage
+                # with matching tool_calls so the OpenAI contract is satisfied.
+                tool_selection_message = AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": getattr(msg, "name", "tool"),
+                            "args": {},
+                            "id": getattr(msg, "tool_call_id", ""),
+                        }
+                        for msg in tool_result_messages
+                    ],
+                )
+
             result_ids = {
                 getattr(msg, "tool_call_id", None)
                 for msg in tool_result_messages

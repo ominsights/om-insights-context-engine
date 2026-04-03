@@ -12,12 +12,12 @@ Architecture:
 ┌─────────────────────────────────────────────────────────────────────┐
 │  CoreInfraContainer (inherited)                                     │
 │  ├── config, core, mongo_adapter, session_memory_store              │
-│  ├── summary_store, static_resource_store, llm                      │
+│  ├── summary_store, llm                                             │
 │  └── async_redis_client, performance_metrics, telemetry             │
 ├─────────────────────────────────────────────────────────────────────┤
 │  ContextEngineContainer (this file)                                 │
 │  ├── MCP (tool_cache, mcp_client)                                   │
-│  ├── Caching (semantic_cache)                                       │
+│  ├── Caching (tiered_cache: exact + semantic)                       │
 │  ├── Context Components (context_loader, persistence, prompt)       │
 │  ├── Phases (pre_llm, llm, post_llm)                                │
 │  └── Service (context_engine_service, cache_interceptor)            │
@@ -33,8 +33,12 @@ from dependency_injector import containers, providers
 
 from context_engine.cache.cache_interceptor import CacheInterceptor
 from context_engine.cache.mcp_tool_cache import MCPToolCache
-# Caching
-from context_engine.cache.semantic_cache import SemanticCache
+# Caching (V2 tiered)
+from context_engine.cache.cache_stats import CacheStats
+from context_engine.cache.embedding_service import LocalEmbeddingService
+from context_engine.cache.exact_match_cache import ExactMatchCache
+from context_engine.cache.semantic_cache_v2 import SemanticCacheV2
+from context_engine.cache.tiered_cache import TieredCache
 from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
 # MCP
 from context_engine.di.mcp_client_container import MCPClientContainer
@@ -117,17 +121,40 @@ class ContextEngineContainer(CoreInfraContainer):
     # CACHING
     # ═══════════════════════════════════════════════════════════════════════════
 
-    semantic_cache = providers.Singleton(SemanticCache, redis_client=CoreInfraContainer.async_redis_client,
-                                         embedding_model_name=CoreInfraContainer.config.caching.semantic_cache.get(
-                                             'embedding_model', 'sentence-transformers/all-MiniLM-L6-v2'),
-                                         similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.get(
-                                             'similarity_threshold', 0.92),
-                                         ttl_seconds=CoreInfraContainer.config.caching.semantic_cache.get('ttl_seconds',
-                                                                                                          600),
-                                         max_entries=CoreInfraContainer.config.caching.semantic_cache.get('max_entries',
-                                                                                                          10000),
-                                         max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.get(
-                                             'max_entries_per_scope', 50), )
+    # V2 Tiered Cache Components
+    embedding_service = providers.Singleton(
+        LocalEmbeddingService,
+        model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model,
+    )
+
+    exact_match_cache = providers.Singleton(
+        ExactMatchCache,
+        redis_client=CoreInfraContainer.async_redis_client,
+        default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
+    )
+
+    semantic_cache_v2 = providers.Singleton(
+        SemanticCacheV2,
+        redis_client=CoreInfraContainer.async_redis_client,
+        embedding_service=embedding_service,
+        similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
+        default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
+        max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope,
+    )
+
+    cache_stats = providers.Singleton(
+        CacheStats,
+        redis_client=CoreInfraContainer.async_redis_client,
+    )
+
+    tiered_cache = providers.Singleton(
+        TieredCache,
+        exact_cache=exact_match_cache,
+        semantic_cache=semantic_cache_v2,
+        stats=cache_stats,
+        enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
+        tier2_enabled=CoreInfraContainer.config.caching.semantic_cache.tier2_enabled,
+    )
 
     # ═══════════════════════════════════════════════════════════════════════════
     # CONTEXT COMPONENTS
@@ -147,7 +174,6 @@ class ContextEngineContainer(CoreInfraContainer):
         context_manager=smart_context_manager, )
 
     parallel_context_loader = providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
-                                                  resource_loader=CoreInfraContainer.static_resource_store,
                                                   timeout=2.0, )
 
     context_loader = providers.Singleton(ContextLoader, store=CoreInfraContainer.session_memory_store,
@@ -165,7 +191,8 @@ class ContextEngineContainer(CoreInfraContainer):
                                                   compression_enabled=CoreInfraContainer.config.memory.compression_enabled,
                                                   compression_threshold=CoreInfraContainer.config.memory.compression_threshold,
                                                   compression_target=CoreInfraContainer.config.memory.compression_target,
-                                                  compression_keep_recent=CoreInfraContainer.config.memory.compression_keep_recent, )
+                                                  compression_keep_recent=CoreInfraContainer.config.memory.compression_keep_recent,
+                                                  max_summary_tokens=CoreInfraContainer.config.memory.max_summary_tokens, )
 
     # ═══════════════════════════════════════════════════════════════════════════
     # PHASES
@@ -177,7 +204,8 @@ class ContextEngineContainer(CoreInfraContainer):
                                         parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
                                         tool_executor=mcp.mcp_client, prompt_builder=prompt_builder, )
 
-    llm_phase = providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm, timeout_seconds=60, )
+    llm_phase = providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
+                                    timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
 
     post_llm_phase = providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
                                          timeout_seconds=30, )
@@ -191,4 +219,5 @@ class ContextEngineContainer(CoreInfraContainer):
                                                  telemetry=CoreInfraContainer.telemetry_coordinator, )
 
     cache_interceptor = providers.Singleton(CacheInterceptor, service=context_engine_service,
-                                            semantic_cache=semantic_cache, )
+                                            tiered_cache=tiered_cache,
+                                            enabled=CoreInfraContainer.config.caching.semantic_cache.enabled, )

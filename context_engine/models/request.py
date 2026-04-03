@@ -91,6 +91,10 @@ class Request(BaseModel):
         None,
         description="Optional list of tool names to execute directly, bypassing LLM tool selection"
     )
+    document_filenames: Optional[List[str]] = Field(
+        None,
+        description="Optional list of user's uploaded document filenames for context-aware tool selection"
+    )
     query: constr(strip_whitespace=True, min_length=3) = Field(
         ..., 
         description="The user's natural language query or question"

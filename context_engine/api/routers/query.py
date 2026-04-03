@@ -34,7 +34,7 @@ async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 @router.delete("/v1/context-engine/cache/{business_id}")
 async def invalidate_business_cache(business_id: str):
     """
-    Invalidate all cached responses for a business.
+    Invalidate all cached responses for a business (both tiers).
     
     Call after document upload/deletion to ensure fresh answers.
     Also useful for manual cache clearing during development.
@@ -47,7 +47,7 @@ async def invalidate_business_cache(business_id: str):
 
 @router.get("/v1/context-engine/cache/stats")
 async def get_cache_stats():
-    """Get semantic cache statistics."""
+    """Get tiered cache statistics (Tier 1 exact + Tier 2 semantic)."""
     container = ContainerManager.get_container()
     interceptor = container.cache_interceptor()
     stats = await interceptor.get_cache_stats()

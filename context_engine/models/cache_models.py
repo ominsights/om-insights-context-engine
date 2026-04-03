@@ -6,35 +6,6 @@ from datetime import datetime
 from pydantic import BaseModel, Field, ConfigDict
 
 
-class CachedResponse(BaseModel):
-    """Model for cached LLM responses in semantic cache."""
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat()}
-    )
-    
-    response: str
-    timestamp: datetime
-    similarity_score: float = Field(ge=0.0, le=1.0)
-    metadata: Dict[str, Any] = Field(default_factory=dict)
-    session_id: str
-    query_text: str
-
-
-class SemanticCacheEntry(BaseModel):
-    """Entry in semantic cache with embedding."""
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat()}
-    )
-    
-    query_embedding: List[float]
-    query_text: str
-    response: str
-    session_id: str
-    timestamp: datetime
-    access_count: int = 0
-    metadata: Dict[str, Any] = Field(default_factory=dict)
-
-
 class ToolCacheEntry(BaseModel):
     """Entry in MCP tool result cache."""
     model_config = ConfigDict(
@@ -47,33 +18,6 @@ class ToolCacheEntry(BaseModel):
     timestamp: datetime
     ttl: int
     hit_count: int = 0
-
-
-class CacheStatisticsSnapshot(BaseModel):
-    """Cache performance statistics snapshot."""
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat()}
-    )
-    
-    semantic_cache_hits: int = 0
-    semantic_cache_misses: int = 0
-    tool_cache_hits: int = 0
-    tool_cache_misses: int = 0
-    avg_similarity_score: float = 0.0
-    eviction_count: int = 0
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
-    
-    @property
-    def semantic_hit_rate(self) -> float:
-        """Calculate semantic cache hit rate."""
-        total = self.semantic_cache_hits + self.semantic_cache_misses
-        return self.semantic_cache_hits / total if total > 0 else 0.0
-    
-    @property
-    def tool_hit_rate(self) -> float:
-        """Calculate tool cache hit rate."""
-        total = self.tool_cache_hits + self.tool_cache_misses
-        return self.tool_cache_hits / total if total > 0 else 0.0
 
 
 class CompressedHistory(BaseModel):
