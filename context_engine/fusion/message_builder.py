@@ -52,14 +52,14 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 		kb_context=getattr(mcp_context, "kb_context", None)
 		kb_entries_block=""
 		if kb_context:
-			# Only inject ambient entries (policies, style rules, terminology)
+			# Only inject ambient entries (policies, style guides, terminology)
 			# Templates, exemplars, checklists go to Pass 2 refinement
 			from shared_layer.model.kb_contracts import ResolvedKBContext
-			ambient_only=ResolvedKBContext(policies=kb_context.policies, style_rules=kb_context.style_rules,
+			ambient_only=ResolvedKBContext(policies=kb_context.policies, style_guides=kb_context.style_guides,
 										   terminologies=kb_context.terminologies,
 										   # Deliberately exclude: templates, exemplars, checklists
 										   )
-			if ambient_only.policies or ambient_only.style_rules or ambient_only.terminologies:
+			if ambient_only.policies or ambient_only.style_guides or ambient_only.terminologies:
 				kb_entries_block=ambient_only
 		
 		# Compose layered system prompt

@@ -413,7 +413,6 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		meta={}
 		
 		# Tools that were executed this turn
-		retrieved_chunks=getattr(mcp_context, "retrieved_chunks", None)
 		active_tools=getattr(mcp_context.request, "active_tools", None)
 		if active_tools:
 			meta["tools_used"]=active_tools

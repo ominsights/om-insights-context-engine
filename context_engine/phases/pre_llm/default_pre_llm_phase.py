@@ -145,7 +145,9 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 													   "history_message_count": len(
 														   langchain_memory.chat_memory.messages),
 													   "load_errors": business_resources.errors if hasattr(
-														   business_resources, 'errors') else []})
+														   business_resources, 'errors') else [],
+													   "load_times": business_resources.load_times if hasattr(
+														   business_resources, 'load_times') else {}})
 		
 		return langchain_memory, session_context, business_resources
 	

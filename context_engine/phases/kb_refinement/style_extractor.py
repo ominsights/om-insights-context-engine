@@ -16,7 +16,7 @@ This is vertical-agnostic — works for any professional document type.
 
 Usage:
     extractor = StyleExtractor(llm_model)
-    style_rules = await extractor.extract(document_text, document_type)
+    style_entries = await extractor.extract(document_text, document_type)
     # Returns: List[Dict] ready to be stored as KB entries
 """
 

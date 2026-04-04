@@ -57,7 +57,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 		"""
 		business_id=request.business_id
 		session_id=getattr(request, "session_id", "none")
-		data_type=getattr(request, "data_type", "default")
+		data_type=getattr(request, "data_type", None)
 		
 		logger.info(f"Starting parallel context loading for business_id={business_id}, "
 					f"session_id={session_id}")

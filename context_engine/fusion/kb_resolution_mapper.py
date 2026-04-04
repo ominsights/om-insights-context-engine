@@ -29,8 +29,8 @@ def map_raw_kb_to_resolved_context(raw_entries: List[Dict[str, Any]]) -> Resolve
 		# Route entry to the appropriate bucket
 		if shape==KBArtifactShape.POLICY:
 			resolved.policies.append(entry)
-		elif shape==KBArtifactShape.STYLE_RULE:
-			resolved.style_rules.append(entry)
+		elif shape==KBArtifactShape.STYLE_GUIDE:
+			resolved.style_guides.append(entry)
 		elif shape==KBArtifactShape.TERMINOLOGY:
 			resolved.terminologies.append(entry)
 		elif shape==KBArtifactShape.TEMPLATE_SCHEMA:
@@ -63,9 +63,9 @@ def build_ambient_prompt_block(resolved: ResolvedKBContext) -> str:
 		for p in resolved.policies:
 			blocks.append(f"[{p.get('title')}]\n{p.get('content', '')}")
 	
-	if resolved.style_rules:
+	if resolved.style_guides:
 		blocks.append("## Tone & Style Requirements")
-		for sr in resolved.style_rules:
+		for sr in resolved.style_guides:
 			blocks.append(f"[{sr.get('title')}]\n{sr.get('content', '')}")
 	
 	if resolved.terminologies:

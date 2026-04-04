@@ -61,27 +61,12 @@ class ParallelLoadingConfig(BaseModel):
 	timeout_seconds: float=Field(default=2.0, gt=0.0)
 
 
-class StreamingConfig(BaseModel):
-	"""Configuration for streaming responses."""
-	enabled: bool=True
-	chunk_size: int=Field(default=50, gt=0)
-
-
-class AdaptiveMemoryConfig(BaseModel):
-	"""Configuration for adaptive memory strategy."""
-	enabled: bool=True
-	turn_threshold: int=Field(default=5, gt=0)
-	migration_enabled: bool=True
-
-
 class CachingConfig(BaseModel):
 	"""Main caching configuration."""
 	semantic_cache: SemanticCacheConfig=Field(default_factory=SemanticCacheConfig)
 	tool_cache: ToolCacheConfig=Field(default_factory=ToolCacheConfig)
 	memory_compression: MemoryCompressionConfig=Field(default_factory=MemoryCompressionConfig)
 	parallel_loading: ParallelLoadingConfig=Field(default_factory=ParallelLoadingConfig)
-	streaming: StreamingConfig=Field(default_factory=StreamingConfig)
-	adaptive_memory: AdaptiveMemoryConfig=Field(default_factory=AdaptiveMemoryConfig)
 
 
 class PerformanceConfig(BaseModel):

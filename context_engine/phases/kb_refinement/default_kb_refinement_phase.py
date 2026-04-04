@@ -26,6 +26,7 @@ from typing import Any, Optional
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from context_engine.core.phases import KBRefinementPhaseProtocol
 from context_engine.models.phase_results import LLMResult
 from shared_layer.logging import StructuredLogger
 from shared_layer.model.kb_contracts import ResolvedKBContext
@@ -48,7 +49,7 @@ _REFINEMENT_SYSTEM_PROMPT=("You are a professional document formatter. Your job 
 						   "- Use the original content as your ONLY source of facts.\n")
 
 
-class KBRefinementPhase:
+class KBRefinementPhase(KBRefinementPhaseProtocol):
 	"""
 	Conditional KB refinement phase.
 

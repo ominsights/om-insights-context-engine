@@ -189,22 +189,6 @@ caching:
     enabled: true
     # Timeout for parallel operations in seconds (default: 2.0)
     timeout_seconds: 2.0
-  
-  # Streaming Configuration
-  streaming:
-    # Enable streaming responses (default: true)
-    enabled: true
-    # Chunk size for streaming (default: 50)
-    chunk_size: 50
-  
-  # Adaptive Memory Strategy Configuration
-  adaptive_memory:
-    # Enable adaptive memory strategy (default: true)
-    enabled: true
-    # Turn count threshold for Redis migration (default: 5)
-    turn_threshold: 5
-    # Enable automatic migration (default: true)
-    migration_enabled: true
 
 # Performance Configuration
 # QUALITY-OPTIMIZED: Prioritizes answer quality over cost savings.
@@ -227,22 +211,3 @@ performance:
   persistence_timeout_seconds: 30
   # Use CloudWatch/Prometheus for production monitoring
   metrics_retention_hours: 24
-
-# Domain Configuration
-# Instructions per business domain for system prompt customization
-domain:
-  instructions:
-    legal: "Be precise with citations. Never provide direct legal advice."
-    ca: "Be precise with numbers. Reference tax codes when applicable."
-    # Add more domains as needed:
-    # healthcare: "Always recommend consulting a medical professional."
-    # food_beverage: "Focus on menu, hours, and reservations."
-
-# Observability Configuration
-observability:
-  # Enable Langfuse tracing (default: true)
-  langfuse_enabled: false
-  # Minimum log level (DEBUG, INFO, WARNING, ERROR)
-  min_log_level: "INFO"
-  # Enable structured logging (default: true)
-  structured_logging: true

@@ -83,7 +83,7 @@ class PromptBuilder(PromptBuilderProtocol):
 			kb_context=getattr(mcp_context, "kb_context", None)
 			kb_entries_for_budget=[]
 			if kb_context:
-				for bucket in [kb_context.policies, kb_context.style_rules, kb_context.terminologies]:
+				for bucket in [kb_context.policies, kb_context.style_guides, kb_context.terminologies]:
 					kb_entries_for_budget.extend(bucket or [])
 			
 			optimized=await self.context_manager.optimize_context(query=mcp_context.request.query,
