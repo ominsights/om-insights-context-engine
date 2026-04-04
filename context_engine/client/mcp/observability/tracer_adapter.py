@@ -132,7 +132,7 @@ class LangfuseTracer(Tracer):
 			# Fall back to structured logging if Langfuse is not available
 			self._langfuse_available=False
 			self._fallback_tracer=StructuredLogTracer()
-			StructuredLogger.get_logger().warning(f"Langfuse not available, falling back to StructuredLogTracer: {e}")
+			StructuredLogger.get_logger("context-engine").warning(f"Langfuse not available, falling back to StructuredLogTracer: {e}")
 		
 		self._cm=None
 		self._span=None

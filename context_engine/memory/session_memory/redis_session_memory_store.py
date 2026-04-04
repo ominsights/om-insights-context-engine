@@ -21,7 +21,7 @@ from shared_layer.logging.structured_logger import StructuredLogger
 from .inmemory_session_memory_store import InMemorySessionMemoryStore
 from .session_memory_store import SessionMemoryStore
 
-logger=StructuredLogger.get_logger()
+logger=StructuredLogger.get_logger("context-engine.session-memory")
 
 
 class RedisSessionMemoryStore(SessionMemoryStore):

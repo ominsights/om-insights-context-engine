@@ -96,8 +96,14 @@ class LLMToolSelector(ToolSelector):
 		conversation_id=kwargs.pop("conversation_id", None)
 		domain=kwargs.pop("domain", "all")
 		document_filenames=kwargs.pop("document_filenames", [])
+
+		# Propagate trace_id from LogContext so MCP server logs correlate with CE logs
+		from shared_layer.logging.context import LogContext as _LogContext
+		trace_id=_LogContext.get_dict().get("trace_id")
+
 		merged_config=self._merge_metadata(config, request_id=request_id, business_id=business_id,
-										   session_id=session_id, conversation_id=conversation_id, )
+										   session_id=session_id, conversation_id=conversation_id,
+										   trace_id=trace_id, )
 		logger.info("Tool selection starting",
 					extra={"query": user_query, "available_tools": [t.name for t in tools], "tool_count": len(tools),
 						   "has_history": bool(conversation_history), "has_summary": bool(conversation_summary),

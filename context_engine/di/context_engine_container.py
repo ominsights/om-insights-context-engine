@@ -50,6 +50,7 @@ from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.query_rewriter import QueryRewriter
 from context_engine.fusion.smart_context_manager import SmartContextManager
+from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
 # Context components
 from context_engine.memory.context_loader import ContextLoader
 from context_engine.memory.kb_context_loader import KBContextLoader

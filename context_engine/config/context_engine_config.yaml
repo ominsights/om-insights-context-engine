@@ -161,8 +161,9 @@ query_rewriter:
   # Minimum confidence threshold to use the rewritten query.
   # Below this, the original query passes through unchanged.
   min_confidence: 0.6
-  # Maximum recent messages to include as context for rewriting
-  max_history_messages: 6
+  # Maximum recent messages to include as context for rewriting.
+  # 4 messages = 2 full turns — enough context without adding latency.
+  max_history_messages: 4
 
 
 # Caching Configuration

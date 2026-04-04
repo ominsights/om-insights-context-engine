@@ -42,6 +42,7 @@ from typing import Any
 
 from dependency_injector import containers, providers
 from langchain_openai import ChatOpenAI
+from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
 
 from context_engine.config.validator import ConfigValidator
 from context_engine.exceptions.configuration import ConfigurationError
@@ -205,7 +206,10 @@ class CoreInfraContainer(containers.DeclarativeContainer):
 	# LANGUAGE MODEL (Shared)
 	# ───────────────────────────────────────────────────────────────────────
 	
-	llm=providers.Singleton(ChatOpenAI, model=config.llm.model, temperature=config.llm.temperature,
+	# TokenAwareChatOpenAI wraps ChatOpenAI with a working get_num_tokens_from_messages()
+	# implementation. Required for LangChain's ConversationSummaryBufferMemory to work
+	# with gpt-4.1 and other newer models that use cl100k_base encoding.
+	llm=providers.Singleton(TokenAwareChatOpenAI, model=config.llm.model, temperature=config.llm.temperature,
 							api_key=config.llm.api_key)
 	
 	# ───────────────────────────────────────────────────────────────────────

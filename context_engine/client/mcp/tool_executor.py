@@ -79,9 +79,23 @@ class ToolInvoker(ToolExecutor):
 				logger.warning(f"Tool cache read failed for {tool_name}: {e}", extra={"business_id": business_id})
 		
 		# Execute with timeout
-		invoke_kwargs: Dict[str, Any]={}
+		# Ensure trace_id is in the config metadata so the MCP server can correlate logs.
+		# For the active_tools path, config is None — build it here from LogContext.
+		from shared_layer.logging.context import LogContext as _LogCtx
+		trace_id = _LogCtx.get_dict().get("trace_id")
+		if trace_id:
+			if config is None:
+				config = {"metadata": {"trace_id": trace_id}}
+			else:
+				cfg = dict(config)
+				md = dict(cfg.get("metadata") or {})
+				md.setdefault("trace_id", trace_id)
+				cfg["metadata"] = md
+				config = cfg
+
+		invoke_kwargs: Dict[str, Any] = {}
 		if config is not None:
-			invoke_kwargs["config"]=config
+			invoke_kwargs["config"] = config
 		
 		try:
 			result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=self.timeout, )

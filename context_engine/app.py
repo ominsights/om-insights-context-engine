@@ -22,43 +22,59 @@ app=FastAPI(title="OmInsights Context Engine", version="2.1.0", )
 @app.on_event("startup")
 async def startup_event():
 	"""Initialize DI container, exception handling, and persistent connections."""
+	import time
+	startup_start = time.perf_counter()
+
 	logger.info("Initializing DI container")
 	ContainerManager.initialize()
-	
+
 	logger.info("Registering error codes")
 	register_context_engine_errors()
-	
+
 	logger.info("Registering exception handlers")
 	register_exception_handlers(app, debug_mode=False, logger=None)
-	
-	# Open persistent MCP transport connection (reused across all requests)
+
+	container = ContainerManager.get_container()
+
+	# ── Eagerly warm up singletons so first user request is fast ──────────
+	# Without this, the first request pays ~800ms for MongoDB + Redis connections.
 	try:
-		container=ContainerManager.get_container()
-		transport=container.mcp.transport()
+		logger.info("Warming up infrastructure connections")
+		warm_start = time.perf_counter()
+		# Touch each singleton to force lazy initialization
+		_ = container.mongo_adapter()
+		_ = container.session_memory_store()
+		_ = container.summary_store()
+		_ = container.async_redis_client()
+		_ = container.llm()
+		warm_ms = (time.perf_counter() - warm_start) * 1000
+		logger.info("Infrastructure warm-up complete", duration_ms=round(warm_ms, 2))
+	except Exception as e:
+		logger.warning(f"Infrastructure warm-up failed (non-fatal, will retry on first request): {e}")
+
+	# ── Open persistent MCP transport connection ───────────────────────────
+	try:
+		transport = container.mcp.transport()
 		await transport.connect()
 		logger.info("MCP transport persistent connection established")
 	except Exception as e:
-		# Non-fatal — transport will auto-connect on first request
 		logger.warning(f"MCP transport startup connection failed (will retry on first request): {e}")
-	
-	# Initialize tiered cache (V2): preload embedding model + ensure vector index
+
+	# ── Initialize tiered cache ────────────────────────────────────────────
 	try:
-		container=ContainerManager.get_container()
-		cache_enabled=container.config.caching.semantic_cache.enabled()
-		tier2_enabled=container.config.caching.semantic_cache.tier2_enabled()
-		
+		cache_enabled = container.config.caching.semantic_cache.enabled()
+		tier2_enabled = container.config.caching.semantic_cache.tier2_enabled()
+
 		if cache_enabled:
 			logger.info("Tiered cache enabled (Tier 1: exact match)")
-			
+
 			if tier2_enabled:
-				# Preload embedding model to avoid first-request latency (~10s cold load)
-				embedding_svc=container.embedding_service()
+				embedding_svc = container.embedding_service()
 				embedding_svc.preload()
 				logger.info("Embedding model preloaded for Tier 2")
-				
-				# Ensure Redis vector search index exists for Tier 2
-				sem_cache=container.semantic_cache_v2()
-				index_ok=await sem_cache.ensure_index()
+
+				sem_cache = container.semantic_cache_v2()
+				index_ok = await sem_cache.ensure_index()
 				if index_ok:
 					logger.info("Tier 2 (semantic) vector index ready")
 				else:
@@ -68,10 +84,10 @@ async def startup_event():
 		else:
 			logger.info("Tiered cache disabled — skipping all cache setup")
 	except Exception as e:
-		# Non-fatal — cache is optional, pipeline works without it
 		logger.warning(f"Tiered cache startup failed (non-fatal): {e}")
-	
-	logger.info("Context Engine startup complete")
+
+	total_ms = (time.perf_counter() - startup_start) * 1000
+	logger.info("Context Engine startup complete", startup_duration_ms=round(total_ms, 2))
 
 
 @app.on_event("shutdown")

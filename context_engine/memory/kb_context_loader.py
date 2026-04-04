@@ -89,13 +89,19 @@ class KBContextLoader:
 		
 		max_retries=3
 		retry_delay=0.5
-		
+
+		# Propagate trace_id for cross-service log correlation
+		from shared_layer.logging.context import LogContext as _LogCtx
+		from shared_layer.logging.middleware import TRACE_ID_HEADER
+		trace_id = _LogCtx.get_dict().get("trace_id")
+		outbound_headers = {TRACE_ID_HEADER: trace_id} if trace_id else {}
+
 		for attempt in range(max_retries):
 			try:
 				# Add overall timeout extending per attempt to handle severe cold starts
 				attempt_timeout=self.timeout * (attempt + 1)
 				async with httpx.AsyncClient(timeout=attempt_timeout) as client:
-					response=await client.post(resolve_url, json=payload)
+					response=await client.post(resolve_url, json=payload, headers=outbound_headers)
 					
 					if response.status_code!=200:
 						logger.warning("KB resolve returned non-200", status_code=response.status_code,
@@ -146,8 +152,12 @@ class KBContextLoader:
 		payload={"entry_ids": entry_ids}
 		
 		try:
+			from shared_layer.logging.context import LogContext as _LogCtx
+			from shared_layer.logging.middleware import TRACE_ID_HEADER
+			trace_id = _LogCtx.get_dict().get("trace_id")
+			headers = {TRACE_ID_HEADER: trace_id} if trace_id else {}
 			async with httpx.AsyncClient(timeout=self.timeout) as client:
-				response=await client.post(track_url, json=payload)
+				response=await client.post(track_url, json=payload, headers=headers)
 				if response.status_code!=200:
 					logger.warning(f"KB track usage failed with status {response.status_code}", business_id=business_id)
 		except Exception as e:
