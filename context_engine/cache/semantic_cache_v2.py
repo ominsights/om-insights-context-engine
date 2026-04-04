@@ -40,8 +40,8 @@ class SemanticCacheV2:
 	PREFIX="cache:sem:"
 	
 	def __init__(self, redis_client: AsyncRedis, embedding_service: LocalEmbeddingService,
-			similarity_threshold: float = 0.92, default_ttl: int = 600, max_entries_per_scope: int = 50,
-			hnsw_m: int = 16, hnsw_ef_construction: int = 200, hnsw_ef_runtime: int = 50, ):
+				 similarity_threshold: float = 0.92, default_ttl: int = 600, max_entries_per_scope: int = 50,
+				 hnsw_m: int = 16, hnsw_ef_construction: int = 200, hnsw_ef_runtime: int = 50, ):
 		"""
 		Initialize semantic cache V2.
 
@@ -103,9 +103,13 @@ class SemanticCacheV2:
 			schema=(TagField("$.business_id", as_name="business_id"), TagField("$.scope_key", as_name="scope_key"),
 					NumericField("$.timestamp", as_name="timestamp"),
 					TextField("$.query_text", as_name="query_text", no_stem=True), VectorField("$.embedding", "HNSW",
-				{"TYPE": "FLOAT32", "DIM": self.embedder.dimension, "DISTANCE_METRIC": "COSINE", "M": self.hnsw_m,
-					"EF_CONSTRUCTION": self.hnsw_ef_construction, "EF_RUNTIME": self.hnsw_ef_runtime, },
-				as_name="embedding", ),)
+																							   {"TYPE": "FLOAT32",
+																								"DIM": self.embedder.dimension,
+																								"DISTANCE_METRIC": "COSINE",
+																								"M": self.hnsw_m,
+																								"EF_CONSTRUCTION": self.hnsw_ef_construction,
+																								"EF_RUNTIME": self.hnsw_ef_runtime, },
+																							   as_name="embedding", ),)
 			definition=IndexDefinition(prefix=[self.PREFIX], index_type=IndexType.JSON)
 			await self.redis.ft(self.INDEX_NAME).create_index(schema, definition=definition)
 			self._index_available=True
@@ -155,8 +159,8 @@ class SemanticCacheV2:
 				similarity=1 - distance
 				if similarity >= self.similarity_threshold:
 					return {"response": getattr(doc, "$.response", ""),
-						"response_mode": getattr(doc, "$.response_mode", "auto"), "similarity_score": similarity,
-						"query_text": getattr(doc, "$.query_text", ""), "cache_tier": "semantic", }
+							"response_mode": getattr(doc, "$.response_mode", "auto"), "similarity_score": similarity,
+							"query_text": getattr(doc, "$.query_text", ""), "cache_tier": "semantic", }
 			
 			return None
 		
@@ -165,7 +169,7 @@ class SemanticCacheV2:
 			return None
 	
 	async def set_response(self, query: str, scope: CacheScope, response: str, response_mode: str = None,
-			metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None, ) -> bool:
+						   metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None, ) -> bool:
 		"""
 		Store query embedding + response as Redis JSON document.
 
@@ -188,8 +192,8 @@ class SemanticCacheV2:
 			doc_id=f"{self.PREFIX}{uuid.uuid4().hex[:12]}"
 			
 			doc={"business_id": scope.business_id, "scope_key": scope.tag_safe_scope_key, "query_text": query,
-				"response": response, "response_mode": response_mode or "auto", "embedding": embedding,
-				"timestamp": time.time(), "metadata": metadata or {}, }
+				 "response": response, "response_mode": response_mode or "auto", "embedding": embedding,
+				 "timestamp": time.time(), "metadata": metadata or {}, }
 			
 			await self.redis.json().set(doc_id, "$", doc)
 			await self.redis.expire(doc_id, ttl or self.default_ttl)

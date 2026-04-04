@@ -219,7 +219,7 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		new_messages_text="\n".join(msg_lines)
 		
 		prompt=self.SUMMARY_PROMPT.format(existing_summary=prior_summary or "(no prior summary)",
-			new_messages=new_messages_text, )
+										  new_messages=new_messages_text, )
 		
 		try:
 			return self.language_model.predict(prompt)

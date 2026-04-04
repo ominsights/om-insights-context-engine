@@ -25,7 +25,8 @@ logger=StructuredLogger.get_logger("cache-interceptor")
 # Heuristic phrases indicating a tool failure / fallback response.
 # These should NOT be cached — they'd poison the cache with unhelpful answers.
 _FALLBACK_PHRASES=["please upload", "please ensure that the documents", "please provide", "i will need to review",
-	"could not find a relevant document", "unable to access", "i need to analyze the specific document", ]
+				   "could not find a relevant document", "unable to access",
+				   "i need to analyze the specific document", ]
 
 
 class CacheInterceptor:
@@ -42,7 +43,7 @@ class CacheInterceptor:
 	"""
 	
 	def __init__(self, service: ContextEngineService, tiered_cache: Optional[TieredCache] = None,
-			enabled: bool = True, ):
+				 enabled: bool = True, ):
 		self.service=service
 		self.cache=tiered_cache
 		self.enabled=enabled and tiered_cache is not None
@@ -88,8 +89,8 @@ class CacheInterceptor:
 					logger.info(f"[{trace_id}] Cache hit ({tier}) for business {request.business_id} "
 								f"(check_time: {cache_check_time * 1000:.2f}ms)")
 					return {"response": cached.get("response", ""), "response_mode": cached.get("response_mode"),
-						"debug_logs": [], "cache_hit": True, "cache_tier": tier, "cache_check_time": cache_check_time,
-						"similarity_score": cached.get("similarity_score"), }
+							"debug_logs": [], "cache_hit": True, "cache_tier": tier,
+							"cache_check_time": cache_check_time, "similarity_score": cached.get("similarity_score"), }
 				
 				logger.info(f"[{trace_id}] Cache miss for business {request.business_id} "
 							f"(check_time: {cache_check_time * 1000:.2f}ms)")
@@ -108,10 +109,10 @@ class CacheInterceptor:
 			async def _write_cache():
 				try:
 					await self.cache.set(query=request.query, scope=scope, response=result.get("response", ""),
-						response_mode=result.get("response_mode"),
-						metadata={"business_id": request.business_id, "session_id": request.session_id,
-							"conversation_id": request.conversation_id, "trace_id": trace_id,
-							"service_time": service_time, }, )
+										 response_mode=result.get("response_mode"),
+										 metadata={"business_id": request.business_id, "session_id": request.session_id,
+												   "conversation_id": request.conversation_id, "trace_id": trace_id,
+												   "service_time": service_time, }, )
 					logger.info(f"[{trace_id}] Cached response for business {request.business_id}")
 				except Exception as e:
 					logger.warning(f"[{trace_id}] Cache write failed, skipping: {e}")

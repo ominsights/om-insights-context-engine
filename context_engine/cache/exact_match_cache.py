@@ -85,7 +85,7 @@ class ExactMatchCache:
 			return None
 	
 	async def set(self, query: str, scope: CacheScope, response_data: Dict[str, Any],
-			ttl: Optional[int] = None, ) -> bool:
+				  ttl: Optional[int] = None, ) -> bool:
 		"""
 		Store exact match entry.
 

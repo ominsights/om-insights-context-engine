@@ -21,7 +21,7 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
 	"""
 	
 	def __init__(self, store: SessionMemoryStore, *, business_id: str, session_id: str, user_id: Optional[str] = None,
-			initial_context: Optional[SessionContext] = None) -> None:
+				 initial_context: Optional[SessionContext] = None) -> None:
 		"""
 		Initialize the LangChain message history adapter.
 		
@@ -59,7 +59,7 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
 		context=self.store.load_context(self.business_id, self.session_id, self.user_id)
 		if context is None:
 			context=SessionContext(business_id=self.business_id, session_id=self.session_id, user_id=self.user_id,
-				history=[])
+								   history=[])
 		
 		self._cached_context=context
 		return context

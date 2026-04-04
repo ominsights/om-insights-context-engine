@@ -38,7 +38,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 	"""
 	
 	def __init__(self, redis_client: GlideClusterClient, *, ttl_seconds: int = 60 * 60 * 24, max_messages: int = 50,
-			key_prefix: str = "ctxeng", touch_on_load: bool = True, ) -> None:
+				 key_prefix: str = "ctxeng", touch_on_load: bool = True, ) -> None:
 		self.r=redis_client
 		self.ttl=ttl_seconds
 		self.max_messages=max_messages
@@ -46,7 +46,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 		self.touch_on_load=touch_on_load
 		
 		self._fallback_store=InMemorySessionMemoryStore(ttl_seconds=ttl_seconds, max_messages=max_messages,
-			start_background_gc=True)
+														start_background_gc=True)
 		self._redis_available=True
 		self._last_health_check=time.time()
 		self._health_check_interval=60
@@ -123,7 +123,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 				pipe.execute()
 			
 			return SessionContext(business_id=business_id, user_id=user_id, session_id=session_id, history=messages,
-				meta=meta or {})
+								  meta=meta or {})
 		except Exception as e:
 			logger.error(f"Error loading context: {e}", component="RedisSessionMemoryStore")
 			return self._fallback_store.load_context(business_id, session_id, user_id)

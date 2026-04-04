@@ -69,8 +69,9 @@ class StructuredLogTracer(Tracer):
 		
 		# Log trace start
 		self._logger.info(f"Trace started: {name}", operation=name,
-			**{k: v for k, v in kwargs.items() if k not in ("input",)}  # Don't log potentially large input
-		)
+						  **{k: v for k, v in kwargs.items() if k not in ("input",)}
+						  # Don't log potentially large input
+						  )
 		
 		return self
 	
@@ -99,7 +100,7 @@ class StructuredLogTracer(Tracer):
 			duration_ms=(time.perf_counter() - self._start_time) * 1000
 			
 			self._logger.info(f"Trace completed: {self._current_trace.get('name', 'unknown')}",
-				operation=self._current_trace.get("name"), duration_ms=round(duration_ms, 2))
+							  operation=self._current_trace.get("name"), duration_ms=round(duration_ms, 2))
 		
 		# Clear trace state
 		self._current_trace=None
@@ -121,7 +122,7 @@ class LangfuseTracer(Tracer):
 	def __init__(self) -> None:
 		warnings.warn("LangfuseTracer is deprecated. Use StructuredLogTracer instead. "
 					  "The centralized logging framework provides trace correlation via LogContext.",
-			DeprecationWarning, stacklevel=2)
+					  DeprecationWarning, stacklevel=2)
 		
 		# Import Langfuse only if this deprecated class is used
 		try:

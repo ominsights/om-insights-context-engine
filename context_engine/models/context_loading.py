@@ -15,9 +15,9 @@ class ParallelLoadResult(BaseModel):
 	for observability and debugging.
 	"""
 	business_summary: Optional[Dict[str, Any]]=Field(None,
-		description="Loaded business summaries (session-level or business-level)")
+													 description="Loaded business summaries (session-level or business-level)")
 	kb_entries: List[Dict[str, Any]]=Field(default_factory=list,
-		description="Loaded Knowledge Base entries resolved for the current context")
+										   description="Loaded Knowledge Base entries resolved for the current context")
 	load_times: Dict[str, float]=Field(default_factory=dict, description="Load time in seconds for each source")
 	errors: List[str]=Field(default_factory=list, description="Errors encountered during loading")
 	

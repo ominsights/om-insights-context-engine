@@ -21,7 +21,7 @@ class ConfigurationError(ContextEngineException):
 	"""
 	
 	def __init__(self, message: str, config_key: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize configuration error.
 		
 		Args:

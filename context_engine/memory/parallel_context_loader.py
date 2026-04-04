@@ -73,16 +73,19 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			# This is the guard: no selection = no KB injection = BAU flow
 			if kb_entry_ids:
 				tasks["kb_entries"]=self.kb_loader.load_kb_entries(business_id=business_id,
-					domain=getattr(request, "domain", None), subdomain=filters.get("subdomain"),
-					project_id=filters.get("project_id"), document_id=filters.get("document_id"),
-					active_tools=getattr(request, "active_tools", []), entry_ids=kb_entry_ids, )
+																   domain=getattr(request, "domain", None),
+																   subdomain=filters.get("subdomain"),
+																   project_id=filters.get("project_id"),
+																   document_id=filters.get("document_id"),
+																   active_tools=getattr(request, "active_tools", []),
+																   entry_ids=kb_entry_ids, )
 		
 		results={}
 		load_times={}
 		errors=[]
 		
 		task_results=await asyncio.gather(*[self._execute_with_timeout(name, task) for name, task in tasks.items()],
-			return_exceptions=False, )
+										  return_exceptions=False, )
 		
 		for name, result, elapsed, error in task_results:
 			results[name]=result
@@ -93,7 +96,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 				logger.info(f"Loaded {name} in {elapsed:.3f}s")
 		
 		return ParallelLoadResult(business_summary=results.get("business_summaries") or {},
-			kb_entries=results.get("kb_entries") or [], load_times=load_times, errors=errors, )
+								  kb_entries=results.get("kb_entries") or [], load_times=load_times, errors=errors, )
 	
 	async def _execute_with_timeout(self, name: str, coro):
 		"""Execute a coroutine with timeout and timing."""
@@ -119,17 +122,42 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 	
 	async def _load_business_summaries(self, business_id: str, data_type: str) -> Optional[Dict[str, str]]:
 		"""
-		Load business summaries from MongoDB.
+		Load cross-session business memory from MongoDB.
+
+		Fetches ALL session summaries for the business and aggregates them
+		into a single context block. This gives the LLM awareness of what
+		the user has worked on across previous sessions.
 
 		Args:
 			business_id: Business identifier
 			data_type: Type of data to load summaries for
 
 		Returns:
-			Dictionary of summaries if found, None otherwise
+			Dictionary with aggregated cross-session context, or None
 		"""
 		try:
-			return await asyncio.to_thread(self.summary_store.get_summaries, business_id, data_type)
+			all_sessions=await asyncio.to_thread(self.summary_store.get_all_session_summaries, business_id, data_type)
+			
+			if not all_sessions:
+				return None
+			
+			# Aggregate session summaries into a concise cross-session context block.
+			# Sort by last_updated (most recent first) and cap to avoid token bloat.
+			sorted_sessions=sorted(all_sessions, key=lambda s: s.get("last_updated", ""), reverse=True, )
+			
+			# Keep the 5 most recent session summaries to stay within token budget
+			max_sessions=5
+			summaries=[]
+			for session_doc in sorted_sessions[:max_sessions]:
+				summary_text=session_doc.get("session_summary", "")
+				if summary_text:
+					turn_count=session_doc.get("turn_count", 0)
+					summaries.append(f"[{turn_count} turns] {summary_text}")
+			
+			if not summaries:
+				return None
+			
+			return {"cross_session_context": "\n---\n".join(summaries), "session_count": len(all_sessions), }
 		except Exception as e:
 			logger.error(f"Failed to load business summaries: {e}", exc_info=True)
 			raise

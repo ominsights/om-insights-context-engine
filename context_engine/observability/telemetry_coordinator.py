@@ -56,7 +56,7 @@ class RequestContext:
 	def to_log_context(self) -> Dict[str, Any]:
 		"""Convert to structured logging context."""
 		return {"trace_id": self.trace_id, "business_id": self.business_id, "session_id": self.session_id,
-			"conversation_id": self.conversation_id, "user_id": self.user_id, }
+				"conversation_id": self.conversation_id, "user_id": self.user_id, }
 
 
 class RequestTracker:
@@ -73,7 +73,7 @@ class RequestTracker:
 		self._stage_start_times: Dict[str, float]={}
 	
 	def log_stage(self, stage: str, status: str = "complete", duration: Optional[float] = None,
-			metadata: Optional[Dict[str, Any]] = None, level: str = "info") -> None:
+				  metadata: Optional[Dict[str, Any]] = None, level: str = "info") -> None:
 		"""
 		Log completion of a processing stage.
 		
@@ -134,7 +134,7 @@ class RequestTracker:
 		self.context.metrics[key]=value
 	
 	def log_error(self, error: Exception, stage: Optional[str] = None,
-			context: Optional[Dict[str, Any]] = None) -> None:
+				  context: Optional[Dict[str, Any]] = None) -> None:
 		"""
 		Log an error with full context.
 		
@@ -150,7 +150,7 @@ class RequestTracker:
 		logger.error(f"Error in {stage or 'unknown stage'}: {error}", exc_info=error, **error_info)
 	
 	def complete(self, response: Optional[str] = None, status: str = "success",
-			metadata: Optional[Dict[str, Any]] = None) -> None:
+				 metadata: Optional[Dict[str, Any]] = None) -> None:
 		"""
 		Mark request as complete and persist all metrics.
 		
@@ -164,8 +164,8 @@ class RequestTracker:
 		
 		# Log completion
 		logger.info(f"Request completed: {status}", status=status, total_time=total_time,
-			response_length=len(response) if response else 0, stage_count=len(self.context.stage_timings),
-			error_count=len(self.context.errors), **(metadata or {}))
+					response_length=len(response) if response else 0, stage_count=len(self.context.stage_timings),
+					error_count=len(self.context.errors), **(metadata or {}))
 
 
 class TelemetryCoordinator(TelemetryProtocol):
@@ -228,11 +228,11 @@ class TelemetryCoordinator(TelemetryProtocol):
 		
 		# Create request context
 		context=RequestContext(trace_id=trace_id, business_id=business_id, session_id=session_id,
-			conversation_id=conversation_id, user_id=user_id, query=query)
+							   conversation_id=conversation_id, user_id=user_id, query=query)
 		
 		# Set LogContext for automatic trace correlation in all logs
 		LogContext.set(trace_id=trace_id, business_id=business_id, session_id=session_id, user_id=user_id,
-			conversation_id=conversation_id)
+					   conversation_id=conversation_id)
 		
 		# Log request start
 		logger.info("Request started", query_length=len(query) if query else 0)
@@ -251,7 +251,7 @@ class TelemetryCoordinator(TelemetryProtocol):
 			LogContext.clear()
 	
 	def log_event(self, event: str, level: str = "info", metadata: Optional[Dict[str, Any]] = None,
-			business_id: Optional[str] = None, session_id: Optional[str] = None) -> None:
+				  business_id: Optional[str] = None, session_id: Optional[str] = None) -> None:
 		"""
 		Log a standalone event (not tied to a request).
 		

@@ -383,8 +383,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			
 			# Prepare summary dict for MongoDB
 			mcp_context.response={"session_summary": summary_to_store, "session_id": mcp_context.session_id,
-				"turn_count": total_turns, "last_updated": time.time(),
-				"recent_messages": recent_messages_for_restore, }
+								  "turn_count": total_turns, "last_updated": time.time(),
+								  "recent_messages": recent_messages_for_restore, }
 			
 			# Write to MongoDB
 			self.summary_store.update_summaries(mcp_context)

@@ -125,22 +125,23 @@ class ContextEngineContainer(CoreInfraContainer):
 	
 	# V2 Tiered Cache Components
 	embedding_service=providers.Singleton(LocalEmbeddingService,
-		model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model, )
+										  model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model, )
 	
 	exact_match_cache=providers.Singleton(ExactMatchCache, redis_client=CoreInfraContainer.async_redis_client,
-		default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds, )
+										  default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds, )
 	
 	semantic_cache_v2=providers.Singleton(SemanticCacheV2, redis_client=CoreInfraContainer.async_redis_client,
-		embedding_service=embedding_service,
-		similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
-		default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
-		max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope, )
+										  embedding_service=embedding_service,
+										  similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
+										  default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
+										  max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope, )
 	
 	cache_stats=providers.Singleton(CacheStats, redis_client=CoreInfraContainer.async_redis_client, )
 	
 	tiered_cache=providers.Singleton(TieredCache, exact_cache=exact_match_cache, semantic_cache=semantic_cache_v2,
-		stats=cache_stats, enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
-		tier2_enabled=CoreInfraContainer.config.caching.semantic_cache.tier2_enabled, )
+									 stats=cache_stats,
+									 enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
+									 tier2_enabled=CoreInfraContainer.config.caching.semantic_cache.tier2_enabled, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# CONTEXT COMPONENTS
@@ -159,12 +160,12 @@ class ContextEngineContainer(CoreInfraContainer):
 									   context_manager=smart_context_manager, )
 	
 	kb_context_loader=providers.Singleton(KBContextLoader,
-		business_service_url=CoreInfraContainer.config.kb.business_service_url,
-		timeout=CoreInfraContainer.config.kb.resolve_timeout,
-		default_token_budget=CoreInfraContainer.config.kb.default_token_budget, )
+										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
+										  timeout=CoreInfraContainer.config.kb.resolve_timeout,
+										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget, )
 	
 	parallel_context_loader=providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
-		kb_loader=kb_context_loader, timeout=2.0, )
+												kb_loader=kb_context_loader, timeout=2.0, )
 	
 	context_loader=providers.Singleton(ContextLoader, store=CoreInfraContainer.session_memory_store,
 									   language_model=CoreInfraContainer.llm,
@@ -198,10 +199,10 @@ class ContextEngineContainer(CoreInfraContainer):
 								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
 	
 	kb_refinement_phase=providers.Singleton(KBRefinementPhase, llm_model=CoreInfraContainer.llm,
-		timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
+											timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
 	
 	post_llm_phase=providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
-		timeout_seconds=30, kb_context_loader=kb_context_loader, )
+									   timeout_seconds=30, kb_context_loader=kb_context_loader, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# SERVICE

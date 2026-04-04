@@ -13,10 +13,10 @@ All phases are injectable via protocols, enabling easy extension and testing.
 from typing import Dict, Any
 
 from context_engine.core.interfaces import TelemetryProtocol
-from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol, )
+from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
+										KBRefinementPhaseProtocol, )
 from context_engine.exceptions.base import ContextEngineException
 from context_engine.models.request import Request
-from context_engine.phases.kb_refinement import KBRefinementPhase
 from shared_layer.logging import log_operation, StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")
@@ -62,7 +62,7 @@ class ContextEngineService:
 	
 	def __init__(self, pre_llm_phase: PreLLMPhaseProtocol, llm_phase: LLMPhaseProtocol,
 				 post_llm_phase: PostLLMPhaseProtocol, telemetry: TelemetryProtocol,
-				 kb_refinement_phase: KBRefinementPhase = None, ):
+				 kb_refinement_phase: KBRefinementPhaseProtocol = None, ):
 		"""
 		Initialize the Context Engine Service.
 		
@@ -119,7 +119,7 @@ class ContextEngineService:
 				if (self.kb_refinement_phase and kb_context and self.kb_refinement_phase.should_refine(kb_context,
 																									   llm_result.response_text)):
 					llm_result=await self.kb_refinement_phase.execute(original_response=llm_result.response_text,
-						kb_context=kb_context, tracker=tracker, )
+																	  kb_context=kb_context, tracker=tracker, )
 				
 				# ───────────────────────────────────────────────────────────────
 				# POST-LLM PHASE (async, non-blocking)

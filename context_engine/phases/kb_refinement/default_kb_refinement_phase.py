@@ -96,14 +96,14 @@ class KBRefinementPhase:
 		template_block=self._build_template_block(kb_context)
 		
 		messages=[SystemMessage(content=_REFINEMENT_SYSTEM_PROMPT),
-			SystemMessage(content=f"TEMPLATE TO FOLLOW:\n{template_block}"),
-			HumanMessage(content=(f"Reformat the following content to match the template above. "
-								  f"Preserve all facts, names, dates, and details.\n\n"
-								  f"ORIGINAL CONTENT:\n{original_response}")), ]
+				  SystemMessage(content=f"TEMPLATE TO FOLLOW:\n{template_block}"),
+				  HumanMessage(content=(f"Reformat the following content to match the template above. "
+										f"Preserve all facts, names, dates, and details.\n\n"
+										f"ORIGINAL CONTENT:\n{original_response}")), ]
 		
 		try:
 			llm_response=await asyncio.wait_for(asyncio.to_thread(self.llm_model.invoke, messages),
-				timeout=self.timeout_seconds, )
+												timeout=self.timeout_seconds, )
 			
 			refined_text=getattr(llm_response, "content", str(llm_response)) or ""
 			
@@ -112,15 +112,15 @@ class KBRefinementPhase:
 			usage_meta=getattr(llm_response, "usage_metadata", None)
 			if usage_meta:
 				token_usage={"input": getattr(usage_meta, "input_tokens", 0),
-					"output": getattr(usage_meta, "output_tokens", 0),
-					"total": getattr(usage_meta, "total_tokens", 0), }
+							 "output": getattr(usage_meta, "output_tokens", 0),
+							 "total": getattr(usage_meta, "total_tokens", 0), }
 			
 			logger.info(f"KB refinement complete: {len(original_response)} → {len(refined_text)} chars",
-				extra={"token_usage": token_usage}, )
+						extra={"token_usage": token_usage}, )
 			
 			tracker.end_stage("kb_refinement",
 							  metadata={"original_length": len(original_response), "refined_length": len(refined_text),
-								  "token_usage": token_usage, })
+										"token_usage": token_usage, })
 			
 			return LLMResult(response_text=refined_text, token_usage=token_usage)
 		

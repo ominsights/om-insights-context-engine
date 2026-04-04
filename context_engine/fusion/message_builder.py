@@ -56,14 +56,16 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 			# Templates, exemplars, checklists go to Pass 2 refinement
 			from shared_layer.model.kb_contracts import ResolvedKBContext
 			ambient_only=ResolvedKBContext(policies=kb_context.policies, style_rules=kb_context.style_rules,
-				terminologies=kb_context.terminologies, # Deliberately exclude: templates, exemplars, checklists
-			)
+										   terminologies=kb_context.terminologies,
+										   # Deliberately exclude: templates, exemplars, checklists
+										   )
 			if ambient_only.policies or ambient_only.style_rules or ambient_only.terminologies:
 				kb_entries_block=ambient_only
 		
 		# Compose layered system prompt
 		system_prompt=self._composer.compose(domain=domain, response_mode=response_mode,
-			business_description=business_description, kb_entries_block=kb_entries_block, )
+											 business_description=business_description,
+											 kb_entries_block=kb_entries_block, )
 		
 		# Detect document-scoped chat (vertical-agnostic)
 		# When filters contain document_id, the user is chatting about a specific document.
@@ -85,8 +87,8 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 		return [SystemMessage(content=system_prompt)]
 	
 	def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
-			current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-			tool_result_messages: List[BaseMessage], summary_memory: str, ) -> List[BaseMessage]:
+					   current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
+					   tool_result_messages: List[BaseMessage], summary_memory: str, ) -> List[BaseMessage]:
 		"""
 		Assemble the final message sequence for LLM invocation.
 

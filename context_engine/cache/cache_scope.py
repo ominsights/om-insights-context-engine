@@ -48,7 +48,7 @@ class CacheScope:
 		doc_sig=cls._hash_list(sorted(request.document_filenames)) if request.document_filenames else "none"
 		
 		return cls(business_id=request.business_id, domain=request.domain or "all", tool_signature=tool_sig,
-			doc_signature=doc_sig, )
+				   doc_signature=doc_sig, )
 	
 	@property
 	def scope_key(self) -> str:

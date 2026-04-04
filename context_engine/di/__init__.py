@@ -18,7 +18,7 @@ from context_engine.di.context_engine_container import (ContextEngineContainer, 
 from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
 from context_engine.di.mcp_client_container import MCPClientContainer
 
-__all__=[# Containers
-	"CoreInfraContainer", "ContextEngineContainer", "MCPClientContainer", # Lifecycle
-	"ContainerManager", # Validation
+__all__=[  # Containers
+	"CoreInfraContainer", "ContextEngineContainer", "MCPClientContainer",  # Lifecycle
+	"ContainerManager",  # Validation
 	"validate_core_configuration", "validate_container_configuration", ]

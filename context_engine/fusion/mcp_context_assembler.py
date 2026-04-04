@@ -61,9 +61,19 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 		kb_entries_raw=getattr(business_resources, "kb_entries", [])
 		kb_context=map_raw_kb_to_resolved_context(kb_entries_raw)
 		
+		# Inject cross-session business memory into MCPContext.memory
+		# MessageBuilder.build_system_prefix already iterates mcp_context.memory
+		# and injects it into the prompt as REFERENCE MATERIALS.
+		memory={}
+		business_summary=getattr(business_resources, "business_summary", None)
+		if business_summary and isinstance(business_summary, dict):
+			cross_session=business_summary.get("cross_session_context", "")
+			if cross_session:
+				memory["previous_session_context"]=cross_session
+		
 		mcp_context=MCPContext(request=request, session_id=request.session_id, conversation_id=request.conversation_id,
-			history=history, summary_memory=langchain_memory.moving_summary_buffer or "", resources=resources,
-			kb_context=kb_context)
+							   history=history, summary_memory=langchain_memory.moving_summary_buffer or "",
+							   resources=resources, memory=memory, kb_context=kb_context)
 		
 		tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources),
 														"kb_entries_count": len(kb_entries_raw)})

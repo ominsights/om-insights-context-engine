@@ -25,5 +25,5 @@ from context_engine.models.context_loading import ParallelLoadResult
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 
 __all__=["ToolCacheEntry", "CompressedHistory", "OptimizedContext", "ParallelLoadResult", "BusinessContext",
-	# Phase results
-	"PreLLMResult", "LLMResult", ]
+		 # Phase results
+		 "PreLLMResult", "LLMResult", ]

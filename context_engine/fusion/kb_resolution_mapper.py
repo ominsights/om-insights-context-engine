@@ -21,8 +21,8 @@ def map_raw_kb_to_resolved_context(raw_entries: List[Dict[str, Any]]) -> Resolve
 			shape=KBArtifactShape.POLICY
 		
 		trace=KBAppliedTrace(entry_id=entry.get("entry_id", "unknown"), title=entry.get("title", ""), shape=shape,
-			scope_matched=entry.get("scope", "unknown"), priority=entry.get("priority", 50),
-			ambient=entry.get("auto_apply", False))
+							 scope_matched=entry.get("scope", "unknown"), priority=entry.get("priority", 50),
+							 ambient=entry.get("auto_apply", False))
 		resolved.trace.append(trace)
 		resolved.total_token_cost+=entry.get("token_count", 0)
 		

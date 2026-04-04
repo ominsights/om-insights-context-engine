@@ -78,17 +78,19 @@ class PromptBuilder(PromptBuilderProtocol):
 			
 			# Optimize context to fit within token budget
 			# Extract raw KB entries from ResolvedKBContext for budget accounting
+			# Only count AMBIENT entries for Pass 1 budget.
+			# Templates/exemplars/checklists go to Pass 2 (separate LLM call).
 			kb_context=getattr(mcp_context, "kb_context", None)
 			kb_entries_for_budget=[]
 			if kb_context:
-				# Collect all entries across all buckets for token counting
-				for bucket in [kb_context.policies, kb_context.style_rules, kb_context.terminologies,
-							   kb_context.templates, kb_context.checklists, kb_context.exemplars]:
+				for bucket in [kb_context.policies, kb_context.style_rules, kb_context.terminologies]:
 					kb_entries_for_budget.extend(bucket or [])
 			
 			optimized=await self.context_manager.optimize_context(query=mcp_context.request.query,
-				chat_history=chat_history, summaries=summary_memory, tool_results=tool_result_messages,
-				resources=mcp_context.resources, kb_entries=kb_entries_for_budget, )
+																  chat_history=chat_history, summaries=summary_memory,
+																  tool_results=tool_result_messages,
+																  resources=mcp_context.resources,
+																  kb_entries=kb_entries_for_budget, )
 			
 			# Use optimized context
 			chat_history=optimized.selected_messages

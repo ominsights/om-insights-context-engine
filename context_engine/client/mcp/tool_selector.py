@@ -97,7 +97,7 @@ class LLMToolSelector(ToolSelector):
 		domain=kwargs.pop("domain", "all")
 		document_filenames=kwargs.pop("document_filenames", [])
 		merged_config=self._merge_metadata(config, request_id=request_id, business_id=business_id,
-			session_id=session_id, conversation_id=conversation_id, )
+										   session_id=session_id, conversation_id=conversation_id, )
 		logger.info("Tool selection starting",
 					extra={"query": user_query, "available_tools": [t.name for t in tools], "tool_count": len(tools),
 						   "has_history": bool(conversation_history), "has_summary": bool(conversation_summary),
@@ -105,7 +105,8 @@ class LLMToolSelector(ToolSelector):
 		language_model_with_tools=self.language_model.bind_tools(tools)
 		try:
 			messages=self._build_messages(user_query, conversation_history, conversation_summary,
-				business_id=business_id, domain=domain, document_filenames=document_filenames, )
+										  business_id=business_id, domain=domain,
+										  document_filenames=document_filenames, )
 			tool_call_info: BaseMessage=await asyncio.wait_for(
 				language_model_with_tools.ainvoke(messages, config=merged_config), timeout=TOOL_SELECTION_TIMEOUT, )
 			tool_calls=getattr(tool_call_info, "tool_calls", []) or []

@@ -29,7 +29,7 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
 	"""
 	
 	def __init__(self, *, ttl_seconds: int = 60 * 60, max_messages: int = 50, idle_ttl_seconds: int = 15 * 60,
-			sweep_interval_seconds: int = 60, start_background_gc: bool = True, ):
+				 sweep_interval_seconds: int = 60, start_background_gc: bool = True, ):
 		self.ttl=ttl_seconds
 		self.idle_ttl=idle_ttl_seconds
 		self.sweep_interval=sweep_interval_seconds
@@ -85,12 +85,13 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
 					self._meta.setdefault(k, {"created_ts": now, "last_access_ts": now})
 					self._meta[k]["last_access_ts"]=now
 					return SessionContext(business_id=business_id, user_id=user_id, session_id=session_id, history=[],
-						meta=dict(self._ctx_meta.get(k, {})))
+										  meta=dict(self._ctx_meta.get(k, {})))
 				return None
 			
 			self._meta[k]["last_access_ts"]=now
 			return SessionContext(business_id=business_id, user_id=user_id, session_id=session_id,
-				history=list(self._buf[k])[-self.max_messages:], meta=dict(self._ctx_meta.get(k, {})), )
+								  history=list(self._buf[k])[-self.max_messages:],
+								  meta=dict(self._ctx_meta.get(k, {})), )
 	
 	def save_context(self, context: SessionContext) -> None:
 		k=self._make_key(context.business_id, context.session_id, context.user_id)

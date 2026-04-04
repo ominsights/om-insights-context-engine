@@ -67,45 +67,45 @@ class MCPContext(BaseModel):
 	request: Request=Field(..., description="The original incoming request containing query, filters, and metadata")
 	session_id: str=Field(..., description="Unique identifier for the conversation session")
 	conversation_id: Optional[str]=Field(None,
-		description="Optional identifier for the specific conversation thread within a session")
+										 description="Optional identifier for the specific conversation thread within a session")
 	
 	# Memory and Prompt History
 	history: List[HumanMessage]=Field(default_factory=list,
-		description="List of previous messages in the conversation (LangChain HumanMessage format)")
+									  description="List of previous messages in the conversation (LangChain HumanMessage format)")
 	memory: Dict[str, Any]=Field(default_factory=dict,
-		description="Dictionary containing long-term memory such as AI-generated summaries and business context")
+								 description="Dictionary containing long-term memory such as AI-generated summaries and business context")
 	summary_memory: str=Field(default_factory=dict,
-		description="Compressed/pruned version of memory for efficient prompt construction")
+							  description="Compressed/pruned version of memory for efficient prompt construction")
 	adapters: Dict[str, Any]=Field(default_factory=dict,
-		description="Runtime adapters for integration with external systems (e.g., LangChain memory adapters)")
+								   description="Runtime adapters for integration with external systems (e.g., LangChain memory adapters)")
 	prompt: Optional[str]=Field(None, description="Final constructed prompt that will be sent to the LLM")
 	
 	# Resources and Agent Planning
 	resources: List[Dict[str, Any]]=Field(default_factory=list,
-		description="List of domain-specific resources and context data attached to the request")
+										  description="List of domain-specific resources and context data attached to the request")
 	kb_context: Optional[ResolvedKBContext]=Field(default=None,
-		description="The strictly typed Policy/Template runtime contract passed to Tools/LLMs")
+												  description="The strictly typed Policy/Template runtime contract passed to Tools/LLMs")
 	active_tools: List[str]=Field(default_factory=list,
-		description="List of MCP tool names that are available for execution in this context")
+								  description="List of MCP tool names that are available for execution in this context")
 	
 	# Detected by planner or LLM
 	intent: Optional[str]=Field(None,
-		description="Detected user intent (e.g., 'query_sales', 'analyze_trends') identified by planner or LLM")
+								description="Detected user intent (e.g., 'query_sales', 'analyze_trends') identified by planner or LLM")
 	entities: List[str]=Field(default_factory=list,
-		description="List of extracted entities from the query (e.g., product names, date ranges, regions)")
+							  description="List of extracted entities from the query (e.g., product names, date ranges, regions)")
 	
 	# Retrieved data (tool results)
 	retrieved_chunks: List[Dict[str, Any]]=Field(default_factory=list,
-		description="Results from MCP tool execution, containing retrieved data chunks and tool outputs")
+												 description="Results from MCP tool execution, containing retrieved data chunks and tool outputs")
 	
 	# Final output
 	response: Optional[str]=Field(None, description="Final generated response from the LLM")
 	response_mode: Optional[str]=Field("auto",
-		description="Format mode for the response (auto, summary, tabular, detailed, raw_json)")
+									   description="Format mode for the response (auto, summary, tabular, detailed, raw_json)")
 	
 	# For debug + logs
 	debug_logs: List[str]=Field(default_factory=list,
-		description="List of debug messages collected during request processing for troubleshooting")
+								description="List of debug messages collected during request processing for troubleshooting")
 	
 	class Config:
 		arbitrary_types_allowed=True

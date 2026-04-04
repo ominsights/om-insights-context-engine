@@ -43,7 +43,7 @@ class KBContextLoader:
 	"""
 	
 	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL, timeout: float = 2.0,
-			default_token_budget: int = 2000, ):
+				 default_token_budget: int = 2000, ):
 		"""
 		Initialize the KB context loader.
 
@@ -57,9 +57,9 @@ class KBContextLoader:
 		self.default_token_budget=default_token_budget
 	
 	async def load_kb_entries(self, business_id: str, domain: Optional[str] = None, subdomain: Optional[str] = None,
-			project_id: Optional[str] = None, document_id: Optional[str] = None,
-			active_tools: Optional[List[str]] = None, token_budget: Optional[int] = None,
-			entry_ids: Optional[List[str]] = None, ) -> List[Dict[str, Any]]:
+							  project_id: Optional[str] = None, document_id: Optional[str] = None,
+							  active_tools: Optional[List[str]] = None, token_budget: Optional[int] = None,
+							  entry_ids: Optional[List[str]] = None, ) -> List[Dict[str, Any]]:
 		"""
 		Resolve and load applicable KB entries from the Business Service.
 
@@ -84,8 +84,8 @@ class KBContextLoader:
 					 f"/knowledge-base/resolve")
 		
 		payload={"domain": domain, "subdomain": subdomain, "project_id": project_id, "document_id": document_id,
-			"active_tools": active_tools or [], "token_budget": token_budget or self.default_token_budget,
-			"entry_ids": entry_ids or [], }
+				 "active_tools": active_tools or [], "token_budget": token_budget or self.default_token_budget,
+				 "entry_ids": entry_ids or [], }
 		
 		max_retries=3
 		retry_delay=0.5
@@ -99,7 +99,7 @@ class KBContextLoader:
 					
 					if response.status_code!=200:
 						logger.warning("KB resolve returned non-200", status_code=response.status_code,
-							business_id=business_id, attempt=attempt, )
+									   business_id=business_id, attempt=attempt, )
 						return []
 					
 					data=response.json()
@@ -108,19 +108,19 @@ class KBContextLoader:
 					if entries:
 						logger.info(f"Loaded {len(entries)} KB entries "
 									f"({data.get('data', {}).get('total_tokens', 0)} tokens)", business_id=business_id,
-							domain=domain, entry_count=len(entries), )
+									domain=domain, entry_count=len(entries), )
 					
 					return entries
 			
 			except (httpx.TimeoutException, httpx.ConnectError) as e:
 				if attempt < max_retries - 1:
 					logger.info(f"KB resolve attempt {attempt + 1} failed ({type(e).__name__}), retrying...",
-						business_id=business_id, )
+								business_id=business_id, )
 					await asyncio.sleep(retry_delay)
 					retry_delay*=2  # Exponential backoff
 				else:
 					logger.warning(f"KB resolve timed out/failed after {max_retries} attempts",
-						business_id=business_id, )
+								   business_id=business_id, )
 					return []
 			
 			except Exception as e:

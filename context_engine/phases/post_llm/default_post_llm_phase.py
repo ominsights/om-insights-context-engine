@@ -26,7 +26,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 	"""
 	
 	def __init__(self, persistence_coordinator: PersistenceCoordinatorProtocol, timeout_seconds: int = 30,
-			kb_context_loader: KBContextLoader = None):
+				 kb_context_loader: KBContextLoader = None):
 		"""
 		Initialize post-LLM phase.
 		
@@ -40,7 +40,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		self.kb_context_loader=kb_context_loader
 	
 	async def execute(self, request: Request, llm_result: LLMResult, pre_llm_result: PreLLMResult,
-			tracker: Any) -> None:
+					  tracker: Any) -> None:
 		"""
 		Execute post-LLM phase.
 		
@@ -62,7 +62,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		tracker.end_stage("persistence_scheduled", metadata={"async": True})
 	
 	async def _persist_turn_background(self, request: Request, llm_result: LLMResult,
-			pre_llm_result: PreLLMResult) -> None:
+									   pre_llm_result: PreLLMResult) -> None:
 		"""
 		Background task for persisting turn data.
 		
@@ -73,16 +73,19 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		try:
 			persistence_result=await asyncio.wait_for(
 				self.persistence_coordinator.persist_turn_async(business_id=request.business_id,
-					session_id=request.session_id, user_id=request.user_id, user_query=request.query,
-					ai_response=llm_result.response_text, langchain_memory=pre_llm_result.langchain_memory,
-					mcp_context=pre_llm_result.mcp_context, session_context=pre_llm_result.session_context),
+																session_id=request.session_id, user_id=request.user_id,
+																user_query=request.query,
+																ai_response=llm_result.response_text,
+																langchain_memory=pre_llm_result.langchain_memory,
+																mcp_context=pre_llm_result.mcp_context,
+																session_context=pre_llm_result.session_context),
 				timeout=self.timeout_seconds)
 			
 			logger.info(f"Background persistence completed for session {request.session_id}",
-				extra={"business_id": request.business_id, "session_id": request.session_id,
-					"timings": persistence_result.get("timings", {}),
-					"compression_applied": persistence_result.get("compression_applied", False),
-					"rollup_applied": persistence_result.get("rollup_applied", False)})
+						extra={"business_id": request.business_id, "session_id": request.session_id,
+							   "timings": persistence_result.get("timings", {}),
+							   "compression_applied": persistence_result.get("compression_applied", False),
+							   "rollup_applied": persistence_result.get("rollup_applied", False)})
 			# Track KB entry usage if configured and entries exist
 			kb_context=getattr(pre_llm_result.mcp_context, "kb_context", None)
 			if self.kb_context_loader and kb_context and kb_context.trace:
@@ -90,17 +93,18 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				if kb_entry_ids:
 					try:
 						await asyncio.wait_for(self.kb_context_loader.track_kb_usage(business_id=request.business_id,
-							entry_ids=kb_entry_ids), timeout=5.0)
+																					 entry_ids=kb_entry_ids),
+											   timeout=5.0)
 					except Exception as e:
 						logger.warning(f"Background KB tracking failed for session {request.session_id}: {str(e)}",
-							extra={"business_id": request.business_id})
+									   extra={"business_id": request.business_id})
 		
 		except asyncio.TimeoutError:
 			logger.warning(f"Background persistence timed out for session {request.session_id}",
-				extra={"business_id": request.business_id, "session_id": request.session_id,
-					"timeout_seconds": self.timeout_seconds})
+						   extra={"business_id": request.business_id, "session_id": request.session_id,
+								  "timeout_seconds": self.timeout_seconds})
 		except Exception as e:
 			# Log but don't raise - user already got their response
 			logger.error(f"Background persistence failed for session {request.session_id}: {str(e)}",
-				extra={"business_id": request.business_id, "session_id": request.session_id,
-					"error_type": type(e).__name__}, exc_info=True)
+						 extra={"business_id": request.business_id, "session_id": request.session_id,
+								"error_type": type(e).__name__}, exc_info=True)

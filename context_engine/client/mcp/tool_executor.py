@@ -50,7 +50,7 @@ class ToolInvoker(ToolExecutor):
 		return list(results)
 	
 	async def _execute_single_tool(self, tool_call: Dict[str, Any], tool_map: Dict[str, BaseTool],
-			config: Dict[str, Any] | None, business_id: Optional[str], ) -> ToolMessage:
+								   config: Dict[str, Any] | None, business_id: Optional[str], ) -> ToolMessage:
 		"""
 		Execute a single tool call with caching and timeout.
 		
@@ -63,7 +63,7 @@ class ToolInvoker(ToolExecutor):
 		if not tool_function:
 			logger.error(f"Tool not found: {tool_name}", extra={"business_id": business_id, "tool_name": tool_name})
 			return ToolMessage(content=f"Tool '{tool_name}' is not available.", tool_call_id=tool_call["id"],
-				name=tool_name, )
+							   name=tool_name, )
 		
 		arguments: Dict[str, Any]=dict(tool_call.get("args") or {})
 		
@@ -100,9 +100,9 @@ class ToolInvoker(ToolExecutor):
 			logger.error(f"Tool execution timed out for {tool_name} after {self.timeout}s",
 						 extra={"business_id": business_id, "tool_name": tool_name})
 			return ToolMessage(content=f"Tool '{tool_name}' timed out after {self.timeout}s",
-				tool_call_id=tool_call["id"], name=tool_name, )
+							   tool_call_id=tool_call["id"], name=tool_name, )
 		except Exception as e:
 			logger.error(f"Tool execution failed for {tool_name}: {e}",
 						 extra={"business_id": business_id, "tool_name": tool_name})
 			return ToolMessage(content=f"Tool '{tool_name}' failed: {str(e)}", tool_call_id=tool_call["id"],
-				name=tool_name, )
+							   name=tool_name, )

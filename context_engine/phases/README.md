@@ -46,17 +46,17 @@ phases/
 ```python
 # Example: Add caching to pre-LLM phase
 class CachedPreLLMPhase(PreLLMPhaseProtocol):
-    def __init__(self, base: PreLLMPhaseProtocol, cache: SemanticCache):
-        self.base = base
-        self.cache = cache
-    
-    async def execute(self, request, tracker) -> PreLLMResult:
-        cached = await self.cache.get(request.query)
-        if cached:
-            return cached
-        result = await self.base.execute(request, tracker)
-        await self.cache.set(request.query, result)
-        return result
+	def __init__(self, base: PreLLMPhaseProtocol, cache: SemanticCache):
+		self.base=base
+		self.cache=cache
+	
+	async def execute(self, request, tracker) -> PreLLMResult:
+		cached=await self.cache.get(request.query)
+		if cached:
+			return cached
+		result=await self.base.execute(request, tracker)
+		await self.cache.set(request.query, result)
+		return result
 
 # Wire in DI container:
 # pre_llm_phase = CachedPreLLMPhase(DefaultPreLLMPhase(...), cache)
@@ -66,13 +66,13 @@ class CachedPreLLMPhase(PreLLMPhaseProtocol):
 
 ```python
 class AnthropicLLMPhase(LLMPhaseProtocol):
-    def __init__(self, client: AnthropicClient, timeout: int = 60):
-        self.client = client
-        self.timeout = timeout
-    
-    async def execute(self, messages, context, tracker) -> LLMResult:
-        response = await self.client.messages.create(...)
-        return LLMResult(response_text=response.content, token_usage=...)
+	def __init__(self, client: AnthropicClient, timeout: int = 60):
+		self.client=client
+		self.timeout=timeout
+	
+	async def execute(self, messages, context, tracker) -> LLMResult:
+		response=await self.client.messages.create(...)
+		return LLMResult(response_text=response.content, token_usage=...)
 ```
 
 ## Result Models (models/phase_results.py)

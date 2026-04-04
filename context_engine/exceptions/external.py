@@ -21,7 +21,7 @@ class ExternalServiceError(ContextEngineException):
 	"""
 	
 	def __init__(self, message: str, service_name: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize external service error.
 		
 		Args:
@@ -55,7 +55,7 @@ class MongoDBError(ExternalServiceError):
 	"""
 	
 	def __init__(self, message: str, operation: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize MongoDB error.
 		
 		Args:
@@ -71,7 +71,7 @@ class MongoDBError(ExternalServiceError):
 			error_details["operation"]=operation
 		self.operation=operation
 		super().__init__(message=message, service_name="MongoDB", details=error_details, stage=stage,
-			component=component, cause=cause)
+						 component=component, cause=cause)
 
 
 class RedisError(ExternalServiceError):
@@ -89,7 +89,7 @@ class RedisError(ExternalServiceError):
 	"""
 	
 	def __init__(self, message: str, operation: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize Redis error.
 		
 		Args:
@@ -105,7 +105,7 @@ class RedisError(ExternalServiceError):
 			error_details["operation"]=operation
 		self.operation=operation
 		super().__init__(message=message, service_name="Redis", details=error_details, stage=stage, component=component,
-			cause=cause)
+						 cause=cause)
 
 
 class BedrockError(ExternalServiceError):
@@ -123,7 +123,7 @@ class BedrockError(ExternalServiceError):
 	"""
 	
 	def __init__(self, message: str, model_id: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize Bedrock error.
 		
 		Args:
@@ -139,4 +139,4 @@ class BedrockError(ExternalServiceError):
 			error_details["model_id"]=model_id
 		self.model_id=model_id
 		super().__init__(message=message, service_name="AWS Bedrock", details=error_details, stage=stage,
-			component=component, cause=cause)
+						 component=component, cause=cause)

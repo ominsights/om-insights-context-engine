@@ -35,7 +35,7 @@ class MCPExecutionError(ServiceError):
 	"""
 	
 	def __init__(self, message: str, tool_name: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize MCP execution error.
 		
 		Args:
@@ -66,7 +66,7 @@ class MemoryError(ServiceError):
 	"""
 	
 	def __init__(self, message: str, memory_type: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize memory error.
 		
 		Args:
@@ -97,7 +97,7 @@ class PromptBuildingError(ServiceError):
 	"""
 	
 	def __init__(self, message: str, prompt_component: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize prompt building error.
 		
 		Args:

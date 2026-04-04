@@ -58,7 +58,7 @@ class PromptComposer:
 	# ── Public API ───────────────────────────────────────────────
 	
 	def compose(self, domain: str = "all", response_mode: str = "auto", business_description: str = "",
-			kb_entries_block: str = "", ) -> str:
+				kb_entries_block: str = "", ) -> str:
 		"""
 		Compose the full system prompt from layers 1-6.
 
@@ -75,7 +75,7 @@ class PromptComposer:
 		
 		# Layer 1 — Identity
 		identity=self._templates["identity"].format(domain_label=domain_cfg["label"],
-			user_role=domain_cfg["user_role"], )
+													user_role=domain_cfg["user_role"], )
 		
 		# Layer 2 — Persona
 		persona=domain_cfg["persona"]
@@ -86,7 +86,7 @@ class PromptComposer:
 		# Layer 4 — Business Context
 		biz_block=(f"Business description: {business_description}" if business_description else "")
 		business_ctx=self._templates["business_context"].format(domain_label=domain_cfg["label"],
-			business_description_block=biz_block, )
+																business_description_block=biz_block, )
 		
 		# Layer 4.5 — Knowledge Base Context (Ambient Policies Only)
 		kb_ctx=""
@@ -122,7 +122,7 @@ class PromptComposer:
 		
 		# Assemble
 		sections=[identity, persona, expertise, business_ctx, kb_ctx, citation, formatting, guardrails,
-			f"RESPONSE MODE ({mode_key.upper()}):\n{response_instruction}", ]
+				  f"RESPONSE MODE ({mode_key.upper()}):\n{response_instruction}", ]
 		
 		return "\n\n".join(s.strip() for s in sections if s and s.strip())
 	

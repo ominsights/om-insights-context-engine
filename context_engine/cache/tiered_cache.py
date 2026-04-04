@@ -37,7 +37,7 @@ class TieredCache:
 	"""
 	
 	def __init__(self, exact_cache: ExactMatchCache, semantic_cache: SemanticCacheV2, stats: CacheStats,
-			enabled: bool = True, tier2_enabled: bool = False, ):
+				 enabled: bool = True, tier2_enabled: bool = False, ):
 		"""
 		Initialize tiered cache.
 
@@ -90,7 +90,7 @@ class TieredCache:
 				
 				# Promote to Tier 1 for future exact matches of this query
 				await self.exact.set(query, scope, {"response": result.get("response", ""),
-					"response_mode": result.get("response_mode"), })
+													"response_mode": result.get("response_mode"), })
 				
 				logger.info(f"Tier 2 (semantic) cache hit for {scope.business_id} "
 							f"(similarity={result.get('similarity_score', 0):.3f}, "
@@ -104,7 +104,7 @@ class TieredCache:
 		return None
 	
 	async def set(self, query: str, scope: CacheScope, response: str, response_mode: str = None,
-			metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None, ) -> None:
+				  metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None, ) -> None:
 		"""
 		Write response to both tiers.
 

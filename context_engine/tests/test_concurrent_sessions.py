@@ -19,27 +19,42 @@ from context_engine.models.request import Request
 
 # Law firm conversation scenarios
 LAW_FIRM_QUERIES={"property_dispute": ["What is the limitation period for property disputes in India?",
-	"Can you explain adverse possession?", "What documents do I need for a property title verification?",
-	"How long does a property suit typically take in court?", "What is the process for mutation of property records?",
-	"Can a sale deed be challenged after registration?", "What is the difference between sale deed and gift deed?",
-	"How do I check for encumbrances on a property?", "What are the stamp duty rates for property registration?",
-	"Can joint property be sold without consent of all owners?", "What is partition suit and when is it filed?",
-	"How to transfer property to legal heirs?", "What is the role of revenue records in property disputes?",
-	"Can ancestral property be sold without family consent?", "What remedies exist for illegal encroachment?", ],
-	"contract_review": ["What are the essential elements of a valid contract?",
-		"Can a contract be enforced if it's not in writing?", "What is the limitation period for breach of contract?",
-		"How do I terminate a contract legally?", "What constitutes a material breach?",
-		"Can I claim damages for anticipatory breach?", "What is specific performance and when is it granted?",
-		"How are liquidated damages different from penalties?", "What makes a contract void vs voidable?",
-		"Can minors enter into contracts?", ],
-	"corporate_compliance": ["What are the annual compliance requirements for a private limited company?",
-		"When is board meeting required to be held?", "What is the process for increasing authorized capital?",
-		"How to appoint a new director?", "What are the ROC filing deadlines?",
-		"Can a director resign without board approval?", "What is the minimum number of directors required?",
-		"How to change the registered office address?", "What are the consequences of non-compliance?",
-		"How to convert private limited to LLP?", "What is the process for share transfer?",
-		"When is auditor appointment required?", "What are related party transaction rules?",
-		"How to declare and pay dividends?", "What is the process for company winding up?", ], }
+									   "Can you explain adverse possession?",
+									   "What documents do I need for a property title verification?",
+									   "How long does a property suit typically take in court?",
+									   "What is the process for mutation of property records?",
+									   "Can a sale deed be challenged after registration?",
+									   "What is the difference between sale deed and gift deed?",
+									   "How do I check for encumbrances on a property?",
+									   "What are the stamp duty rates for property registration?",
+									   "Can joint property be sold without consent of all owners?",
+									   "What is partition suit and when is it filed?",
+									   "How to transfer property to legal heirs?",
+									   "What is the role of revenue records in property disputes?",
+									   "Can ancestral property be sold without family consent?",
+									   "What remedies exist for illegal encroachment?", ],
+				  "contract_review": ["What are the essential elements of a valid contract?",
+									  "Can a contract be enforced if it's not in writing?",
+									  "What is the limitation period for breach of contract?",
+									  "How do I terminate a contract legally?", "What constitutes a material breach?",
+									  "Can I claim damages for anticipatory breach?",
+									  "What is specific performance and when is it granted?",
+									  "How are liquidated damages different from penalties?",
+									  "What makes a contract void vs voidable?", "Can minors enter into contracts?", ],
+				  "corporate_compliance": ["What are the annual compliance requirements for a private limited company?",
+										   "When is board meeting required to be held?",
+										   "What is the process for increasing authorized capital?",
+										   "How to appoint a new director?", "What are the ROC filing deadlines?",
+										   "Can a director resign without board approval?",
+										   "What is the minimum number of directors required?",
+										   "How to change the registered office address?",
+										   "What are the consequences of non-compliance?",
+										   "How to convert private limited to LLP?",
+										   "What is the process for share transfer?",
+										   "When is auditor appointment required?",
+										   "What are related party transaction rules?",
+										   "How to declare and pay dividends?",
+										   "What is the process for company winding up?", ], }
 
 
 @dataclass
@@ -78,8 +93,8 @@ async def run_session(config: SessionConfig, service, session_store) -> SessionR
 		
 		try:
 			request=Request(request_id=uuid.uuid4().hex[:8], business_id=config.business_id,
-				session_id=config.session_id, conversation_id=str(uuid.uuid4()), domain="legal", data_type="general",
-				query=query, debug=False, )
+							session_id=config.session_id, conversation_id=str(uuid.uuid4()), domain="legal",
+							data_type="general", query=query, debug=False, )
 			
 			response=await service.process_request(request)
 			
@@ -101,8 +116,9 @@ async def run_session(config: SessionConfig, service, session_store) -> SessionR
 	avg_turn_time=sum(turn_times) / len(turn_times) if turn_times else 0
 	
 	return SessionResult(session_id=config.session_id, business_id=config.business_id, scenario=config.scenario,
-		num_turns=config.num_turns, completed_turns=len(turn_times), total_time=total_time, avg_turn_time=avg_turn_time,
-		errors=errors, final_history_len=final_history_len, has_summary=has_summary, )
+						 num_turns=config.num_turns, completed_turns=len(turn_times), total_time=total_time,
+						 avg_turn_time=avg_turn_time, errors=errors, final_history_len=final_history_len,
+						 has_summary=has_summary, )
 
 
 async def run_concurrent_sessions_test():
@@ -130,15 +146,20 @@ async def run_concurrent_sessions_test():
 		
 		# Define session configurations
 		sessions=[SessionConfig(session_id=f"sess_sharma_prop_{uuid.uuid4().hex[:6]}", business_id="sharma_law_firm",
-			scenario="property_dispute", num_turns=15, queries=LAW_FIRM_QUERIES["property_dispute"], ),
-			SessionConfig(session_id=f"sess_sharma_cont_{uuid.uuid4().hex[:6]}", business_id="sharma_law_firm",
-				scenario="contract_review", num_turns=10, queries=LAW_FIRM_QUERIES["contract_review"], ),
-			SessionConfig(session_id=f"sess_sharma_corp_{uuid.uuid4().hex[:6]}", business_id="sharma_law_firm",
-				scenario="corporate_compliance", num_turns=2, queries=LAW_FIRM_QUERIES["corporate_compliance"], ),
-			SessionConfig(session_id=f"sess_gupta_prop_{uuid.uuid4().hex[:6]}", business_id="gupta_associates",
-				scenario="property_dispute", num_turns=10, queries=LAW_FIRM_QUERIES["property_dispute"], ),
-			SessionConfig(session_id=f"sess_patel_cont_{uuid.uuid4().hex[:6]}", business_id="patel_legal",
-				scenario="contract_review", num_turns=2, queries=LAW_FIRM_QUERIES["contract_review"], ), ]
+								scenario="property_dispute", num_turns=15,
+								queries=LAW_FIRM_QUERIES["property_dispute"], ),
+				  SessionConfig(session_id=f"sess_sharma_cont_{uuid.uuid4().hex[:6]}", business_id="sharma_law_firm",
+								scenario="contract_review", num_turns=10,
+								queries=LAW_FIRM_QUERIES["contract_review"], ),
+				  SessionConfig(session_id=f"sess_sharma_corp_{uuid.uuid4().hex[:6]}", business_id="sharma_law_firm",
+								scenario="corporate_compliance", num_turns=2,
+								queries=LAW_FIRM_QUERIES["corporate_compliance"], ),
+				  SessionConfig(session_id=f"sess_gupta_prop_{uuid.uuid4().hex[:6]}", business_id="gupta_associates",
+								scenario="property_dispute", num_turns=10,
+								queries=LAW_FIRM_QUERIES["property_dispute"], ),
+				  SessionConfig(session_id=f"sess_patel_cont_{uuid.uuid4().hex[:6]}", business_id="patel_legal",
+								scenario="contract_review", num_turns=2,
+								queries=LAW_FIRM_QUERIES["contract_review"], ), ]
 		
 		print("\n" + "=" * 70)
 		print("🚀 CONCURRENT SESSIONS TEST - Law Firm Scenarios")
@@ -242,7 +263,8 @@ async def run_redis_mongodb_verification_test():
 		
 		for turn_num, query in enumerate(queries, 1):
 			request=Request(request_id=uuid.uuid4().hex[:8], business_id=business_id, session_id=session_id,
-				conversation_id=str(uuid.uuid4()), domain="legal", data_type="general", query=query, debug=False, )
+							conversation_id=str(uuid.uuid4()), domain="legal", data_type="general", query=query,
+							debug=False, )
 			
 			await service.process_request(request)
 			print(f"  Turn {turn_num}/10 completed")
@@ -369,7 +391,8 @@ async def run_session_restoration_test():
 		
 		for turn_num, query in enumerate(queries, 1):
 			request=Request(request_id=uuid.uuid4().hex[:8], business_id=business_id, session_id=session_id,
-				conversation_id=str(uuid.uuid4()), domain="legal", data_type="general", query=query, debug=False, )
+							conversation_id=str(uuid.uuid4()), domain="legal", data_type="general", query=query,
+							debug=False, )
 			
 			await service.process_request(request)
 			print(f"  Turn {turn_num}/10 completed")
@@ -419,9 +442,9 @@ async def run_session_restoration_test():
 		follow_up_query="Based on what we discussed about property disputes, what about stamp duty?"
 		
 		request=Request(request_id=uuid.uuid4().hex[:8], business_id=business_id, session_id=session_id,
-			# Same session ID!
-			conversation_id=str(uuid.uuid4()), domain="legal", data_type="general", query=follow_up_query,
-			debug=False, )
+						# Same session ID!
+						conversation_id=str(uuid.uuid4()), domain="legal", data_type="general", query=follow_up_query,
+						debug=False, )
 		
 		response=await service.process_request(request)
 		

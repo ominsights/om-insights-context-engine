@@ -64,7 +64,7 @@ class StyleExtractor:
 		self.timeout_seconds=timeout_seconds
 	
 	async def extract(self, document_text: str, document_title: str = "Uploaded Document",
-			max_input_chars: int = 12000, ) -> List[Dict[str, Any]]:
+					  max_input_chars: int = 12000, ) -> List[Dict[str, Any]]:
 		"""
 		Extract style rules from a document.
 
@@ -86,11 +86,11 @@ class StyleExtractor:
 			text+="\n[...document truncated for analysis]"
 		
 		messages=[SystemMessage(content=_EXTRACTION_PROMPT),
-			HumanMessage(content=f"DOCUMENT: {document_title}\n\n{text}"), ]
+				  HumanMessage(content=f"DOCUMENT: {document_title}\n\n{text}"), ]
 		
 		try:
 			response=await asyncio.wait_for(asyncio.to_thread(self.llm_model.invoke, messages),
-				timeout=self.timeout_seconds, )
+											timeout=self.timeout_seconds, )
 			
 			extracted_text=getattr(response, "content", "") or ""
 			
@@ -98,7 +98,7 @@ class StyleExtractor:
 			entries=self._parse_to_entries(extracted_text, document_title)
 			
 			logger.info(f"Extracted {len(entries)} style rules from '{document_title}'",
-				extra={"entry_count": len(entries)}, )
+						extra={"entry_count": len(entries)}, )
 			
 			return entries
 		
@@ -120,7 +120,7 @@ class StyleExtractor:
 		# The full extraction becomes a style guide entry
 		if extracted_text.strip():
 			entries.append({"entry_type": "style_guide", "title": f"Style Rules (from {source_title})",
-				"content": extracted_text.strip(), "auto_apply": False, "scope": "business",
-				"source_document": source_title, })
+							"content": extracted_text.strip(), "auto_apply": False, "scope": "business",
+							"source_document": source_title, })
 		
 		return entries

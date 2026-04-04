@@ -5,7 +5,7 @@ from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoade
 from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
 										MCPContextAssemblerProtocol, )
 
-__all__=[# Component protocols
+__all__=[  # Component protocols
 	"ContextLoaderProtocol", "ParallelLoaderProtocol", "ToolExecutorProtocol", "PromptBuilderProtocol",
-	"PersistenceCoordinatorProtocol", "TelemetryProtocol", # Phase protocols
+	"PersistenceCoordinatorProtocol", "TelemetryProtocol",  # Phase protocols
 	"PreLLMPhaseProtocol", "LLMPhaseProtocol", "PostLLMPhaseProtocol", "MCPContextAssemblerProtocol", ]

@@ -70,7 +70,8 @@ class ContextLoader(ContextLoaderProtocol):
 	
 	@log_operation(component="ContextLoader")
 	async def load_session_context(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
-			data_type: str = "general") -> Tuple[ConversationSummaryBufferMemory, Optional[SessionContext]]:
+								   data_type: str = "general") -> Tuple[
+		ConversationSummaryBufferMemory, Optional[SessionContext]]:
 		"""
 		Load session context and build LangChain memory object (async).
 		
@@ -133,7 +134,7 @@ class ContextLoader(ContextLoaderProtocol):
 			
 			# Create history adapter with pre-loaded context
 			history_adapter=LCMessageHistoryAdapter(store=self.store, business_id=business_id, session_id=session_id,
-				user_id=user_id, initial_context=context)
+													user_id=user_id, initial_context=context)
 			
 			# Build LangChain memory object
 			memory=ConversationSummaryBufferMemory(llm=self.language_model, chat_memory=history_adapter,
@@ -157,7 +158,7 @@ class ContextLoader(ContextLoaderProtocol):
 			raise
 	
 	async def _try_restore_from_mongodb(self, business_id: str, session_id: str, user_id: Optional[str], data_type: str,
-			existing_context: Optional[SessionContext]) -> Optional[SessionContext]:
+										existing_context: Optional[SessionContext]) -> Optional[SessionContext]:
 		"""
 		Attempt to restore session context from MongoDB when Redis is empty.
 		
@@ -201,16 +202,17 @@ class ContextLoader(ContextLoaderProtocol):
 				for msg_dict in raw_messages:
 					restored_messages.append(
 						ChatMessage(role=msg_dict.get("role", "ai"), content=msg_dict.get("content", ""),
-							meta={"restored_from_mongodb": True}))
+									meta={"restored_from_mongodb": True}))
 				logger.info(f"Restored {len(restored_messages)} recent messages from MongoDB",
 							extra={"business_id": business_id, "session_id": session_id})
 			
 			# Create restored context
 			restored_context=SessionContext(business_id=business_id, session_id=session_id, user_id=user_id,
-				history=restored_messages,
-				meta={"turn_count": "0", "total_turns": str(restored_turn_count), "rolling_summary": session_summary,
-					"restored_from_mongodb": "True", "restored_at": datetime.now(timezone.utc).isoformat(),
-					"restored_from_turn": str(restored_turn_count)})
+											history=restored_messages,
+											meta={"turn_count": "0", "total_turns": str(restored_turn_count),
+												  "rolling_summary": session_summary, "restored_from_mongodb": "True",
+												  "restored_at": datetime.now(timezone.utc).isoformat(),
+												  "restored_from_turn": str(restored_turn_count)})
 			
 			# Hydrate Redis so subsequent calls don't hit MongoDB again
 			await asyncio.to_thread(self.store.save_context, restored_context)

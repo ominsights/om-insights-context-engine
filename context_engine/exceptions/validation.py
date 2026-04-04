@@ -20,7 +20,7 @@ class ValidationError(ContextEngineException):
 	"""
 	
 	def __init__(self, message: str, field: Optional[str] = None, details: Optional[Dict[str, Any]] = None,
-			stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
+				 stage: Optional[str] = None, component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize validation error.
 		
 		Args:

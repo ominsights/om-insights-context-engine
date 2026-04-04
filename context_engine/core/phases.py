@@ -103,6 +103,38 @@ class PostLLMPhaseProtocol(Protocol):
 # ═══════════════════════════════════════════════════════════════════════════
 
 @runtime_checkable
+class KBRefinementPhaseProtocol(Protocol):
+	"""
+	Contract for KB refinement phase (Pass 2 of two-pass architecture).
+	
+	Responsible for:
+	- Checking if refinement is needed (templates/exemplars present)
+	- Reformatting Pass 1 output using KB templates
+	- Graceful degradation (returns original on failure)
+	
+	Implementations can swap refinement strategies without changing the orchestrator.
+	"""
+	
+	def should_refine(self, kb_context: Any, response_text: str) -> bool:
+		"""Check if KB refinement should run."""
+		...
+	
+	async def execute(self, original_response: str, kb_context: Any, tracker: Any) -> "LLMResult":
+		"""
+		Execute KB refinement (Pass 2).
+		
+		Args:
+			original_response: Pass 1 LLM output
+			kb_context: ResolvedKBContext with templates/exemplars
+			tracker: Telemetry tracker
+			
+		Returns:
+			LLMResult with refined response (or original on failure)
+		"""
+		...
+
+
+@runtime_checkable
 class MCPContextAssemblerProtocol(Protocol):
 	"""
 	Contract for MCP context assembly.

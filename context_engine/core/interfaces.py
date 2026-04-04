@@ -50,7 +50,7 @@ class ContextLoaderProtocol(Protocol):
 	language_model: Any
 	
 	async def load_session_context(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
-			data_type: str = "general") -> Tuple[Any, Optional[Any]]:
+								   data_type: str = "general") -> Tuple[Any, Optional[Any]]:
 		"""Load session memory and context."""
 		...
 

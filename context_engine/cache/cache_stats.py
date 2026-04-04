@@ -79,10 +79,10 @@ class CacheStats:
 			total=exact_hits + semantic_hits + misses
 			
 			return {"exact_hits": exact_hits, "semantic_hits": semantic_hits, "total_hits": exact_hits + semantic_hits,
-				"misses": misses, "total_requests": total,
-				"hit_rate": (exact_hits + semantic_hits) / total if total > 0 else 0.0,
-				"exact_hit_rate": exact_hits / total if total > 0 else 0.0,
-				"semantic_hit_rate": semantic_hits / total if total > 0 else 0.0, }
+					"misses": misses, "total_requests": total,
+					"hit_rate": (exact_hits + semantic_hits) / total if total > 0 else 0.0,
+					"exact_hit_rate": exact_hits / total if total > 0 else 0.0,
+					"semantic_hit_rate": semantic_hits / total if total > 0 else 0.0, }
 		except Exception as e:
 			logger.warning(f"Failed to get cache stats: {e}")
 			return self._empty_stats()
@@ -108,8 +108,8 @@ class CacheStats:
 			total=exact_hits + semantic_hits + misses
 			
 			return {"business_id": business_id, "exact_hits": exact_hits, "semantic_hits": semantic_hits,
-				"total_hits": exact_hits + semantic_hits, "misses": misses, "total_requests": total,
-				"hit_rate": (exact_hits + semantic_hits) / total if total > 0 else 0.0, }
+					"total_hits": exact_hits + semantic_hits, "misses": misses, "total_requests": total,
+					"hit_rate": (exact_hits + semantic_hits) / total if total > 0 else 0.0, }
 		except Exception as e:
 			logger.warning(f"Failed to get business cache stats: {e}")
 			return self._empty_stats()
@@ -133,4 +133,4 @@ class CacheStats:
 	@staticmethod
 	def _empty_stats() -> Dict[str, Any]:
 		return {"exact_hits": 0, "semantic_hits": 0, "total_hits": 0, "misses": 0, "total_requests": 0, "hit_rate": 0.0,
-			"exact_hit_rate": 0.0, "semantic_hit_rate": 0.0, }
+				"exact_hit_rate": 0.0, "semantic_hit_rate": 0.0, }

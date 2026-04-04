@@ -118,8 +118,8 @@ class SmartContextManager:
 	# history isn't needed, more history when it is.
 	_FOLLOWUP_INDICATORS=frozenset(
 		{"this", "that", "these", "those", "it", "them", "above", "previous", "earlier", "before", "next", "also",
-			"another", "more", "further", "same", "similar", "again", "continue", "what about", "how about", "and the",
-			"but what", })
+		 "another", "more", "further", "same", "similar", "again", "continue", "what about", "how about", "and the",
+		 "but what", })
 	
 	def _compute_adaptive_message_count(self, query: str, chat_history_length: int) -> int:
 		"""
@@ -216,8 +216,8 @@ class SmartContextManager:
 		return total_tokens
 	
 	async def optimize_context(self, query: str, chat_history: List[BaseMessage], summaries: Optional[str],
-			tool_results: List[BaseMessage], resources: List[Dict[str, Any]],
-			kb_entries: Optional[List[Dict[str, Any]]] = None) -> OptimizedContext:
+							   tool_results: List[BaseMessage], resources: List[Dict[str, Any]],
+							   kb_entries: Optional[List[Dict[str, Any]]] = None) -> OptimizedContext:
 		"""
 		Select context elements to fit token budget.
 		

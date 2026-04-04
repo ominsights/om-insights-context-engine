@@ -36,7 +36,7 @@ class AdaptiveMemoryStrategy:
 	"""
 	
 	def __init__(self, redis_store: SessionMemoryStore, inmemory_store: SessionMemoryStore, *, turn_threshold: int = 5,
-			archive_after_minutes: int = 30, ) -> None:
+				 archive_after_minutes: int = 30, ) -> None:
 		"""
 		Initialize the Adaptive Memory Strategy.
 		
@@ -59,7 +59,7 @@ class AdaptiveMemoryStrategy:
 					f"archive_after_minutes={archive_after_minutes}")
 	
 	def select_store(self, session_id: str, turn_count: int,
-			conversation_age: Optional[timedelta] = None, ) -> SessionMemoryStore:
+					 conversation_age: Optional[timedelta] = None, ) -> SessionMemoryStore:
 		"""
 		Select appropriate memory store based on conversation state.
 		
@@ -86,7 +86,7 @@ class AdaptiveMemoryStrategy:
 		return self.redis_store
 	
 	async def migrate_if_needed(self, business_id: str, session_id: str, from_store: SessionMemoryStore,
-			to_store: SessionMemoryStore, ) -> bool:
+								to_store: SessionMemoryStore, ) -> bool:
 		"""
 		Migrate session from one store to another if threshold crossed.
 		

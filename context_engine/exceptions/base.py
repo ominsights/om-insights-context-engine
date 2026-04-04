@@ -43,7 +43,7 @@ class ContextEngineException(OmInsightsException):
 	"""
 	
 	def __init__(self, message: str, details: Optional[Dict[str, Any]] = None, stage: Optional[str] = None,
-			component: Optional[str] = None, cause: Optional[Exception] = None):
+				 component: Optional[str] = None, cause: Optional[Exception] = None):
 		"""Initialize the exception.
 		
 		Args:

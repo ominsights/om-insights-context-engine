@@ -13,12 +13,13 @@ from context_engine.models.request import Request
 
 # Restaurant assistant conversation - realistic multi-turn scenario
 CONVERSATION_TURNS=["What's on your menu today?", "Do you have any vegetarian options?",
-	"What's the most popular dish?", "How spicy is the chicken biryani?", "Can I get it mild?",
-	"What drinks do you recommend with biryani?", "Do you have mango lassi?",
-	"What's the price for chicken biryani and mango lassi?", "How long will the order take?", "Can I add a dessert?",
-	"What desserts do you have?", "Is the gulab jamun fresh?", "I'll take 2 gulab jamuns", "What's my total now?",
-	"Do you deliver to downtown?", "What's the delivery fee?", "Can I pay with card?",
-	"Do you have any ongoing offers?", "Apply the 10% discount please", "Confirm my final order", ]
+					"What's the most popular dish?", "How spicy is the chicken biryani?", "Can I get it mild?",
+					"What drinks do you recommend with biryani?", "Do you have mango lassi?",
+					"What's the price for chicken biryani and mango lassi?", "How long will the order take?",
+					"Can I add a dessert?", "What desserts do you have?", "Is the gulab jamun fresh?",
+					"I'll take 2 gulab jamuns", "What's my total now?", "Do you deliver to downtown?",
+					"What's the delivery fee?", "Can I pay with card?", "Do you have any ongoing offers?",
+					"Apply the 10% discount please", "Confirm my final order", ]
 
 
 async def run_20_turn_test():
@@ -47,7 +48,7 @@ async def run_20_turn_test():
 			turn_start=time.time()
 			
 			request=Request(request_id=uuid.uuid4().hex[:8], business_id=business_id, session_id=session_id,
-				conversation_id=str(uuid.uuid4()), data_type="general", query=query, debug=False, )
+							conversation_id=str(uuid.uuid4()), data_type="general", query=query, debug=False, )
 			
 			response=await service.process_request(request)
 			

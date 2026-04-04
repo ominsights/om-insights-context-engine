@@ -62,9 +62,9 @@ class MCPResponse(BaseModel):
 	"""
 	success: bool=Field(..., description="Boolean flag indicating whether the request was processed successfully")
 	data: Optional[Dict[str, Any]]=Field(default_factory=dict,
-		description="Dictionary containing the actual response payload including answer, context, debug information, and trace metadata")
+										 description="Dictionary containing the actual response payload including answer, context, debug information, and trace metadata")
 	error: Optional[str]=Field(None,
-		description="Optional error message describing what went wrong if success is False. Contains human-readable error details for debugging and user feedback")
+							   description="Optional error message describing what went wrong if success is False. Contains human-readable error details for debugging and user feedback")
 	
 	class Config:
 		extra="forbid"

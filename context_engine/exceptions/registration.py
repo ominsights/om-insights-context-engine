@@ -27,7 +27,7 @@ from shared_layer.exceptions import ErrorCodeRegistry
 
 # Context Engine specific error codes
 # Format: ExceptionType: (error_code, http_status)
-CE_ERROR_CODES: Dict[Type[Exception], Tuple[str, int]]={# Base Context Engine exception
+CE_ERROR_CODES: Dict[Type[Exception], Tuple[str, int]]={  # Base Context Engine exception
 	ContextEngineException: ("CE-GEN-001", 500),
 	
 	# Validation errors - HTTP 400 Bad Request

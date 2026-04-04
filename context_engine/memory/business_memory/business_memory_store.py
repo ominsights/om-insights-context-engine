@@ -93,8 +93,8 @@ class BusinessSummaryStore:
 			
 			# Add session_id to the summary document for per-session tracking
 			summary_doc={"business_id": business_id, "data_type": data_type, "session_id": session_id, **new_memory
-				# Includes user_intent_summary, turn_count, last_updated
-			}
+						 # Includes user_intent_summary, turn_count, last_updated
+						 }
 			
 			success=self.repository.upsert_summary(self.collection_name, business_id, data_type, summary_doc)
 			
