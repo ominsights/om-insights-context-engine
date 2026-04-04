@@ -21,12 +21,12 @@ The Context Engine uses a three-phase pipeline architecture where each phase is 
 
 ## Protocols (core/phases.py)
 
-| Protocol | Responsibility |
-|----------|----------------|
-| `PreLLMPhaseProtocol` | Context loading, MCP assembly, tool execution, prompt building |
-| `LLMPhaseProtocol` | Language model invocation |
-| `PostLLMPhaseProtocol` | Persistence (async, non-blocking) |
-| `MCPContextAssemblerProtocol` | Sub-component: assembles MCPContext |
+| Protocol                      | Responsibility                                                 |
+|-------------------------------|----------------------------------------------------------------|
+| `PreLLMPhaseProtocol`         | Context loading, MCP assembly, tool execution, prompt building |
+| `LLMPhaseProtocol`            | Language model invocation                                      |
+| `PostLLMPhaseProtocol`        | Persistence (async, non-blocking)                              |
+| `MCPContextAssemblerProtocol` | Sub-component: assembles MCPContext                            |
 
 ## Default Implementations (phases/)
 
@@ -77,10 +77,10 @@ class AnthropicLLMPhase(LLMPhaseProtocol):
 
 ## Result Models (models/phase_results.py)
 
-| Model | Fields |
-|-------|--------|
+| Model          | Fields                                                                     |
+|----------------|----------------------------------------------------------------------------|
 | `PreLLMResult` | final_messages, mcp_context, langchain_memory, session_context, debug_logs |
-| `LLMResult` | response_text, token_usage |
+| `LLMResult`    | response_text, token_usage                                                 |
 
 ## SOLID Principles
 

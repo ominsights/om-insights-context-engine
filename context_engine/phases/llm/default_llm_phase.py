@@ -16,95 +16,96 @@ from context_engine.exceptions.service import LLMInvocationError
 from context_engine.models.phase_results import LLMResult
 from shared_layer.logging import StructuredLogger
 
-logger = StructuredLogger.get_logger("context-engine")
+logger=StructuredLogger.get_logger("context-engine")
 
 
 class DefaultLLMPhase(LLMPhaseProtocol):
-    """
-    Default implementation of LLM phase.
-    
-    Handles:
-    - LLM invocation with configurable timeout
-    - Token usage extraction
-    - Error handling and logging
-    
-    To swap LLM provider:
-        class AnthropicLLMPhase(LLMPhaseProtocol):
-            def __init__(self, client: AnthropicClient, timeout: int = 60):
-                self.client = client
-                self.timeout = timeout
-            
-            async def execute(self, messages, context, tracker) -> LLMResult:
-                # Use Anthropic API instead
-                response = await self.client.messages.create(...)
-                return LLMResult(response_text=response.content, token_usage=...)
-    """
-
-    def __init__(self, llm_model: BaseLanguageModel, timeout_seconds: int = 60):
-        """
-        Initialize LLM phase.
-        
-        Args:
-            llm_model: LangChain-compatible language model
-            timeout_seconds: Timeout for LLM invocation (default: 60s)
-        """
-        self.llm_model = llm_model
-        self.timeout_seconds = timeout_seconds
-
-    async def execute(self, messages: List[BaseMessage], context: Any, tracker: Any) -> LLMResult:
-        """
-        Execute LLM phase.
-        
-        Args:
-            messages: Final prompt messages for LLM
-            context: MCPContext for configuration access
-            tracker: Telemetry tracker for observability
-            
-        Returns:
-            LLMResult containing response text and token usage
-            
-        Raises:
-            LLMInvocationError: If LLM invocation fails or times out
-        """
-        tracker.start_stage("llm_invocation")
-
-        try:
-            # Invoke LLM with timeout (run in thread to not block event loop)
-            llm_response = await asyncio.wait_for(
-                asyncio.to_thread(self.llm_model.invoke, messages, config=getattr(context, "langchain_config", None)),
-                timeout=self.timeout_seconds)
-        except asyncio.TimeoutError:
-            logger.error(f"LLM invocation timed out after {self.timeout_seconds}s",
-                extra={"timeout_seconds": self.timeout_seconds})
-            tracker.end_stage("llm_invocation", metadata={"error": "timeout"})
-            raise LLMInvocationError(message=f"LLM invocation timed out after {self.timeout_seconds}s",
-                stage="llm_invocation", component="DefaultLLMPhase", details={"timeout_seconds": self.timeout_seconds})
-        except Exception as e:
-            logger.error(f"LLM invocation failed: {str(e)}", extra={"error_type": type(e).__name__})
-            tracker.end_stage("llm_invocation", metadata={"error": str(e)})
-            raise LLMInvocationError(message=f"LLM invocation failed: {str(e)}", stage="llm_invocation",
-                component="DefaultLLMPhase", cause=e)
-
-        # Extract response text (ensure never None)
-        response_text = getattr(llm_response, "content", str(llm_response)) or ""
-
-        # Extract token usage
-        token_usage = self._extract_token_usage(llm_response)
-        tracker.record_metric("token_usage", token_usage)
-
-        tracker.end_stage("llm_invocation", metadata={"response_length": len(response_text) if response_text else 0,
-            "token_usage": token_usage})
-
-        return LLMResult(response_text=response_text, token_usage=token_usage)
-
-    def _extract_token_usage(self, llm_response: Any) -> Dict[str, int]:
-        """Extract token usage from LLM response."""
-        token_usage = {"input": 0, "output": 0, "total": 0}
-
-        if hasattr(llm_response, "usage_metadata"):
-            usage = llm_response.usage_metadata
-            token_usage["input"] = getattr(usage, "input_tokens", 0)
-            token_usage["output"] = getattr(usage, "output_tokens", 0)
-            token_usage["total"] = getattr(usage, "total_tokens", 0)
-
-        return token_usage
+	"""
+	Default implementation of LLM phase.
+	
+	Handles:
+	- LLM invocation with configurable timeout
+	- Token usage extraction
+	- Error handling and logging
+	
+	To swap LLM provider:
+		class AnthropicLLMPhase(LLMPhaseProtocol):
+			def __init__(self, client: AnthropicClient, timeout: int = 60):
+				self.client = client
+				self.timeout = timeout
+			
+			async def execute(self, messages, context, tracker) -> LLMResult:
+				# Use Anthropic API instead
+				response = await self.client.messages.create(...)
+				return LLMResult(response_text=response.content, token_usage=...)
+	"""
+	
+	def __init__(self, llm_model: BaseLanguageModel, timeout_seconds: int = 60):
+		"""
+		Initialize LLM phase.
+		
+		Args:
+			llm_model: LangChain-compatible language model
+			timeout_seconds: Timeout for LLM invocation (default: 60s)
+		"""
+		self.llm_model=llm_model
+		self.timeout_seconds=timeout_seconds
+	
+	async def execute(self, messages: List[BaseMessage], context: Any, tracker: Any) -> LLMResult:
+		"""
+		Execute LLM phase.
+		
+		Args:
+			messages: Final prompt messages for LLM
+			context: MCPContext for configuration access
+			tracker: Telemetry tracker for observability
+			
+		Returns:
+			LLMResult containing response text and token usage
+			
+		Raises:
+			LLMInvocationError: If LLM invocation fails or times out
+		"""
+		tracker.start_stage("llm_invocation")
+		
+		try:
+			# Invoke LLM with timeout (run in thread to not block event loop)
+			llm_response=await asyncio.wait_for(
+				asyncio.to_thread(self.llm_model.invoke, messages, config=getattr(context, "langchain_config", None)),
+				timeout=self.timeout_seconds)
+		except asyncio.TimeoutError:
+			logger.error(f"LLM invocation timed out after {self.timeout_seconds}s",
+						 extra={"timeout_seconds": self.timeout_seconds})
+			tracker.end_stage("llm_invocation", metadata={"error": "timeout"})
+			raise LLMInvocationError(message=f"LLM invocation timed out after {self.timeout_seconds}s",
+									 stage="llm_invocation", component="DefaultLLMPhase",
+									 details={"timeout_seconds": self.timeout_seconds})
+		except Exception as e:
+			logger.error(f"LLM invocation failed: {str(e)}", extra={"error_type": type(e).__name__})
+			tracker.end_stage("llm_invocation", metadata={"error": str(e)})
+			raise LLMInvocationError(message=f"LLM invocation failed: {str(e)}", stage="llm_invocation",
+									 component="DefaultLLMPhase", cause=e)
+		
+		# Extract response text (ensure never None)
+		response_text=getattr(llm_response, "content", str(llm_response)) or ""
+		
+		# Extract token usage
+		token_usage=self._extract_token_usage(llm_response)
+		tracker.record_metric("token_usage", token_usage)
+		
+		tracker.end_stage("llm_invocation", metadata={"response_length": len(response_text) if response_text else 0,
+													  "token_usage": token_usage})
+		
+		return LLMResult(response_text=response_text, token_usage=token_usage)
+	
+	def _extract_token_usage(self, llm_response: Any) -> Dict[str, int]:
+		"""Extract token usage from LLM response."""
+		token_usage={"input": 0, "output": 0, "total": 0}
+		
+		if hasattr(llm_response, "usage_metadata"):
+			usage=llm_response.usage_metadata
+			token_usage["input"]=getattr(usage, "input_tokens", 0)
+			token_usage["output"]=getattr(usage, "output_tokens", 0)
+			token_usage["total"]=getattr(usage, "total_tokens", 0)
+		
+		return token_usage

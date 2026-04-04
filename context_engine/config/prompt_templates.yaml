@@ -4,11 +4,12 @@
 # All prompt text lives here. Python code reads templates and
 # resolves {variables}. Adding a new vertical = adding a YAML block.
 #
-# Architecture: 7 composable layers
+# Architecture: 8 composable layers
 #   1. Identity       — who the AI is
 #   2. Role & Persona — domain-specific expert persona
 #   3. Domain Expertise — vertical-specific instructions
 #   4. Business Context — user's business details
+#   4.5. Knowledge Base — AI constraints from admin (templates, styles)
 #   5. Behavioral Rules — citation, formatting, guardrails
 #   6. Response Mode   — output format instructions
 #   7. Tool Result Frame — how to interpret tool outputs
@@ -121,6 +122,19 @@ business_context: >
   The user operates a {domain_label} practice.
   {business_description_block}
   Their documents and queries relate to their professional work.
+
+# ───────────────────────────────────────────────────────────────
+# Layer 4.5: KNOWLEDGE BASE CONTEXT 
+# ───────────────────────────────────────────────────────────────
+# Injected dynamically if KB entries are matched during resolution.
+# We don't define the static content here because the actual
+# entries are loaded from the database at runtime.
+knowledge_base_frame: >
+  KNOWLEDGE BASE & PREFERENCES:
+  The business owner has provided specific templates, instructions, 
+  and style guides you MUST follow when drafting or analyzing:
+  
+  {kb_entries_block}
 
 # ───────────────────────────────────────────────────────────────
 # Layer 5: BEHAVIORAL RULES (universal — apply to ALL domains)

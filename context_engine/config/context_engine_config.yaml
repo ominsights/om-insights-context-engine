@@ -40,7 +40,7 @@ redis:
   socket_connect_timeout: 5
   socket_timeout: 5
   decode_responses: true
-  
+
 # AWS ElastiCache/Valkey Configuration (for production)
 elasticache:
   # Set endpoint to enable ElastiCache (overrides redis config)
@@ -81,6 +81,19 @@ memory:
   # 1600 tokens ≈ 800 words — enough to capture key themes, document names,
   # findings, and decisions from a 100+ turn session.
   max_summary_tokens: 1600
+
+# Knowledge Base Configuration
+kb:
+  # Enable KB context loading during pre-LLM phase
+  enabled: true
+  # Business Service URL for /resolve endpoint
+  business_service_url: "http://localhost:8005"
+  # Timeout for KB resolution HTTP call (seconds)
+  resolve_timeout: 2.0
+  # Default max tokens for KB context per request
+  default_token_budget: 2000
+  # Maximum KB entries to include per request
+  max_entries_per_request: 8
 
 # MongoDB Configuration (required)
 mongo:

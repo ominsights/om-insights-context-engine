@@ -17,85 +17,85 @@ from langchain_core.messages import BaseMessage
 
 @runtime_checkable
 class PreLLMPhaseProtocol(Protocol):
-    """
-    Contract for pre-LLM processing phase.
-    
-    Responsible for:
-    - Loading session context and business resources
-    - Assembling MCP context
-    - Executing MCP tools
-    - Building final prompt messages
-    
-    Implementations can be swapped to add RAG, caching, or custom logic.
-    """
-
-    async def execute(self, request: Any, tracker: Any) -> "PreLLMResult":
-        """
-        Execute pre-LLM phase.
-        
-        Args:
-            request: The incoming Request object
-            tracker: Telemetry tracker for observability
-            
-        Returns:
-            PreLLMResult containing messages, context, memory, and debug logs
-        """
-        ...
+	"""
+	Contract for pre-LLM processing phase.
+	
+	Responsible for:
+	- Loading session context and business resources
+	- Assembling MCP context
+	- Executing MCP tools
+	- Building final prompt messages
+	
+	Implementations can be swapped to add RAG, caching, or custom logic.
+	"""
+	
+	async def execute(self, request: Any, tracker: Any) -> "PreLLMResult":
+		"""
+		Execute pre-LLM phase.
+		
+		Args:
+			request: The incoming Request object
+			tracker: Telemetry tracker for observability
+			
+		Returns:
+			PreLLMResult containing messages, context, memory, and debug logs
+		"""
+		...
 
 
 @runtime_checkable
 class LLMPhaseProtocol(Protocol):
-    """
-    Contract for LLM invocation phase.
-    
-    Responsible for:
-    - Invoking the language model with prepared messages
-    - Handling timeouts and retries
-    - Extracting response and token usage
-    
-    Implementations can swap LLM providers (OpenAI, Anthropic, Azure, etc.)
-    """
-
-    async def execute(self, messages: List[BaseMessage], context: Any, tracker: Any) -> "LLMResult":
-        """
-        Execute LLM phase.
-        
-        Args:
-            messages: Final prompt messages for LLM
-            context: MCPContext for configuration access
-            tracker: Telemetry tracker for observability
-            
-        Returns:
-            LLMResult containing response text and token usage
-        """
-        ...
+	"""
+	Contract for LLM invocation phase.
+	
+	Responsible for:
+	- Invoking the language model with prepared messages
+	- Handling timeouts and retries
+	- Extracting response and token usage
+	
+	Implementations can swap LLM providers (OpenAI, Anthropic, Azure, etc.)
+	"""
+	
+	async def execute(self, messages: List[BaseMessage], context: Any, tracker: Any) -> "LLMResult":
+		"""
+		Execute LLM phase.
+		
+		Args:
+			messages: Final prompt messages for LLM
+			context: MCPContext for configuration access
+			tracker: Telemetry tracker for observability
+			
+		Returns:
+			LLMResult containing response text and token usage
+		"""
+		...
 
 
 @runtime_checkable
 class PostLLMPhaseProtocol(Protocol):
-    """
-    Contract for post-LLM processing phase.
-    
-    Responsible for:
-    - Persisting session memory
-    - Updating rolling summaries
-    - Storing business summaries (periodic)
-    
-    Runs asynchronously (non-blocking) after response is returned.
-    """
-
-    async def execute(self, request: Any, llm_result: "LLMResult", pre_llm_result: "PreLLMResult",
-                      tracker: Any) -> None:
-        """
-        Execute post-LLM phase.
-        
-        Args:
-            request: The original Request object
-            llm_result: Result from LLM phase
-            pre_llm_result: Result from pre-LLM phase
-            tracker: Telemetry tracker for observability
-        """
-        ...
+	"""
+	Contract for post-LLM processing phase.
+	
+	Responsible for:
+	- Persisting session memory
+	- Updating rolling summaries
+	- Storing business summaries (periodic)
+	
+	Runs asynchronously (non-blocking) after response is returned.
+	"""
+	
+	async def execute(self, request: Any, llm_result: "LLMResult", pre_llm_result: "PreLLMResult",
+					  tracker: Any) -> None:
+		"""
+		Execute post-LLM phase.
+		
+		Args:
+			request: The original Request object
+			llm_result: Result from LLM phase
+			pre_llm_result: Result from pre-LLM phase
+			tracker: Telemetry tracker for observability
+		"""
+		...
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -104,27 +104,27 @@ class PostLLMPhaseProtocol(Protocol):
 
 @runtime_checkable
 class MCPContextAssemblerProtocol(Protocol):
-    """
-    Contract for MCP context assembly.
-    
-    Assembles the MCPContext from request, memory, and resources.
-    Injectable to customize context structure for different use cases.
-    """
-
-    def assemble(self, request: Any, langchain_memory: Any, business_resources: Any, tracker: Any) -> Any:
-        """
-        Assemble MCP context from components.
-        
-        Args:
-            request: The incoming Request object
-            langchain_memory: Loaded LangChain memory
-            business_resources: Loaded business resources
-            tracker: Telemetry tracker
-            
-        Returns:
-            MCPContext ready for tool execution
-        """
-        ...
+	"""
+	Contract for MCP context assembly.
+	
+	Assembles the MCPContext from request, memory, and resources.
+	Injectable to customize context structure for different use cases.
+	"""
+	
+	def assemble(self, request: Any, langchain_memory: Any, business_resources: Any, tracker: Any) -> Any:
+		"""
+		Assemble MCP context from components.
+		
+		Args:
+			request: The incoming Request object
+			langchain_memory: Loaded LangChain memory
+			business_resources: Loaded business resources
+			tracker: Telemetry tracker
+			
+		Returns:
+			MCPContext ready for tool execution
+		"""
+		...
 
 
 # Import result types for type hints (defined in models/phase_results.py)
@@ -132,4 +132,4 @@ class MCPContextAssemblerProtocol(Protocol):
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from context_engine.models.phase_results import PreLLMResult, LLMResult
+	from context_engine.models.phase_results import PreLLMResult, LLMResult
