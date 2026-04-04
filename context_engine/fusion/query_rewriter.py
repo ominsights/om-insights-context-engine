@@ -2,7 +2,7 @@
 """
 Query Rewriter — Expands vague/follow-up queries using conversation context.
 
-Professionals speak in shorthand. On turn 15, a lawyer says "compare the two
+Professionals speak in shorthand. On turn 15, a user says "compare the two
 clauses" — they mean specific clauses from specific documents discussed earlier.
 The rewriter expands that into a precise query that flows through the entire
 pipeline: tool selection, tool execution, and the main LLM prompt.

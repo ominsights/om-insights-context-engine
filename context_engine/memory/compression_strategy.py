@@ -7,7 +7,7 @@ Implements MemoryCompressionProtocol from core/interfaces.py.
 """
 
 from dataclasses import dataclass
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 from langchain.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
@@ -79,20 +79,26 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		# Initialize intelligent compressor
 		self.compressor=IntelligentMemoryCompressor(llm=language_model, compression_target=compression_target)
 	
-	# ── Custom summary prompt (vertical-agnostic, professional-grade) ────
-	SUMMARY_PROMPT=("You are summarizing a professional's work session with an AI assistant. "
-					"Produce a concise, information-dense summary that preserves:\n"
-					"- Document names, section/clause numbers, and specific findings\n"
-					"- Names of people, organizations, and project/matter identifiers\n"
-					"- Dates, amounts, deadlines, and quantitative facts\n"
-					"- The professional's conclusions, decisions, and next steps\n"
-					"- Tools used and what data they returned\n\n"
-					"Drop: greetings, repeated questions, tool execution mechanics, "
-					"generic AI disclaimers, and any content that wouldn't help continue "
-					"the conversation later.\n\n"
-					"Existing summary:\n{existing_summary}\n\n"
-					"New messages:\n{new_messages}\n\n"
-					"Updated summary:")
+	# ── Summary prompt — narrative-first, professional work session style ──────
+	SUMMARY_PROMPT = (
+		"You are writing a professional briefing note for a practitioner's work session with an AI assistant. "
+		"Write a dense, narrative summary that reads like a handover note — not a transcript.\n\n"
+		"WHAT TO CAPTURE:\n"
+		"- Every topic or project discussed: parties, key facts, document names, clause/section numbers, amounts, dates\n"
+		"- What was found or analyzed in each topic\n"
+		"- Decisions made, strategies discussed, next actions identified\n"
+		"- Tools used and what they returned (e.g., 'document_search found agreement from 2024')\n\n"
+		"WHAT TO DROP:\n"
+		"- Greetings, filler phrases, generic AI disclaimers\n"
+		"- Repeated questions or tool execution mechanics\n"
+		"- Anything that wouldn't help a colleague pick up where this session left off\n\n"
+		"FORMAT: Write in flowing paragraphs grouped by topic or project. "
+		"Use topic names as headings if multiple topics were discussed. "
+		"Be specific — names, numbers, dates, document references matter.\n\n"
+		"Existing summary:\n{existing_summary}\n\n"
+		"New messages:\n{new_messages}\n\n"
+		"Updated briefing note:"
+	)
 	
 	def compress_and_rollup(self, *, messages: List[BaseMessage], prior_summary: str, keep_recent: int,
 							max_token_limit: int, ) -> Dict[str, Any]:
@@ -163,33 +169,39 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		
 		return False, "no_compression_needed"
 	
-	def generate_rolling_summary(self, user_text: str, ai_text: str, prior_summary: str) -> str:
+	def generate_rolling_summary(self, user_text: str, ai_text: str, prior_summary: str,
+								 full_history: Optional[List[BaseMessage]] = None) -> str:
 		"""
-		Generate incremental rolling summary for current turn.
-		
-		Used when full compression isn't needed but we want to update
-		the summary periodically (every 5 turns).
-		
+		Generate or update the rolling session summary.
+
+		On the first generation (prior_summary is empty), uses the full session
+		history so the summary covers everything discussed, not just the last turn.
+		On subsequent updates, uses the delta (last turn) to extend the existing summary.
+
 		Args:
 			user_text: User's message this turn
 			ai_text: AI's response this turn
-			prior_summary: Existing rolling summary
-			
+			prior_summary: Existing rolling summary (empty on first generation)
+			full_history: All session messages — used when prior_summary is empty
+
 		Returns:
-			Updated rolling summary
+			Updated summary string
 		"""
-		delta_messages: List[BaseMessage]=[]
-		if user_text:
-			delta_messages.append(HumanMessage(content=user_text))
-		if ai_text:
-			delta_messages.append(AIMessage(content=ai_text))
-		
-		if not delta_messages:
+		if not prior_summary and full_history:
+			# First generation — summarize the entire session history
+			messages_to_summarize = full_history
+		else:
+			# Incremental update — only the new turn
+			messages_to_summarize = []
+			if user_text:
+				messages_to_summarize.append(HumanMessage(content=user_text))
+			if ai_text:
+				messages_to_summarize.append(AIMessage(content=ai_text))
+
+		if not messages_to_summarize:
 			return prior_summary
-		
-		updated=self._generate_professional_summary(delta_messages, prior_summary)
-		
-		# Enforce hard cap on summary size to prevent unbounded growth
+
+		updated = self._generate_professional_summary(messages_to_summarize, prior_summary)
 		return self._enforce_summary_cap(updated)
 	
 	def _generate_professional_summary(self, messages: List[BaseMessage], prior_summary: str) -> str:

@@ -294,7 +294,13 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			elif turn_count % 5==0:
 				# Rolling summary update (no full compression needed)
 				summary_gen_start=time.time()
-				updated_summary=self.compression_strategy.generate_rolling_summary(user_text, ai_text, prior_summary)
+				# When prior_summary is empty (first generation), summarize ALL session
+				# messages so the summary covers the full session, not just the last turn.
+				if not prior_summary and langchain_messages:
+					updated_summary=self.compression_strategy.generate_rolling_summary(
+						user_text, ai_text, prior_summary, full_history=langchain_messages)
+				else:
+					updated_summary=self.compression_strategy.generate_rolling_summary(user_text, ai_text, prior_summary)
 				summary_updated=True
 				timings["summary_generation_ms"]=(time.time() - summary_gen_start) * 1000
 		
