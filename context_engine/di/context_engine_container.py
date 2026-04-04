@@ -48,6 +48,7 @@ from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembl
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
+from context_engine.fusion.query_rewriter import QueryRewriter
 from context_engine.fusion.smart_context_manager import SmartContextManager
 # Context components
 from context_engine.memory.context_loader import ContextLoader
@@ -62,6 +63,7 @@ from context_engine.phases.pre_llm import DefaultPreLLMPhase
 # Service
 from context_engine.service.context_engine_service import ContextEngineService
 from shared_layer.logging import StructuredLogger
+from langchain_openai import ChatOpenAI
 
 logger=StructuredLogger.get_logger("context-engine")
 
@@ -159,6 +161,18 @@ class ContextEngineContainer(CoreInfraContainer):
 	prompt_builder=providers.Singleton(PromptBuilder, message_builder=message_builder,
 									   context_manager=smart_context_manager, )
 	
+	# Query Rewriter — uses its own lightweight LLM (gpt-4o-mini) for fast rewrites.
+	# Separate from the main LLM so we can use a cheaper/faster model for expansion.
+	rewriter_llm=providers.Singleton(ChatOpenAI,
+									 model=CoreInfraContainer.config.query_rewriter.model,
+									 temperature=CoreInfraContainer.config.query_rewriter.temperature,
+									 api_key=CoreInfraContainer.config.llm.api_key, )
+	
+	query_rewriter=providers.Singleton(QueryRewriter, language_model=rewriter_llm,
+									   min_confidence=CoreInfraContainer.config.query_rewriter.min_confidence,
+									   max_history_messages=CoreInfraContainer.config.query_rewriter.max_history_messages,
+									   timeout_seconds=CoreInfraContainer.config.query_rewriter.timeout_seconds, )
+	
 	kb_context_loader=providers.Singleton(KBContextLoader,
 										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
 										  timeout=CoreInfraContainer.config.kb.resolve_timeout,
@@ -193,7 +207,8 @@ class ContextEngineContainer(CoreInfraContainer):
 	
 	pre_llm_phase=providers.Singleton(DefaultPreLLMPhase, context_loader=context_loader,
 									  parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
-									  tool_executor=mcp.mcp_client, prompt_builder=prompt_builder, )
+									  tool_executor=mcp.mcp_client, prompt_builder=prompt_builder,
+									  query_rewriter=query_rewriter, )
 	
 	llm_phase=providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
 								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )

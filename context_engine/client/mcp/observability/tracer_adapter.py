@@ -69,8 +69,7 @@ class StructuredLogTracer(Tracer):
 		
 		# Log trace start
 		self._logger.info(f"Trace started: {name}", operation=name,
-						  **{k: v for k, v in kwargs.items() if k not in ("input",)}
-						  # Don't log potentially large input
+						  **{k: v for k, v in kwargs.items() if k not in ("input",)}# Don't log potentially large input
 						  )
 		
 		return self

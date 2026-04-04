@@ -143,7 +143,18 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			
 			# Aggregate session summaries into a concise cross-session context block.
 			# Sort by last_updated (most recent first) and cap to avoid token bloat.
-			sorted_sessions=sorted(all_sessions, key=lambda s: s.get("last_updated", ""), reverse=True, )
+			# Sort by last_updated (most recent first). Normalize to string for safe
+			# comparison — MongoDB returns datetime objects, but we guard against
+			# any type inconsistency by converting to ISO string.
+			def _sort_key(s):
+				ts = s.get("last_updated")
+				if ts is None:
+					return ""
+				if hasattr(ts, "isoformat"):
+					return ts.isoformat()
+				return str(ts)
+
+			sorted_sessions = sorted(all_sessions, key=_sort_key, reverse=True)
 			
 			# Keep the 5 most recent session summaries to stay within token budget
 			max_sessions=5
