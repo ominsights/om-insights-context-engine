@@ -112,6 +112,9 @@ class MCPToolLoader(ToolLoader):
 		if tool_def.get("similar_tools_note"):
 			parts.append(f"Note: {tool_def['similar_tools_note']}")
 		
+		if tool_def.get("success_criteria"):
+			parts.append(f"Good result: {tool_def['success_criteria']}")
+		
 		return "\n".join(parts)
 	
 	def _build_tool_wrapper(self, tool_def: Dict[str, Any], session) -> BaseTool:

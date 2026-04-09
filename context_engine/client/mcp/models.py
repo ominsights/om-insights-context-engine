@@ -20,6 +20,8 @@ class ToolStageResult(BaseModel):
 	tool_calls: List[dict]
 	tool_result_messages: List[BaseMessage]
 	debug_logs: List[str]=Field(default_factory=list)
-	
+	execution_warnings: List[dict]=Field(default_factory=list,
+		description="Warnings from tool selection/execution for the tracker")
+
 	class Config:
-		arbitrary_types_allowed=True  # needed because BaseMessage isn’t a pydantic model
+		arbitrary_types_allowed=True  # needed because BaseMessage isn't a pydantic model

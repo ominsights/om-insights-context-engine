@@ -20,16 +20,6 @@ logger=StructuredLogger.get_logger("context-manager")
 class OptimizedContext:
 	"""
 	Result of context optimization containing selected elements within token budget.
-	
-	Attributes:
-		selected_messages: Messages selected for inclusion in the prompt
-		selected_summaries: Summary text selected for inclusion (if any)
-		selected_tool_results: Tool result messages selected for inclusion
-		selected_resources: Resources selected for inclusion
-		total_tokens: Total token count of selected context
-		ranking_scores: Relevance scores for each selected element
-		budget_utilization: Percentage of token budget used (0.0 to 1.0)
-		dropped_elements: Count of elements dropped due to budget constraints
 	"""
 	selected_messages: List[BaseMessage]
 	selected_summaries: Optional[str]
@@ -39,11 +29,14 @@ class OptimizedContext:
 	ranking_scores: Dict[str, float]
 	budget_utilization: float=0.0
 	dropped_elements: Dict[str, int]=None
+	optimization_warnings: List[Dict[str, str]]=None
 	
 	def __post_init__(self):
-		"""Initialize dropped_elements if not provided."""
+		"""Initialize mutable defaults if not provided."""
 		if self.dropped_elements is None:
 			self.dropped_elements={}
+		if self.optimization_warnings is None:
+			self.optimization_warnings=[]
 	
 	def get_metrics(self) -> Dict[str, Any]:
 		"""
@@ -250,6 +243,11 @@ class SmartContextManager:
 		
 		if kb_tokens_raw > kb_budget_limit:
 			logger.warning(f"KB context exceeded 40% budget ({kb_tokens_raw} > {kb_budget_limit}). Hard capping.")
+			_opt_warnings=[{"code": "CONTEXT_BUDGET_EXCEEDED",
+				"message": f"KB context exceeded 40% budget ({kb_tokens_raw} > {kb_budget_limit} tokens)",
+				"stage": "context_optimization", "severity": "warning"}]
+		else:
+			_opt_warnings=[]
 		
 		used_tokens+=kb_tokens
 		
@@ -344,10 +342,25 @@ class SmartContextManager:
 					f"{dropped_elements['tool_results']} tool results, "
 					f"{dropped_elements['resources']} resources")
 		
+		# Emit warnings for significant truncation events
+		if dropped_elements.get("tool_results", 0) > 0:
+			_opt_warnings.append({"code": "TOOL_RESULT_TRUNCATED",
+				"message": f"{dropped_elements['tool_results']} tool result(s) truncated or dropped",
+				"stage": "context_optimization", "severity": "warning"})
+		if dropped_elements.get("messages", 0) > 0:
+			_opt_warnings.append({"code": "HISTORY_TRUNCATED",
+				"message": f"{dropped_elements['messages']} history message(s) dropped",
+				"stage": "context_optimization", "severity": "info"})
+		if dropped_elements.get("summary_truncated"):
+			_opt_warnings.append({"code": "SUMMARY_TRUNCATED",
+				"message": "Rolling summary was truncated to fit context budget",
+				"stage": "context_optimization", "severity": "info"})
+		
 		return OptimizedContext(selected_messages=selected_messages, selected_summaries=selected_summaries,
 								selected_tool_results=selected_tool_results, selected_resources=selected_resources,
 								total_tokens=used_tokens, ranking_scores=ranking_scores,
-								budget_utilization=budget_utilization, dropped_elements=dropped_elements)
+								budget_utilization=budget_utilization, dropped_elements=dropped_elements,
+								optimization_warnings=_opt_warnings)
 	
 	def _rank_resources(self, query: str, resources: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], float]]:
 		"""
@@ -404,7 +417,7 @@ class SmartContextManager:
 		Strategy:
 		1. Most recent tool results are prioritized (usually most relevant)
 		2. Keep recent results in full if possible
-		3. Truncate older results if needed
+		3. Envelope-aware truncation: drop ``data`` first, keep ``summary`` + ``citations``
 		4. Track how many results were dropped
 		
 		Args:
@@ -438,10 +451,10 @@ class SmartContextManager:
 				selected.insert(0, result)  # Maintain chronological order
 				remaining_tokens-=result_tokens
 			elif remaining_tokens > 100:  # Truncate if we have meaningful space
-				# Truncate this result and stop
-				truncated_content=self._truncate_text(str(result.content), remaining_tokens)
-				truncated_msg=self._create_message_from_type(result, truncated_content)
+				# Envelope-aware truncation: drop data, keep summary + citations
+				truncated_msg=self._truncate_envelope_or_raw(result, remaining_tokens)
 				selected.insert(0, truncated_msg)
+				remaining_tokens-=self._count_message_tokens(truncated_msg)
 				dropped_count+=1
 				break  # Stop after first truncation
 			else:
@@ -452,6 +465,37 @@ class SmartContextManager:
 		dropped_count+=len(tool_results) - len(selected) - (1 if dropped_count > 0 else 0)
 		
 		return selected, dropped_count
+	
+	def _truncate_envelope_or_raw(self, message: BaseMessage, max_tokens: int) -> BaseMessage:
+		"""
+		Truncate a tool result message, preferring envelope-aware truncation.
+		
+		If the content is a ToolResultEnvelope JSON, drops ``data`` first while
+		preserving ``summary`` and ``citations``. Falls back to raw truncation.
+		"""
+		import json
+		content=str(message.content)
+		
+		try:
+			parsed=json.loads(content)
+			# Check if it's an envelope (has tool_name + status)
+			if isinstance(parsed, dict) and "tool_name" in parsed and "status" in parsed:
+				# Drop data first — summary + citations are the priority
+				parsed["data"]=None
+				parsed["truncated"]=True
+				slim=json.dumps(parsed)
+				slim_tokens=self.token_counter(slim)
+				if slim_tokens <= max_tokens:
+					return self._create_message_from_type(message, slim)
+				# Even without data it's too big — truncate summary
+				parsed["summary"]=self._truncate_text(parsed.get("summary", ""), max_tokens // 2)
+				return self._create_message_from_type(message, json.dumps(parsed))
+		except (json.JSONDecodeError, TypeError):
+			pass
+		
+		# Fallback: raw string truncation
+		truncated_content=self._truncate_text(content, max_tokens)
+		return self._create_message_from_type(message, truncated_content)
 	
 	def _create_message_from_type(self, original: BaseMessage, content: str) -> BaseMessage:
 		"""Create a new message of the same type with new content."""

@@ -128,11 +128,17 @@ class KBRefinementPhase(KBRefinementPhaseProtocol):
 		except asyncio.TimeoutError:
 			logger.warning("KB refinement timed out, returning original response")
 			tracker.end_stage("kb_refinement", metadata={"error": "timeout"})
+			tracker.add_warning("KB_REFINEMENT_TIMEOUT",
+				"KB refinement (Pass 2) timed out, returning Pass 1 response",
+				"kb_refinement", "degraded")
 			return LLMResult(response_text=original_response)
 		
 		except Exception as e:
 			logger.warning(f"KB refinement failed, returning original response: {e}")
 			tracker.end_stage("kb_refinement", metadata={"error": str(e)})
+			tracker.add_warning("KB_REFINEMENT_FAILED",
+				f"KB refinement (Pass 2) failed: {e}, returning Pass 1 response",
+				"kb_refinement", "degraded")
 			return LLMResult(response_text=original_response)
 	
 	@staticmethod

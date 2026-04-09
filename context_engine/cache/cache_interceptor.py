@@ -56,6 +56,7 @@ class CacheInterceptor:
 	async def process_request(self, request: Request, trace_id: str = None) -> Dict:
 		"""Process request with tiered cache check."""
 		trace_id=trace_id or "unknown"
+		interceptor_warnings=[]
 		
 		# ── PASSTHROUGH MODE (cache disabled) ────────────────────
 		if not self.enabled:
@@ -66,16 +67,23 @@ class CacheInterceptor:
 			result["cache_tier"]=None
 			result["cache_check_time"]=0.0
 			result["service_time"]=service_time
+			result.setdefault("execution_warnings", [])
 			return result
 		
 		# ── CACHE-ENABLED MODE ───────────────────────────────────
 		scope=CacheScope.from_request(request)
 		cache_check_time=0.0
 		
-		# Allow per-request cache bypass via metadata (for debugging/verification)
-		skip_cache=(request.metadata or {}).get("skip_cache", False)
+		# Allow per-request cache bypass via execution policy or legacy metadata flag
+		policy_raw=(request.metadata or {}).get("execution_policy")
+		if isinstance(policy_raw, dict) and policy_raw.get("skip_cache"):
+			skip_cache=True
+		else:
+			skip_cache=(request.metadata or {}).get("skip_cache", False)
 		if skip_cache:
 			logger.info(f"[{trace_id}] Cache bypassed via skip_cache flag")
+			interceptor_warnings.append({"code": "CACHE_BYPASSED",
+				"message": "Cache bypassed via execution policy", "stage": "cache_intercept", "severity": "info"})
 		
 		# ── CACHE READ ───────────────────────────────────────────
 		if not skip_cache:
@@ -89,7 +97,8 @@ class CacheInterceptor:
 					logger.info(f"[{trace_id}] Cache hit ({tier}) for business {request.business_id} "
 								f"(check_time: {cache_check_time * 1000:.2f}ms)")
 					return {"response": cached.get("response", ""), "response_mode": cached.get("response_mode"),
-							"debug_logs": [], "cache_hit": True, "cache_tier": tier,
+							"debug_logs": [], "execution_warnings": [],
+							"cache_hit": True, "cache_tier": tier,
 							"cache_check_time": cache_check_time, "similarity_score": cached.get("similarity_score"), }
 				
 				logger.info(f"[{trace_id}] Cache miss for business {request.business_id} "
@@ -97,6 +106,8 @@ class CacheInterceptor:
 			
 			except Exception as e:
 				logger.warning(f"[{trace_id}] Cache read failed, skipping: {e}")
+				interceptor_warnings.append({"code": "CACHE_BYPASSED",
+					"message": f"Cache read failed: {e}", "stage": "cache_intercept", "severity": "warning"})
 		
 		# ── SERVICE CALL ─────────────────────────────────────────
 		service_start=time.time()
@@ -105,25 +116,38 @@ class CacheInterceptor:
 		
 		# ── CACHE WRITE (fire-and-forget, never blocks response) ──
 		if self._should_cache(result):
+			# Respect policy.cache_write — allows read-only cache mode
+			policy_raw=(request.metadata or {}).get("execution_policy")
+			cache_write_allowed=True
+			if isinstance(policy_raw, dict):
+				cache_write_allowed=policy_raw.get("cache_write", True)
 			
-			async def _write_cache():
-				try:
-					await self.cache.set(query=request.query, scope=scope, response=result.get("response", ""),
-										 response_mode=result.get("response_mode"),
-										 metadata={"business_id": request.business_id, "session_id": request.session_id,
-												   "conversation_id": request.conversation_id, "trace_id": trace_id,
-												   "service_time": service_time, }, )
-					logger.info(f"[{trace_id}] Cached response for business {request.business_id}")
-				except Exception as e:
-					logger.warning(f"[{trace_id}] Cache write failed, skipping: {e}")
-			
-			asyncio.create_task(_write_cache())
+			if not cache_write_allowed:
+				logger.info(f"[{trace_id}] Cache write skipped via execution policy (cache_write=false)")
+			else:
+				async def _write_cache():
+					try:
+						await self.cache.set(query=request.query, scope=scope, response=result.get("response", ""),
+											 response_mode=result.get("response_mode"),
+											 metadata={"business_id": request.business_id, "session_id": request.session_id,
+													   "conversation_id": request.conversation_id, "trace_id": trace_id,
+													   "service_time": service_time, }, )
+						logger.info(f"[{trace_id}] Cached response for business {request.business_id}")
+					except Exception as e:
+						logger.warning(f"[{trace_id}] Cache write failed, skipping: {e}")
+				
+				asyncio.create_task(_write_cache())
 		
 		# Add cache metadata to result
 		result["cache_hit"]=False
 		result["cache_tier"]=None
 		result["cache_check_time"]=cache_check_time
 		result["service_time"]=service_time
+		
+		# Merge interceptor warnings into service warnings
+		if interceptor_warnings:
+			existing=result.get("execution_warnings", [])
+			result["execution_warnings"]=interceptor_warnings + existing
 		
 		return result
 	

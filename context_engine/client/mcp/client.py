@@ -85,6 +85,7 @@ class MCPClient(ToolExecutorProtocol):
 		request=mcp_context.request
 		business_id=request.business_id
 		query=request.query
+		_warnings=[]
 		
 		# Extract business context from request
 		domain=getattr(request, 'domain', 'all')
@@ -110,6 +111,16 @@ class MCPClient(ToolExecutorProtocol):
 				self.tool_loader.set_business_context(business_context)
 				
 				tools=await self.tool_loader.load()
+				
+				# ─── POLICY: Filter tools by execution policy ────────────────
+				policy=getattr(mcp_context, "policy", None)
+				if policy:
+					if policy.allowed_tools is not None:
+						allowed=set(policy.allowed_tools)
+						tools=[t for t in tools if getattr(t, 'name', '') in allowed]
+					if policy.blocked_tools:
+						blocked=set(policy.blocked_tools)
+						tools=[t for t in tools if getattr(t, 'name', '') not in blocked]
 				
 				logger.info("Tools loaded for business",
 							extra={"business_id": business_id, "domain": domain, "tier": tier, "tool_count": len(tools),
@@ -194,6 +205,14 @@ class MCPClient(ToolExecutorProtocol):
 													 "selection_mode": "active_tools" if active_tools else "llm",
 													 "has_filters": bool(request_filters)})
 				
+				# ─── POLICY: Cap tool calls ──────────────────────────────
+				if policy and tool_calls:
+					max_calls=policy.max_tool_calls
+					if len(tool_calls) > max_calls:
+						logger.info(f"Policy capping tool calls: {len(tool_calls)} → {max_calls}",
+									extra={"business_id": business_id})
+						tool_calls=tool_calls[:max_calls]
+				
 				# Inject request-level filters (e.g. document_id) into tool call args
 				# This ensures filters flow through to MCP tool handlers
 				if request_filters:
@@ -224,6 +243,9 @@ class MCPClient(ToolExecutorProtocol):
 					import uuid
 					logger.info("All tool results empty — falling back to document_search",
 								extra={"business_id": business_id, "original_tools": list(called_tool_names)})
+					_warnings.append({"code": "TOOL_FALLBACK_USED",
+						"message": f"All tools returned empty, fell back to document_search",
+						"stage": "tool_execution", "severity": "warning"})
 					fallback_calls=[{"name": "document_search", "args": {"query": query}, "id": str(uuid.uuid4())}]
 					fallback_results=await self.tool_executor.execute(fallback_calls, tools,
 																	  config=getattr(mcp_context, "langchain_config",
@@ -233,7 +255,6 @@ class MCPClient(ToolExecutorProtocol):
 					if fallback_results:
 						tool_result_messages=fallback_results
 						tool_calls=fallback_calls
-				
 				# ─────────────────────────────────────────────────────────────
 				# STEP 4: Post-process results
 				# ─────────────────────────────────────────────────────────────
@@ -244,7 +265,8 @@ class MCPClient(ToolExecutorProtocol):
 					self.tracer.update(output={"tool_calls": tool_calls, "tool_count": len(tools)})
 				
 				return ToolStageResult(selection_message=selection_message, tool_calls=tool_calls,
-									   tool_result_messages=tool_result_messages, )
+									   tool_result_messages=tool_result_messages,
+									   execution_warnings=_warnings, )
 		
 		except Exception as error:
 			logger.error(f"MCP tool stage failed: {error}", extra={"business_id": business_id})

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, List
 
 from context_engine.core.interfaces import TelemetryProtocol
+from context_engine.models.execution_warning import ExecutionWarning
 from shared_layer.logging import StructuredLogger, LogContext
 
 # Get structured logger instance
@@ -63,7 +64,7 @@ class RequestTracker:
 	"""
 	Tracks a single request through its lifecycle.
 	
-	Provides methods to log stages, record metrics, and complete the request.
+	Provides methods to log stages, record metrics, add warnings, and complete the request.
 	All logging and metrics are automatically enriched with request context
 	via LogContext.
 	"""
@@ -71,6 +72,7 @@ class RequestTracker:
 	def __init__(self, context: RequestContext):
 		self.context=context
 		self._stage_start_times: Dict[str, float]={}
+		self.warnings: List[ExecutionWarning]=[]
 	
 	def log_stage(self, stage: str, status: str = "complete", duration: Optional[float] = None,
 				  metadata: Optional[Dict[str, Any]] = None, level: str = "info") -> None:
@@ -132,6 +134,25 @@ class RequestTracker:
 			value: Metric value
 		"""
 		self.context.metrics[key]=value
+	
+	def add_warning(self, code: str, message: str, stage: str,
+					severity: str = "warning") -> None:
+		"""
+		Record an execution warning for this request.
+		
+		Warnings surface silent degradations in the response so callers
+		know when something fell back without enabling debug mode.
+		
+		Args:
+			code: Machine-readable code (use constants from execution_warning.py)
+			message: Human-readable explanation
+			stage: Pipeline stage where degradation occurred
+			severity: "info", "warning", or "degraded"
+		"""
+		self.warnings.append(ExecutionWarning(
+			code=code, message=message, stage=stage, severity=severity))
+		logger.info(f"Execution warning: {code}", warning_code=code,
+					stage=stage, severity=severity)
 	
 	def log_error(self, error: Exception, stage: Optional[str] = None,
 				  context: Optional[Dict[str, Any]] = None) -> None:

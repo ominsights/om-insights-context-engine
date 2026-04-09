@@ -67,6 +67,14 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 											 business_description=business_description,
 											 kb_entries_block=kb_entries_block, )
 		
+		# Enforce citation requirement from execution policy
+		policy=getattr(mcp_context, "policy", None)
+		if policy and policy.must_cite:
+			system_prompt+=("\n\nCITATION REQUIREMENT:\n"
+							"You MUST cite the specific source document(s) for every factual claim. "
+							"Use the document name or filename from the tool results. "
+							"If a fact cannot be attributed to a source, say so explicitly.")
+		
 		# Detect document-scoped chat (vertical-agnostic)
 		# When filters contain document_id, the user is chatting about a specific document.
 		# Add context so the LLM knows to focus on that document's content.

@@ -16,6 +16,8 @@ from typing import Any, Optional, Tuple
 from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoaderProtocol, ToolExecutorProtocol,
 											PromptBuilderProtocol, QueryRewriterProtocol, )
 from context_engine.core.phases import PreLLMPhaseProtocol, MCPContextAssemblerProtocol
+from context_engine.models.execution_warning import (
+	WARN_SESSION_MEMORY_DEGRADED, WARN_KB_LOAD_FAILED, WARN_HISTORY_TRUNCATED)
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
 from shared_layer.logging import StructuredLogger
@@ -162,8 +164,17 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 						 extra={"business_id": request.business_id, "session_id": request.session_id})
 			langchain_memory=await self._create_fallback_memory(request)
 			session_context=None
+			tracker.add_warning(WARN_SESSION_MEMORY_DEGRADED,
+				f"Session memory load failed, using fallback: {session_result}",
+				"context_loading", "degraded")
 		else:
 			langchain_memory, session_context=session_result
+		
+		# Emit warnings for any parallel load errors (KB failures, summary failures)
+		if hasattr(business_resources, 'errors') and business_resources.errors:
+			for err in business_resources.errors:
+				if "kb" in str(err).lower():
+					tracker.add_warning(WARN_KB_LOAD_FAILED, str(err), "context_loading", "warning")
 		
 		tracker.end_stage("context_loading", metadata={"has_prior_context": session_context is not None,
 													   "summary_length": len(
@@ -230,6 +241,9 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		except Exception as e:
 			logger.warning(f"Query rewrite failed, continuing with original query: {e}")
 			tracker.end_stage("query_rewrite", metadata={"error": str(e)})
+			from context_engine.models.execution_warning import WARN_QUERY_REWRITE_FAILED
+			tracker.add_warning(WARN_QUERY_REWRITE_FAILED,
+				f"Query rewrite failed, using original: {e}", "query_rewrite")
 			return None
 	
 	async def _execute_tools(self, mcp_context: Any, tracker: Any) -> Any:
@@ -237,6 +251,11 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		tracker.start_stage("tool_execution")
 		
 		tool_result=await self.tool_executor.run_tools_async(mcp_context)
+		
+		# Forward tool-stage warnings to the request tracker
+		for w in getattr(tool_result, "execution_warnings", []):
+			tracker.add_warning(w.get("code", "TOOL_WARNING"), w.get("message", ""),
+								w.get("stage", "tool_execution"), w.get("severity", "warning"))
 		
 		tracker.end_stage("tool_execution",
 						  metadata={"tool_calls_count": len(tool_result.tool_calls) if tool_result.tool_calls else 0,
@@ -255,6 +274,12 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 															selection_message=tool_result.selection_message,
 															tool_result_messages=tool_result.tool_result_messages,
 															summary_memory=langchain_memory.moving_summary_buffer)
+		
+		# Forward optimization warnings from SmartContextManager to the tracker
+		# Warnings are stored on the per-request MCPContext (not the singleton PromptBuilder)
+		for w in getattr(mcp_context, "_optimization_warnings", []):
+			tracker.add_warning(w.get("code", "CONTEXT_WARNING"), w.get("message", ""),
+								w.get("stage", "context_optimization"), w.get("severity", "info"))
 		
 		tracker.end_stage("prompt_building", metadata={"message_count": len(final_messages) if final_messages else 0})
 		

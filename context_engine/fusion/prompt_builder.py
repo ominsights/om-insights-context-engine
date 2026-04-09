@@ -108,6 +108,9 @@ class PromptBuilder(PromptBuilderProtocol):
 						f"Dropped: {metrics['dropped_messages']} messages, "
 						f"{metrics['dropped_tool_results']} tool results, "
 						f"{metrics['dropped_resources']} resources")
+			
+			# Store optimization warnings on the per-request MCPContext (not on the singleton PromptBuilder)
+			mcp_context._optimization_warnings=getattr(optimized, "optimization_warnings", []) or []
 		
 		# Build the system prefix from MCP context
 		# Domain-specific instructions + business description are handled by message_builder

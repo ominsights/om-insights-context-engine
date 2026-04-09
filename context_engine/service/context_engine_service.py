@@ -135,7 +135,8 @@ class ContextEngineService:
 								 metadata={"response_mode": response_mode})
 				
 				return {"response": llm_result.response_text, "response_mode": response_mode,
-						"debug_logs": pre_llm_result.debug_logs if request.debug else []}
+						"debug_logs": pre_llm_result.debug_logs if request.debug else [],
+						"execution_warnings": [w.model_dump() for w in tracker.warnings]}
 			
 			except ContextEngineException:
 				# Re-raise domain exceptions (already have context)

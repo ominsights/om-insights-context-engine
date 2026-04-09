@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage
 
 from context_engine.core.phases import MCPContextAssemblerProtocol
 from context_engine.fusion.kb_resolution_mapper import map_raw_kb_to_resolved_context
+from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.request import Request
 
@@ -73,7 +74,8 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 		
 		mcp_context=MCPContext(request=request, session_id=request.session_id, conversation_id=request.conversation_id,
 							   history=history, summary_memory=langchain_memory.moving_summary_buffer or "",
-							   resources=resources, memory=memory, kb_context=kb_context)
+							   resources=resources, memory=memory, kb_context=kb_context,
+							   policy=ExecutionPolicy.from_metadata(request.metadata))
 		
 		tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources),
 														"kb_entries_count": len(kb_entries_raw)})

@@ -69,9 +69,16 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 		tracker.start_stage("llm_invocation")
 		
 		try:
+			# Check if execution policy overrides max_tokens
+			policy=getattr(context, "policy", None)
+			llm=self.llm_model
+			if policy and policy.max_response_tokens:
+				# Bind max_tokens override for this invocation only
+				llm=self.llm_model.bind(max_tokens=policy.max_response_tokens)
+			
 			# Invoke LLM with timeout (run in thread to not block event loop)
 			llm_response=await asyncio.wait_for(
-				asyncio.to_thread(self.llm_model.invoke, messages, config=getattr(context, "langchain_config", None)),
+				asyncio.to_thread(llm.invoke, messages, config=getattr(context, "langchain_config", None)),
 				timeout=self.timeout_seconds)
 		except asyncio.TimeoutError:
 			logger.error(f"LLM invocation timed out after {self.timeout_seconds}s",
