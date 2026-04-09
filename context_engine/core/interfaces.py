@@ -123,6 +123,24 @@ class PromptBuilderProtocol(Protocol):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# KB USAGE TRACKING PROTOCOL
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class KBUsageTrackerProtocol(Protocol):
+	"""Tracks which KB entries were used in an AI query."""
+
+	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
+		"""
+		Record that the given KB entries were applied in a query.
+
+		Implementations should be fire-and-forget safe — failures must be
+		logged and swallowed, never propagated to the caller.
+		"""
+		...
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # PERSISTENCE PROTOCOLS
 # ═══════════════════════════════════════════════════════════════════════════
 

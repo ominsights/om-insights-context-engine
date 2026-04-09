@@ -9,9 +9,8 @@ Runs in background after response is returned to user.
 import asyncio
 from typing import Any
 
-from context_engine.core.interfaces import PersistenceCoordinatorProtocol
+from context_engine.core.interfaces import PersistenceCoordinatorProtocol, KBUsageTrackerProtocol
 from context_engine.core.phases import PostLLMPhaseProtocol
-from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 from context_engine.models.request import Request
 from shared_layer.logging import StructuredLogger
@@ -26,14 +25,14 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 	"""
 	
 	def __init__(self, persistence_coordinator: PersistenceCoordinatorProtocol, timeout_seconds: int = 30,
-				 kb_context_loader: KBContextLoader = None):
+				 kb_context_loader: KBUsageTrackerProtocol = None):
 		"""
 		Initialize post-LLM phase.
 		
 		Args:
 			persistence_coordinator: Coordinator for data persistence
 			timeout_seconds: Timeout for persistence operations (default: 30s)
-			kb_context_loader: Optional loader to track usage
+			kb_context_loader: Optional KB usage tracker (protocol, not concrete class)
 		"""
 		self.persistence_coordinator=persistence_coordinator
 		self.timeout_seconds=timeout_seconds

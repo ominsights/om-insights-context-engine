@@ -21,6 +21,7 @@ from typing import Optional, List, Dict, Any
 
 import httpx
 
+from context_engine.core.interfaces import KBUsageTrackerProtocol
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.kb-loader")
@@ -29,7 +30,7 @@ logger=StructuredLogger.get_logger("context-engine.kb-loader")
 _DEFAULT_BUSINESS_SERVICE_URL="http://localhost:8000"
 
 
-class KBContextLoader:
+class KBContextLoader(KBUsageTrackerProtocol):
 	"""
 	Loads resolved Knowledge Base entries for the current request context.
 
