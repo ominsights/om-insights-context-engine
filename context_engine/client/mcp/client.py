@@ -230,31 +230,26 @@ class MCPClient(ToolExecutorProtocol):
 																	  session_id=mcp_context.session_id,
 																	  conversation_id=mcp_context.conversation_id, )
 				
-				# ─── FALLBACK: If all results empty and document_search wasn't tried ───
-				# When the LLM picks the wrong tool (e.g., document_analyzer without a doc_id)
-				# and gets nothing back, try document_search as a safety net.
-				# One retry, not a chain — keeps it simple.
+				# ─── RETRIEVAL RECOVERY: Smart query reformulation on empty results ───
+				# Instead of blindly retrying the same search, use a cheap LLM call to
+				# generate alternative phrasings (synonyms, broader terms, related concepts).
+				# This is single-turn intelligence, not multi-step reasoning.
+				#
+				# Triggers when: all tool results are empty AND user didn't manually pick tools.
+				# Does NOT trigger when: user explicitly selected tools (they know what they want).
 				called_tool_names={tc.get("name") for tc in tool_calls}
-				all_empty=all(
-					not msg.content or msg.content.strip() in ("", "{}", "null", "None", "No results found") for msg in
-					tool_result_messages) if tool_result_messages else True
+				all_empty=self._are_all_results_empty(tool_result_messages)
 				
-				if all_empty and "document_search" not in called_tool_names and not active_tools:
-					import uuid
-					logger.info("All tool results empty — falling back to document_search",
-								extra={"business_id": business_id, "original_tools": list(called_tool_names)})
-					_warnings.append({"code": "TOOL_FALLBACK_USED",
-						"message": f"All tools returned empty, fell back to document_search",
-						"stage": "tool_execution", "severity": "warning"})
-					fallback_calls=[{"name": "document_search", "args": {"query": query}, "id": str(uuid.uuid4())}]
-					fallback_results=await self.tool_executor.execute(fallback_calls, tools,
-																	  config=getattr(mcp_context, "langchain_config",
-																					 None), business_id=business_id,
-																	  session_id=mcp_context.session_id,
-																	  conversation_id=mcp_context.conversation_id, )
-					if fallback_results:
-						tool_result_messages=fallback_results
-						tool_calls=fallback_calls
+				if all_empty and not active_tools:
+					recovered_results, recovery_calls, recovery_warnings=await self._attempt_retrieval_recovery(
+						original_query=query, tools=tools, mcp_context=mcp_context,
+						called_tool_names=called_tool_names, business_id=business_id,
+						request_filters=request_filters)
+					
+					if recovered_results:
+						tool_result_messages=recovered_results
+						tool_calls=recovery_calls
+					_warnings.extend(recovery_warnings)
 				# ─────────────────────────────────────────────────────────────
 				# STEP 4: Post-process results
 				# ─────────────────────────────────────────────────────────────
@@ -277,3 +272,218 @@ class MCPClient(ToolExecutorProtocol):
 		finally:
 			if self.tracer:
 				self.tracer.flush()
+	
+	async def _attempt_retrieval_recovery(self, *, original_query: str, tools, mcp_context,
+										   called_tool_names: set, business_id: str,
+										   request_filters: dict) -> tuple:
+		"""
+		Smart retrieval recovery when all tool results are empty.
+		
+		Instead of blindly retrying the same query, uses a cheap LLM call to
+		generate 2-3 alternative phrasings (synonyms, broader terms, related
+		concepts), then runs document_search with each in parallel.
+		
+		This is single-turn intelligence — one recovery attempt, not a loop.
+		If recovery also returns nothing, the LLM gets empty results and
+		responds honestly.
+		
+		Returns:
+			Tuple of (recovered_messages, recovery_calls, warnings).
+			If recovery fails or finds nothing, returns ([], [], [warning]).
+		"""
+		import uuid
+		
+		warnings = []
+		
+		# Step 1: If document_search wasn't even tried, try it with the original query first
+		if "document_search" not in called_tool_names:
+			logger.info("Original tools returned empty — trying document_search with original query",
+						extra={"business_id": business_id, "original_tools": list(called_tool_names)})
+			
+			original_call = [{"name": "document_search", "args": {"query": original_query, **request_filters},
+							  "id": str(uuid.uuid4())}]
+			original_results = await self.tool_executor.execute(
+				original_call, tools, config=getattr(mcp_context, "langchain_config", None),
+				business_id=business_id, session_id=mcp_context.session_id,
+				conversation_id=mcp_context.conversation_id)
+			
+			# Check if original query found something
+			has_results = not self._are_all_results_empty(original_results)
+			
+			if has_results:
+				warnings.append({"code": "TOOL_FALLBACK_USED",
+					"message": "Original tools returned empty, document_search found results",
+					"stage": "tool_execution", "severity": "info"})
+				return original_results, original_call, warnings
+		
+		# Step 2: Generate alternative queries using the LLM client
+		# Reuse the language_model_client already injected into MCPClient
+		try:
+			alternatives = await asyncio.wait_for(
+				self._generate_alternative_queries(original_query, mcp_context),
+				timeout=8.0)  # 8s cap — fast model, simple task
+		except Exception as e:
+			logger.warning(f"Alternative query generation failed: {e}",
+						   extra={"business_id": business_id})
+			warnings.append({"code": "RETRIEVAL_RECOVERY_FAILED",
+				"message": f"Could not generate alternative queries: {e}",
+				"stage": "tool_execution", "severity": "warning"})
+			return [], [], warnings
+		
+		if not alternatives:
+			return [], [], warnings
+		
+		logger.info(f"Retrieval recovery: trying {len(alternatives)} alternative queries",
+					extra={"business_id": business_id, "original": original_query,
+						   "alternatives": alternatives})
+		
+		# Step 3: Execute document_search with each alternative in parallel
+		recovery_calls = [
+			{"name": "document_search", "args": {"query": alt, **request_filters},
+			 "id": str(uuid.uuid4())}
+			for alt in alternatives
+		]
+		
+		recovery_results = await self.tool_executor.execute(
+			recovery_calls, tools, config=getattr(mcp_context, "langchain_config", None),
+			business_id=business_id, session_id=mcp_context.session_id,
+			conversation_id=mcp_context.conversation_id)
+		
+		# Step 4: Check if any alternative found results
+		non_empty = [
+			(msg, call) for msg, call in zip(recovery_results, recovery_calls)
+			if not self._are_all_results_empty([msg])
+		]
+		
+		if non_empty:
+			# Return the best results (first non-empty — they're already relevance-sorted by MCP)
+			best_msg, best_call = non_empty[0]
+			alt_query = best_call["args"]["query"]
+			
+			warnings.append({"code": "RETRIEVAL_RECOVERY_USED",
+				"message": f"Original search returned empty. Found results using: '{alt_query}'",
+				"stage": "tool_execution", "severity": "info"})
+			
+			logger.info(f"Retrieval recovery succeeded with alternative query",
+						extra={"business_id": business_id, "original": original_query,
+							   "successful_alternative": alt_query})
+			
+			return [best_msg], [best_call], warnings
+		
+		# Recovery found nothing either — return empty, LLM will respond honestly
+		warnings.append({"code": "RETRIEVAL_RECOVERY_EXHAUSTED",
+			"message": f"Tried {len(alternatives)} alternative queries, none found results",
+			"stage": "tool_execution", "severity": "warning"})
+		return [], [], warnings
+	
+	@staticmethod
+	def _are_all_results_empty(messages: list) -> bool:
+		"""
+		Check if all tool result messages are semantically empty.
+		
+		Handles multiple result formats:
+		- Empty/null/whitespace strings
+		- JSON with empty raw_chunks: {"success": true, "data": {"raw_chunks": []}}
+		- Error responses: {"success": false, ...}
+		- Plain text "No results found" variants
+		
+		Returns True if ALL messages are empty/useless. Returns False if
+		any message has meaningful content.
+		"""
+		if not messages:
+			return True
+		
+		trivial_values = {"", "{}", "null", "None", "No results found", "[]"}
+		
+		for msg in messages:
+			content = getattr(msg, "content", None)
+			if not content or not content.strip():
+				continue
+			
+			stripped = content.strip()
+			if stripped in trivial_values:
+				continue
+			
+			# Try parsing as JSON to check for semantically empty payloads
+			try:
+				parsed = json.loads(stripped)
+				if isinstance(parsed, dict):
+					# Check for empty raw_chunks (search returned nothing)
+					if "raw_chunks" in parsed and not parsed["raw_chunks"]:
+						continue
+					# Check for explicit failure
+					if parsed.get("success") is False:
+						continue
+					# Check for empty data
+					data = parsed.get("data")
+					if data is not None:
+						if isinstance(data, dict) and "raw_chunks" in data and not data["raw_chunks"]:
+							continue
+						if not data:
+							continue
+				# If we got here, the JSON has real content
+				return False
+			except (json.JSONDecodeError, TypeError):
+				# Not JSON — if it's a non-trivial string, it has content
+				if len(stripped) > 20:
+					return False
+		
+		return True
+	
+	async def _generate_alternative_queries(self, original_query: str, mcp_context) -> list:
+		"""
+		Generate 2-3 alternative search queries using the LLM.
+		
+		Uses conversation context (summary + domain) to generate smarter
+		alternatives — not just synonyms, but contextually relevant rephrasing.
+		
+		Returns a list of alternative query strings (max 3).
+		"""
+		from langchain_core.messages import SystemMessage, HumanMessage
+		
+		summary = getattr(mcp_context, "summary_memory", "") or ""
+		domain = getattr(mcp_context.request, "domain", "all") or "all"
+		
+		system_prompt = (
+			"You generate alternative search queries when the original search returned no results. "
+			"Your alternatives should use different terminology, broader terms, or related concepts "
+			"that might match the same information in professional documents.\n\n"
+			"RULES:\n"
+			"- Generate exactly 3 alternatives\n"
+			"- Each should approach the topic from a different angle\n"
+			"- Use professional vocabulary appropriate for the domain\n"
+			"- Keep each alternative concise (under 15 words)\n"
+			"- Do NOT repeat the original query\n\n"
+			"Respond with ONLY a JSON array of strings, no explanation:\n"
+			'["alternative 1", "alternative 2", "alternative 3"]'
+		)
+		
+		context_parts = [f"Original query that returned no results: \"{original_query}\""]
+		if summary:
+			context_parts.append(f"Session context: {summary[:500]}")
+		if domain and domain != "all":
+			context_parts.append(f"Professional domain: {domain}")
+		
+		messages = [
+			SystemMessage(content=system_prompt),
+			HumanMessage(content="\n".join(context_parts))
+		]
+		
+		response = await asyncio.to_thread(
+			self.language_model_client.invoke, messages)
+		raw = getattr(response, "content", "") or ""
+		
+		# Parse JSON array
+		try:
+			text = raw.strip()
+			if text.startswith("```"):
+				text = text.split("\n", 1)[-1]
+			if text.endswith("```"):
+				text = text.rsplit("```", 1)[0]
+			alternatives = json.loads(text.strip())
+			if isinstance(alternatives, list):
+				return [str(a).strip() for a in alternatives[:3] if a and str(a).strip()]
+		except (json.JSONDecodeError, ValueError):
+			logger.warning(f"Failed to parse alternative queries: {raw[:200]}")
+		
+		return []
