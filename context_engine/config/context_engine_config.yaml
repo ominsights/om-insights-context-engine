@@ -30,10 +30,12 @@ llm:
 session_memory:
   # Use in-memory store (true) or Redis (false)
   use_inmemory_store: false
-  # Session TTL in seconds (default: 86400 = 24 hours)
-  # Professionals often return to the same session within a workday.
-  # 24h TTL covers the full work cycle. MongoDB restoration handles longer gaps.
-  ttl_seconds: 86400
+  # Session TTL in seconds.
+  # 72 hours covers the professional work week pattern:
+  # Monday analysis → Wednesday follow-up → Friday review.
+  # Combined with MongoDB restoration, this gives near-infinite session continuity.
+  # Bumped from 86400 (24h) — professionals routinely return to sessions across days.
+  ttl_seconds: 259200
   # Maximum number of messages to keep in session memory (default: 50)
   # 50 messages = 25 turns. Beyond this, compression + summary handles context.
   max_messages: 50
@@ -65,8 +67,6 @@ memory:
   # Controls when compression triggers. At 4800 tokens (~24-30 messages),
   # professionals get extended conversational continuity across multi-turn
   # document analysis sessions before compression kicks in.
-  # Bumped from 3600 — with 48K context budget we have plenty of headroom,
-  # and more raw history means better short-term recall for follow-ups.
   max_token_limit: 4800
   # Number of turns before triggering history rollup.
   # 12 turns gives professionals a full analysis workflow (upload → search →
@@ -76,7 +76,6 @@ memory:
   # 12 messages = 6 full turns of raw conversation preserved after compression.
   # The LLM always has the last 6 exchanges in full detail — critical for
   # multi-step analysis where the user says "now compare that with clause 4".
-  # Bumped from 8 — the quality gain on follow-up handling is significant.
   keep_last_messages: 12
   # Enable intelligent memory compression
   compression_enabled: true
@@ -86,15 +85,33 @@ memory:
   compression_target: 0.55
   # Number of recent messages to keep in full during compression.
   # 8 messages = 4 full turns always preserved in raw form.
-  # Bumped from 6 — ensures the most recent exchanges are never summarized.
   compression_keep_recent: 8
   # Hard cap on rolling summary token count.
   # 2400 tokens ≈ 1200 words — enough to capture key themes, document names,
   # clause numbers, party names, findings, and decisions from a 100+ turn session.
-  # Bumped from 1600 — professionals doing deep multi-document analysis need
-  # the summary to retain specific details (amounts, dates, clause references)
-  # that get lost with aggressive compression.
   max_summary_tokens: 2400
+  # Rolling summary update frequency (turns).
+  # 1 = update every turn after the 2nd. This ensures every session has a current
+  # summary for MongoDB persistence and restoration. The summary is the bridge
+  # between short-term (Redis) and long-term (MongoDB) memory — if it's stale,
+  # restoration gives vague context instead of specific recall.
+  # Cost: ~$0.002/turn with gpt-4o-mini. Quality gain: massive.
+  summary_update_every_n_turns: 1
+  # MongoDB persistence cadence (turns).
+  # 3 turns catches most meaningful professional sessions (upload → search → analyze).
+  # At 5-turn cadence, ~60% of short sessions never persist to MongoDB.
+  # Bumped from 5 — the extra MongoDB write is negligible vs losing session state.
+  mongo_persist_every_n_turns: 3
+  # Number of raw messages to save to MongoDB for session restoration.
+  # 16 messages = 8 full turns. When Redis expires and we restore from MongoDB,
+  # these messages give the LLM specific recall ("you found clause 4.2 has a $500K cap")
+  # instead of just vague summary context ("you discussed contract clauses").
+  # Bumped from 12 — more raw messages = better restoration quality.
+  mongo_keep_messages: 16
+  # Track KB entries applied in session metadata for summary enrichment.
+  # When a user says "use the same template as last time," the summary knows
+  # which KB entries were used in previous turns.
+  track_kb_in_summary: true
 
 # Knowledge Base Configuration
 kb:
@@ -178,8 +195,12 @@ caching:
     tier2_enabled: false
     # Similarity threshold for Tier 2 semantic hits (default: 0.92, range: 0-1)
     similarity_threshold: 0.92
-    # Cache entry TTL in seconds (default: 600 = 10 minutes)
-    ttl_seconds: 600
+    # Cache entry TTL in seconds (default: 1800 = 30 minutes)
+    # 30 minutes covers the typical professional work session.
+    # Professionals often re-run searches after reading results and refining.
+    # Bumped from 600 (10 min) — the quality gain is fewer redundant LLM calls
+    # during active analysis sessions.
+    ttl_seconds: 1800
     # Maximum number of cache entries globally (default: 10000)
     max_entries: 10000
     # Maximum entries per business (prevents one business from hogging cache)

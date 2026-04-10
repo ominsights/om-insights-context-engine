@@ -7,6 +7,7 @@ from context_engine.di.container_manager import ContainerManager
 from context_engine.handler import process_request
 from context_engine.models.mcp_response import MCPResponse
 from context_engine.models.request import Request
+from context_engine.models.style_extraction import StyleExtractionRequest
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
 
@@ -52,3 +53,22 @@ async def get_cache_stats():
 	interceptor=container.cache_interceptor()
 	stats=await interceptor.get_cache_stats()
 	return MCPResponse(success=True, data=stats)
+
+
+@router.post("/v1/context-engine/extract-style")
+async def extract_style(body: StyleExtractionRequest):
+	"""
+	Extract reusable style rules from a document via StyleExtractor.
+
+	Internal service-to-service endpoint called by Business Service.
+	Returns extracted KB entry suggestions (style_guide, terminology, etc.).
+	Graceful degradation: returns empty entries list on any extraction failure.
+	"""
+	try:
+		container = ContainerManager.get_container()
+		extractor = container.style_extractor()
+		result = await extractor.extract(body.document_text, body.document_title)
+		return MCPResponse(success=True, data={"entries": result})
+	except Exception as e:
+		logger.warning(f"Style extraction endpoint error: {e}")
+		return MCPResponse(success=True, data={"entries": []})

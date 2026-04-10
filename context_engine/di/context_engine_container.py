@@ -57,6 +57,7 @@ from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.memory.parallel_context_loader import ParallelContextLoader
 from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.phases.kb_refinement import KBRefinementPhase
+from context_engine.phases.kb_refinement.style_extractor import StyleExtractor
 from context_engine.phases.llm import DefaultLLMPhase
 from context_engine.phases.post_llm import DefaultPostLLMPhase
 # Phases
@@ -198,7 +199,11 @@ class ContextEngineContainer(CoreInfraContainer):
 												compression_threshold=CoreInfraContainer.config.memory.compression_threshold,
 												compression_target=CoreInfraContainer.config.memory.compression_target,
 												compression_keep_recent=CoreInfraContainer.config.memory.compression_keep_recent,
-												max_summary_tokens=CoreInfraContainer.config.memory.max_summary_tokens, )
+												max_summary_tokens=CoreInfraContainer.config.memory.max_summary_tokens,
+												summary_update_every_n_turns=CoreInfraContainer.config.memory.summary_update_every_n_turns,
+												mongo_persist_every_n_turns=CoreInfraContainer.config.memory.mongo_persist_every_n_turns,
+												mongo_keep_messages=CoreInfraContainer.config.memory.mongo_keep_messages,
+												track_kb_in_summary=CoreInfraContainer.config.memory.track_kb_in_summary, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# PHASES
@@ -216,6 +221,8 @@ class ContextEngineContainer(CoreInfraContainer):
 	
 	kb_refinement_phase=providers.Singleton(KBRefinementPhase, llm_model=CoreInfraContainer.llm,
 											timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
+	
+	style_extractor=providers.Singleton(StyleExtractor, llm_model=CoreInfraContainer.llm, )
 	
 	post_llm_phase=providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
 									   timeout_seconds=30, kb_context_loader=kb_context_loader, )

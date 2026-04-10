@@ -60,7 +60,9 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 				 language_model: BaseLanguageModel, *, max_token_limit: int = 1600, rollup_every_n_turns: int = 10,
 				 keep_last_messages: int = 4, compression_enabled: bool = True, compression_threshold: float = 0.8,
 				 compression_target: float = 0.6, compression_keep_recent: int = 3, max_summary_tokens: int = 1600,
-				 compression_strategy: Optional[MemoryCompressionProtocol] = None, ) -> None:
+				 compression_strategy: Optional[MemoryCompressionProtocol] = None,
+				 summary_update_every_n_turns: int = 1, mongo_persist_every_n_turns: int = 3,
+				 mongo_keep_messages: int = 16, track_kb_in_summary: bool = True, ) -> None:
 		"""
 		Initialize the Persistence Coordinator with storage and configuration.
 		
@@ -87,6 +89,10 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		self.compression_enabled=compression_enabled
 		self.compression_threshold=compression_threshold
 		self.compression_keep_recent=compression_keep_recent
+		self.summary_update_every_n_turns=summary_update_every_n_turns
+		self.mongo_persist_every_n_turns=mongo_persist_every_n_turns
+		self.mongo_keep_messages=mongo_keep_messages
+		self.track_kb_in_summary=track_kb_in_summary
 		
 		# Use injected compression strategy or create default
 		if compression_strategy:
@@ -291,7 +297,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 				if reason=="turn_threshold_reached":
 					turn_count=0
 			
-			elif turn_count % 5==0:
+			elif turn_count % self.summary_update_every_n_turns==0 and turn_count >= 2:
 				# Rolling summary update (no full compression needed)
 				summary_gen_start=time.time()
 				# When prior_summary is empty (first generation), summarize ALL session
@@ -304,7 +310,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 				summary_updated=True
 				timings["summary_generation_ms"]=(time.time() - summary_gen_start) * 1000
 		
-		elif turn_count % 5==0 and not self.compression_strategy:
+		elif turn_count % self.summary_update_every_n_turns==0 and turn_count >= 2 and not self.compression_strategy:
 			# Fallback: rolling summary without compression strategy
 			summary_gen_start=time.time()
 			delta_messages: List[BaseMessage]=[]
@@ -365,8 +371,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		timings={}
 		summary_persisted=False
 		
-		# Write to MongoDB every 5 turns (same cadence as rolling summary updates)
-		should_persist=(total_turns % 5==0)
+		# Write to MongoDB every N turns (configurable, default 3)
+		should_persist=(total_turns % self.mongo_persist_every_n_turns==0)
 		
 		if should_persist:
 			mongo_start=time.time()
@@ -375,13 +381,12 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			# The rolling summary already captures conversation context and user intent
 			summary_to_store=rolling_summary if rolling_summary else "No summary available yet"
 			
-			# Save last N raw messages for session restoration (Enhancement 3)
+			# Save last N raw messages for session restoration
 			# When Redis TTL expires and user returns, these messages provide
-			# specific recall ("you found clause 4.2 has a $500K cap") instead of
-			# just vague summary context ("you discussed contract clauses")
+			# specific recall instead of just vague summary context
 			recent_messages_for_restore=[]
 			if conversation_history:
-				keep_count=min(self.keep_last_messages, len(conversation_history))
+				keep_count=min(self.mongo_keep_messages, len(conversation_history))
 				for msg in conversation_history[-keep_count:]:
 					role="human" if isinstance(msg, HumanMessage) else "ai"
 					content=getattr(msg, "content", "") or ""
@@ -409,12 +414,6 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		This metadata enriches the AI message in session history, making
 		rolling summaries more informative. Vertical-agnostic — works for
 		any professional domain.
-		
-		Args:
-			mcp_context: MCP context containing request and tool results
-			
-		Returns:
-			Dict with tools_used, documents_referenced, and domain
 		"""
 		meta={}
 		
@@ -431,12 +430,19 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		
 		doc_filenames=getattr(mcp_context.request, "document_filenames", None)
 		if doc_filenames:
-			meta["documents_referenced"]=doc_filenames[:5]  # Cap to avoid bloat
+			meta["documents_referenced"]=doc_filenames[:5]
 		
 		# Domain context
 		domain=getattr(mcp_context.request, "domain", None)
 		if domain and domain!="all":
 			meta["domain"]=domain
+		
+		# KB entries applied this turn (for summary enrichment)
+		kb_context=getattr(mcp_context, "kb_context", None)
+		if kb_context and hasattr(kb_context, "trace") and kb_context.trace:
+			kb_titles=[t.title for t in kb_context.trace if t.title]
+			if kb_titles:
+				meta["kb_entries_applied"]=kb_titles[:5]
 		
 		return meta
 	

@@ -33,7 +33,8 @@ class ExecutionPolicy(BaseModel):
 
     # ── Output governance ────────────────────────────────────────
     must_cite: bool = Field(
-        False, description="Hint to prompt layer to require source citations.")
+        True, description="Require source citations in LLM responses. Default: True — "
+                          "professionals need to verify sources.")
     max_response_tokens: Optional[int] = Field(
         None, ge=100, le=16000, description="Override default LLM max_tokens.")
 
