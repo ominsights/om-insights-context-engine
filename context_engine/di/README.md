@@ -33,12 +33,12 @@ The DI system uses a layered container architecture for extensibility:
 
 ## Files
 
-| File | Purpose |
-|------|---------|
-| `core_infra_container.py` | Base infrastructure (config, stores, LLM, telemetry) |
-| `context_engine_container.py` | Context Engine features (phases, MCP, caching) |
-| `mcp_client_container.py` | MCP client subcontainer |
-| `container_manager.py` | Singleton lifecycle management |
+| File                          | Purpose                                              |
+|-------------------------------|------------------------------------------------------|
+| `core_infra_container.py`     | Base infrastructure (config, stores, LLM, telemetry) |
+| `context_engine_container.py` | Context Engine features (phases, MCP, caching)       |
+| `mcp_client_container.py`     | MCP client subcontainer                              |
+| `container_manager.py`        | Singleton lifecycle management                       |
 
 ## Usage
 
@@ -46,10 +46,10 @@ The DI system uses a layered container architecture for extensibility:
 from context_engine.di import ContainerManager, validate_container_configuration
 
 # Initialize (validates config automatically)
-container = ContainerManager.initialize()
+container=ContainerManager.initialize()
 
 # Get services
-service = container.context_engine_service()
+service=container.context_engine_service()
 ```
 
 ## Extending with New Features

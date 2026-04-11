@@ -14,91 +14,107 @@ from context_engine.exceptions import register_context_engine_errors
 from shared_layer.exceptions import register_exception_handlers
 from shared_layer.logging import StructuredLogger, LoggingMiddleware, DevLoggingMiddleware
 
-logger = StructuredLogger.get_logger("context-engine")
+logger=StructuredLogger.get_logger("context-engine")
 
-app = FastAPI(title="OmInsights Context Engine", version="2.1.0", )
+app=FastAPI(title="OmInsights Context Engine", version="2.1.0", )
 
 
 @app.on_event("startup")
 async def startup_event():
-    """Initialize DI container, exception handling, and persistent connections."""
-    logger.info("Initializing DI container")
-    ContainerManager.initialize()
+	"""Initialize DI container, exception handling, and persistent connections."""
+	import time
+	startup_start = time.perf_counter()
 
-    logger.info("Registering error codes")
-    register_context_engine_errors()
+	logger.info("Initializing DI container")
+	ContainerManager.initialize()
 
-    logger.info("Registering exception handlers")
-    register_exception_handlers(app, debug_mode=False, logger=None)
+	logger.info("Registering error codes")
+	register_context_engine_errors()
 
-    # Open persistent MCP transport connection (reused across all requests)
-    try:
-        container = ContainerManager.get_container()
-        transport = container.mcp.transport()
-        await transport.connect()
-        logger.info("MCP transport persistent connection established")
-    except Exception as e:
-        # Non-fatal — transport will auto-connect on first request
-        logger.warning(f"MCP transport startup connection failed (will retry on first request): {e}")
+	logger.info("Registering exception handlers")
+	register_exception_handlers(app, debug_mode=False, logger=None)
 
-    # Initialize tiered cache (V2): preload embedding model + ensure vector index
-    try:
-        container = ContainerManager.get_container()
-        cache_enabled = container.config.caching.semantic_cache.enabled()
-        tier2_enabled = container.config.caching.semantic_cache.tier2_enabled()
+	container = ContainerManager.get_container()
 
-        if cache_enabled:
-            logger.info("Tiered cache enabled (Tier 1: exact match)")
+	# ── Eagerly warm up singletons so first user request is fast ──────────
+	# Without this, the first request pays ~800ms for MongoDB + Redis connections.
+	try:
+		logger.info("Warming up infrastructure connections")
+		warm_start = time.perf_counter()
+		# Touch each singleton to force lazy initialization
+		_ = container.mongo_adapter()
+		_ = container.session_memory_store()
+		_ = container.summary_store()
+		_ = container.async_redis_client()
+		_ = container.llm()
+		warm_ms = (time.perf_counter() - warm_start) * 1000
+		logger.info("Infrastructure warm-up complete", duration_ms=round(warm_ms, 2))
+	except Exception as e:
+		logger.warning(f"Infrastructure warm-up failed (non-fatal, will retry on first request): {e}")
 
-            if tier2_enabled:
-                # Preload embedding model to avoid first-request latency (~10s cold load)
-                embedding_svc = container.embedding_service()
-                embedding_svc.preload()
-                logger.info("Embedding model preloaded for Tier 2")
+	# ── Open persistent MCP transport connection ───────────────────────────
+	try:
+		transport = container.mcp.transport()
+		await transport.connect()
+		logger.info("MCP transport persistent connection established")
+	except Exception as e:
+		logger.warning(f"MCP transport startup connection failed (will retry on first request): {e}")
 
-                # Ensure Redis vector search index exists for Tier 2
-                sem_cache = container.semantic_cache_v2()
-                index_ok = await sem_cache.ensure_index()
-                if index_ok:
-                    logger.info("Tier 2 (semantic) vector index ready")
-                else:
-                    logger.warning("Tier 2 (semantic) index creation failed — Tier 2 disabled at runtime")
-            else:
-                logger.info("Tier 2 (semantic) disabled by feature flag — Tier 1 only")
-        else:
-            logger.info("Tiered cache disabled — skipping all cache setup")
-    except Exception as e:
-        # Non-fatal — cache is optional, pipeline works without it
-        logger.warning(f"Tiered cache startup failed (non-fatal): {e}")
+	# ── Initialize tiered cache ────────────────────────────────────────────
+	try:
+		cache_enabled = container.config.caching.semantic_cache.enabled()
+		tier2_enabled = container.config.caching.semantic_cache.tier2_enabled()
 
-    logger.info("Context Engine startup complete")
+		if cache_enabled:
+			logger.info("Tiered cache enabled (Tier 1: exact match)")
+
+			if tier2_enabled:
+				embedding_svc = container.embedding_service()
+				embedding_svc.preload()
+				logger.info("Embedding model preloaded for Tier 2")
+
+				sem_cache = container.semantic_cache_v2()
+				index_ok = await sem_cache.ensure_index()
+				if index_ok:
+					logger.info("Tier 2 (semantic) vector index ready")
+				else:
+					logger.warning("Tier 2 (semantic) index creation failed — Tier 2 disabled at runtime")
+			else:
+				logger.info("Tier 2 (semantic) disabled by feature flag — Tier 1 only")
+		else:
+			logger.info("Tiered cache disabled — skipping all cache setup")
+	except Exception as e:
+		logger.warning(f"Tiered cache startup failed (non-fatal): {e}")
+
+	total_ms = (time.perf_counter() - startup_start) * 1000
+	logger.info("Context Engine startup complete", startup_duration_ms=round(total_ms, 2))
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    """Clean up persistent connections."""
-    try:
-        if ContainerManager.is_initialized():
-            container = ContainerManager.get_container()
-            transport = container.mcp.transport()
-            await transport.disconnect()
-            logger.info("MCP transport disconnected on shutdown")
-    except Exception as e:
-        logger.warning(f"MCP transport shutdown error (non-fatal): {e}")
+	"""Clean up persistent connections."""
+	try:
+		if ContainerManager.is_initialized():
+			container=ContainerManager.get_container()
+			transport=container.mcp.transport()
+			await transport.disconnect()
+			logger.info("MCP transport disconnected on shutdown")
+	except Exception as e:
+		logger.warning(f"MCP transport shutdown error (non-fatal): {e}")
 
 
 # CORS
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"],
-    allow_headers=["*"], )
+				   allow_headers=["*"], )
 
 
 @app.middleware("http")
 async def add_trace_id(request: FastAPIRequest, call_next):
-    """Add trace ID to every request."""
-    request.state.trace_id = str(uuid.uuid4())
-    response = await call_next(request)
-    response.headers["X-Trace-Id"] = request.state.trace_id
-    return response
+	"""Add trace ID to every request."""
+	request.state.trace_id=str(uuid.uuid4())
+	response=await call_next(request)
+	response.headers["X-Trace-Id"]=request.state.trace_id
+	return response
 
 
 # Logging middleware
@@ -106,20 +122,15 @@ app.add_middleware(LoggingMiddleware, service="context-engine")
 
 # Dev request/response logging (local only — logs full bodies)
 import os as _os
-if _os.getenv("ENVIRONMENT", "local") != "production":
-    app.add_middleware(DevLoggingMiddleware, service_name="context-engine")
+
+if _os.getenv("ENVIRONMENT", "local")!="production":
+	app.add_middleware(DevLoggingMiddleware, service_name="context-engine")
 
 # Include routers
 app.include_router(query_router)
 app.include_router(health_router)
 
-
-if __name__ == "__main__":
-    import uvicorn
-    
-    uvicorn.run(
-        "context_engine.app:app",
-        host="0.0.0.0",
-        port=8000,
-        reload=True,
-    )
+if __name__=="__main__":
+	import uvicorn
+	
+	uvicorn.run("context_engine.app:app", host="0.0.0.0", port=8000, reload=True, )

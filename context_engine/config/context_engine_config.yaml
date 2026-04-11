@@ -8,13 +8,21 @@ mcp_server_url: "http://127.0.0.1:8001/sse"
 # LLM Configuration (shared across all components)
 # This is the single source of truth for LLM settings
 llm:
-  # Model name (required)
-  model: "gpt-4o-mini"
-  # Temperature for LLM generation (default: 0.0, range: 0-2)
-  temperature: 0
-  # Timeout for LLM invocation in seconds (default: 90)
-  # With 48K context budget, LLM needs more time for document-heavy queries.
-  timeout_seconds: 90
+  # Primary model for response generation, KB refinement, and memory compression.
+  # gpt-4.1 delivers significantly better reasoning, document analysis, and
+  # instruction following compared to gpt-4o-mini. The quality difference is
+  # most visible on multi-document analysis, nuanced follow-ups, and citation accuracy.
+  # Cost: ~$0.15/request (vs $0.03 with mini). Worth it for professional-grade output.
+  model: "gpt-4.1"
+  # Slight temperature for richer analysis. 0.0 is deterministic but conservative —
+  # the model picks the safest token every time, which can miss connections between
+  # document sections. 0.1 adds just enough exploration for better synthesis.
+  # Tool selection stays at 0 (deterministic routing is what we want there).
+  temperature: 0.1
+  # Timeout for LLM invocation in seconds.
+  # gpt-4.1 with 48K context needs more headroom than mini.
+  # 120s covers worst-case document-heavy queries without premature timeouts.
+  timeout_seconds: 120
   # OpenAI API key (required)
   api_key: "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"
 
@@ -22,10 +30,12 @@ llm:
 session_memory:
   # Use in-memory store (true) or Redis (false)
   use_inmemory_store: false
-  # Session TTL in seconds (default: 86400 = 24 hours)
-  # Professionals often return to the same session within a workday.
-  # 24h TTL covers the full work cycle. MongoDB restoration handles longer gaps.
-  ttl_seconds: 86400
+  # Session TTL in seconds.
+  # 72 hours covers the professional work week pattern:
+  # Monday analysis → Wednesday follow-up → Friday review.
+  # Combined with MongoDB restoration, this gives near-infinite session continuity.
+  # Bumped from 86400 (24h) — professionals routinely return to sessions across days.
+  ttl_seconds: 259200
   # Maximum number of messages to keep in session memory (default: 50)
   # 50 messages = 25 turns. Beyond this, compression + summary handles context.
   max_messages: 50
@@ -40,7 +50,7 @@ redis:
   socket_connect_timeout: 5
   socket_timeout: 5
   decode_responses: true
-  
+
 # AWS ElastiCache/Valkey Configuration (for production)
 elasticache:
   # Set endpoint to enable ElastiCache (overrides redis config)
@@ -53,34 +63,68 @@ elasticache:
 # More raw history before compression = better short-term recall.
 # More messages kept after rollup = better follow-up handling.
 memory:
-  # Maximum token limit for LangChain buffer memory
-  # Controls when compression triggers. At 3600 tokens (~18-22 messages),
-  # professionals get excellent conversational continuity across multi-turn
+  # Maximum token limit for LangChain buffer memory.
+  # Controls when compression triggers. At 4800 tokens (~24-30 messages),
+  # professionals get extended conversational continuity across multi-turn
   # document analysis sessions before compression kicks in.
-  max_token_limit: 3600
-  # Number of turns before triggering history rollup
+  max_token_limit: 4800
+  # Number of turns before triggering history rollup.
   # 12 turns gives professionals a full analysis workflow (upload → search →
   # analyze → follow-up → refine) before rollup compresses older turns.
   rollup_every_n_turns: 12
-  # Number of recent messages to keep after rollup
-  # 8 messages = 4 full turns of raw conversation preserved after compression.
-  # This means the LLM always has the last 4 exchanges in full detail.
-  keep_last_messages: 8
+  # Number of recent messages to keep after rollup.
+  # 12 messages = 6 full turns of raw conversation preserved after compression.
+  # The LLM always has the last 6 exchanges in full detail — critical for
+  # multi-step analysis where the user says "now compare that with clause 4".
+  keep_last_messages: 12
   # Enable intelligent memory compression
   compression_enabled: true
   # Token budget threshold to trigger compression (0.85 = 85%)
-  # Slightly higher threshold = more raw history before compression fires.
   compression_threshold: 0.85
   # Target compression ratio (0.55 = 45% reduction)
-  # More aggressive compression when it does fire = sharper summaries.
   compression_target: 0.55
-  # Number of recent messages to keep in full during compression
-  # 6 messages = 3 full turns always preserved in raw form.
-  compression_keep_recent: 6
-  # Hard cap on rolling summary token count
-  # 1600 tokens ≈ 800 words — enough to capture key themes, document names,
-  # findings, and decisions from a 100+ turn session.
-  max_summary_tokens: 1600
+  # Number of recent messages to keep in full during compression.
+  # 8 messages = 4 full turns always preserved in raw form.
+  compression_keep_recent: 8
+  # Hard cap on rolling summary token count.
+  # 2400 tokens ≈ 1200 words — enough to capture key themes, document names,
+  # clause numbers, party names, findings, and decisions from a 100+ turn session.
+  max_summary_tokens: 2400
+  # Rolling summary update frequency (turns).
+  # 1 = update every turn after the 2nd. This ensures every session has a current
+  # summary for MongoDB persistence and restoration. The summary is the bridge
+  # between short-term (Redis) and long-term (MongoDB) memory — if it's stale,
+  # restoration gives vague context instead of specific recall.
+  # Cost: ~$0.002/turn with gpt-4o-mini. Quality gain: massive.
+  summary_update_every_n_turns: 1
+  # MongoDB persistence cadence (turns).
+  # 3 turns catches most meaningful professional sessions (upload → search → analyze).
+  # At 5-turn cadence, ~60% of short sessions never persist to MongoDB.
+  # Bumped from 5 — the extra MongoDB write is negligible vs losing session state.
+  mongo_persist_every_n_turns: 3
+  # Number of raw messages to save to MongoDB for session restoration.
+  # 16 messages = 8 full turns. When Redis expires and we restore from MongoDB,
+  # these messages give the LLM specific recall ("you found clause 4.2 has a $500K cap")
+  # instead of just vague summary context ("you discussed contract clauses").
+  # Bumped from 12 — more raw messages = better restoration quality.
+  mongo_keep_messages: 16
+  # Track KB entries applied in session metadata for summary enrichment.
+  # When a user says "use the same template as last time," the summary knows
+  # which KB entries were used in previous turns.
+  track_kb_in_summary: true
+
+# Knowledge Base Configuration
+kb:
+  # Enable KB context loading during pre-LLM phase
+  enabled: true
+  # Business Service URL for /resolve endpoint
+  business_service_url: "http://localhost:8005"
+  # Timeout for KB resolution HTTP call (seconds)
+  resolve_timeout: 2.0
+  # Default max tokens for KB context per request
+  default_token_budget: 2000
+  # Maximum KB entries to include per request
+  max_entries_per_request: 8
 
 # MongoDB Configuration (required)
 mongo:
@@ -119,6 +163,25 @@ mcp:
     # AOSS (Amazon OpenSearch Serverless) threshold (default: 80.0, range: 0-100)
     aoss_threshold: 80.0
 
+# Query Rewriter Configuration
+# Rewrites vague/follow-up queries into precise, context-aware queries
+# using conversation history. The rewritten query flows through the entire
+# pipeline: tool selection, tool execution, and the main LLM prompt.
+query_rewriter:
+  # Model for rewriting — gpt-4o-mini is fast and cheap for this task.
+  # Rewriting is a simple expansion, not deep analysis.
+  model: "gpt-4o-mini"
+  # Temperature 0 for deterministic rewrites
+  temperature: 0
+  # Timeout in seconds — rewriting should be fast
+  timeout_seconds: 10
+  # Minimum confidence threshold to use the rewritten query.
+  # Below this, the original query passes through unchanged.
+  min_confidence: 0.6
+  # Maximum recent messages to include as context for rewriting.
+  # 4 messages = 2 full turns — enough context without adding latency.
+  max_history_messages: 4
+
 
 # Caching Configuration
 caching:
@@ -132,8 +195,12 @@ caching:
     tier2_enabled: false
     # Similarity threshold for Tier 2 semantic hits (default: 0.92, range: 0-1)
     similarity_threshold: 0.92
-    # Cache entry TTL in seconds (default: 600 = 10 minutes)
-    ttl_seconds: 600
+    # Cache entry TTL in seconds (default: 1800 = 30 minutes)
+    # 30 minutes covers the typical professional work session.
+    # Professionals often re-run searches after reading results and refining.
+    # Bumped from 600 (10 min) — the quality gain is fewer redundant LLM calls
+    # during active analysis sessions.
+    ttl_seconds: 1800
     # Maximum number of cache entries globally (default: 10000)
     max_entries: 10000
     # Maximum entries per business (prevents one business from hogging cache)
@@ -176,22 +243,6 @@ caching:
     enabled: true
     # Timeout for parallel operations in seconds (default: 2.0)
     timeout_seconds: 2.0
-  
-  # Streaming Configuration
-  streaming:
-    # Enable streaming responses (default: true)
-    enabled: true
-    # Chunk size for streaming (default: 50)
-    chunk_size: 50
-  
-  # Adaptive Memory Strategy Configuration
-  adaptive_memory:
-    # Enable adaptive memory strategy (default: true)
-    enabled: true
-    # Turn count threshold for Redis migration (default: 5)
-    turn_threshold: 5
-    # Enable automatic migration (default: true)
-    migration_enabled: true
 
 # Performance Configuration
 # QUALITY-OPTIMIZED: Prioritizes answer quality over cost savings.
@@ -215,21 +266,7 @@ performance:
   # Use CloudWatch/Prometheus for production monitoring
   metrics_retention_hours: 24
 
-# Domain Configuration
-# Instructions per business domain for system prompt customization
-domain:
-  instructions:
-    legal: "Be precise with citations. Never provide direct legal advice."
-    ca: "Be precise with numbers. Reference tax codes when applicable."
-    # Add more domains as needed:
-    # healthcare: "Always recommend consulting a medical professional."
-    # food_beverage: "Focus on menu, hours, and reservations."
-
 # Observability Configuration
 observability:
-  # Enable Langfuse tracing (default: true)
-  langfuse_enabled: false
   # Minimum log level (DEBUG, INFO, WARNING, ERROR)
   min_log_level: "INFO"
-  # Enable structured logging (default: true)
-  structured_logging: true

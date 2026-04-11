@@ -13,25 +13,12 @@ To extend with new features:
         my_service = providers.Singleton(MyService, llm=CoreInfraContainer.llm)
 """
 
-from context_engine.di.core_infra_container import (
-    CoreInfraContainer,
-    validate_core_configuration,
-)
-from context_engine.di.context_engine_container import (
-    ContextEngineContainer,
-    validate_container_configuration,
-)
-from context_engine.di.mcp_client_container import MCPClientContainer
 from context_engine.di.container_manager import ContainerManager
+from context_engine.di.context_engine_container import (ContextEngineContainer, validate_container_configuration, )
+from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
+from context_engine.di.mcp_client_container import MCPClientContainer
 
-__all__ = [
-    # Containers
-    "CoreInfraContainer",
-    "ContextEngineContainer",
-    "MCPClientContainer",
-    # Lifecycle
-    "ContainerManager",
-    # Validation
-    "validate_core_configuration",
-    "validate_container_configuration",
-]
+__all__=[  # Containers
+	"CoreInfraContainer", "ContextEngineContainer", "MCPClientContainer",  # Lifecycle
+	"ContainerManager",  # Validation
+	"validate_core_configuration", "validate_container_configuration", ]

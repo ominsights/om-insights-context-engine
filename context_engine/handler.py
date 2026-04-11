@@ -11,16 +11,16 @@ from shared_layer.logging import setup_request_context
 
 
 async def process_request(request: Request, trace_id: str = None) -> dict:
-    """
-    Handle incoming request.
+	"""
+	Handle incoming request.
 
-    Sets up logging context and delegates to service.
-    """
-    setup_request_context(trace_id=trace_id, business_id=request.business_id, session_id=request.session_id, )
-
-    container = ContainerManager.get_container()
-    # Use cache_interceptor to wrap service with semantic caching
-    # This checks cache before running the full pipeline (saves ~15-20s on cache hits)
-    service = container.cache_interceptor()
-
-    return await service.process_request(request, trace_id=trace_id)
+	Sets up logging context and delegates to service.
+	"""
+	setup_request_context(trace_id=trace_id, business_id=request.business_id, session_id=request.session_id, )
+	
+	container=ContainerManager.get_container()
+	# Use cache_interceptor to wrap service with semantic caching
+	# This checks cache before running the full pipeline (saves ~15-20s on cache hits)
+	service=container.cache_interceptor()
+	
+	return await service.process_request(request, trace_id=trace_id)

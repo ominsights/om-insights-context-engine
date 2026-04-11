@@ -43,31 +43,25 @@ from langchain_core.messages import BaseMessage
 
 @runtime_checkable
 class ContextLoaderProtocol(Protocol):
-    """Loads session context from storage."""
-
-    # Expose store for fallback memory creation
-    store: Any
-    language_model: Any
-
-    async def load_session_context(
-        self, 
-        *, 
-        business_id: str, 
-        session_id: str, 
-        user_id: Optional[str] = None,
-        data_type: str = "general"
-    ) -> Tuple[Any, Optional[Any]]:
-        """Load session memory and context."""
-        ...
+	"""Loads session context from storage."""
+	
+	# Expose store for fallback memory creation
+	store: Any
+	language_model: Any
+	
+	async def load_session_context(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
+								   data_type: str = "general") -> Tuple[Any, Optional[Any]]:
+		"""Load session memory and context."""
+		...
 
 
 @runtime_checkable
 class ParallelLoaderProtocol(Protocol):
-    """Loads business resources in parallel."""
-
-    async def load_all(self, *, business_id: str, session_id: str, data_type: str) -> Any:
-        """Load all business resources."""
-        ...
+	"""Loads business resources in parallel."""
+	
+	async def load_all(self, *, request: Any) -> Any:
+		"""Load all business resources."""
+		...
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -75,12 +69,27 @@ class ParallelLoaderProtocol(Protocol):
 # ═══════════════════════════════════════════════════════════════════════════
 
 @runtime_checkable
-class ToolExecutorProtocol(Protocol):
-    """Executes MCP tools based on context."""
+class QueryRewriterProtocol(Protocol):
+	"""Rewrites vague/follow-up queries into precise, context-aware queries."""
+	
+	async def rewrite(self, *, query: str, conversation_summary: str, recent_messages: List[BaseMessage],
+					  document_filenames: Optional[List[str]] = None, domain: str = "all") -> Any:
+		"""
+		Rewrite a query using conversation context.
+		
+		Returns a RewrittenQuery with the expanded query, detected intent,
+		key entities, and confidence score.
+		"""
+		...
 
-    async def run_tools_async(self, mcp_context: Any) -> Any:
-        """Execute tools and return results."""
-        ...
+
+@runtime_checkable
+class ToolExecutorProtocol(Protocol):
+	"""Executes MCP tools based on context."""
+	
+	async def run_tools_async(self, mcp_context: Any) -> Any:
+		"""Execute tools and return results."""
+		...
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -89,28 +98,46 @@ class ToolExecutorProtocol(Protocol):
 
 @runtime_checkable
 class MessageBuilderProtocol(Protocol):
-    """Builds system messages and assembles final prompt sequence."""
-
-    def build_system_prefix(self, mcp_context: Any) -> List[BaseMessage]:
-        """Build system prefix messages with instructions and context."""
-        ...
-
-    def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
-                       current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-                       tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
-        """Assemble final message sequence for LLM invocation."""
-        ...
+	"""Builds system messages and assembles final prompt sequence."""
+	
+	def build_system_prefix(self, mcp_context: Any) -> List[BaseMessage]:
+		"""Build system prefix messages with instructions and context."""
+		...
+	
+	def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
+					   current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
+					   tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
+		"""Assemble final message sequence for LLM invocation."""
+		...
 
 
 @runtime_checkable
 class PromptBuilderProtocol(Protocol):
-    """Builds prompts for LLM invocation."""
+	"""Builds prompts for LLM invocation."""
+	
+	async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
+						 selection_message: Optional[Any] = None, tool_result_messages: List[BaseMessage],
+						 summary_memory: str, ) -> List[BaseMessage]:
+		"""Build final prompt messages."""
+		...
 
-    async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
-                         selection_message: Optional[Any] = None, tool_result_messages: List[BaseMessage],
-                         summary_memory: str, ) -> List[BaseMessage]:
-        """Build final prompt messages."""
-        ...
+
+# ═══════════════════════════════════════════════════════════════════════════
+# KB USAGE TRACKING PROTOCOL
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class KBUsageTrackerProtocol(Protocol):
+	"""Tracks which KB entries were used in an AI query."""
+
+	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
+		"""
+		Record that the given KB entries were applied in a query.
+
+		Implementations should be fire-and-forget safe — failures must be
+		logged and swallowed, never propagated to the caller.
+		"""
+		...
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -119,29 +146,28 @@ class PromptBuilderProtocol(Protocol):
 
 @runtime_checkable
 class PersistenceCoordinatorProtocol(Protocol):
-    """Coordinates persistence of session and business data."""
-
-    async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
-                                 user_query: str, ai_response: str,
-                                 langchain_memory: Any, mcp_context: Any, session_context: Optional[Any] = None, ) -> \
-    Dict[str, Any]:
-        """Persist turn data to storage."""
-        ...
+	"""Coordinates persistence of session and business data."""
+	
+	async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
+								 user_query: str, ai_response: str, langchain_memory: Any, mcp_context: Any,
+								 session_context: Optional[Any] = None, ) -> Dict[str, Any]:
+		"""Persist turn data to storage."""
+		...
 
 
 @runtime_checkable
 class MemoryCompressionProtocol(Protocol):
-    """Compresses conversation history to fit token budgets."""
-
-    def compress_and_rollup(self, *, messages: List[BaseMessage], prior_summary: str, keep_recent: int,
-                            max_token_limit: int) -> Dict[str, Any]:
-        """
-        Compress older messages and generate updated summary.
-        
-        Returns:
-            Dict with keys: summary, retained_messages, compression_applied, rollup_applied
-        """
-        ...
+	"""Compresses conversation history to fit token budgets."""
+	
+	def compress_and_rollup(self, *, messages: List[BaseMessage], prior_summary: str, keep_recent: int,
+							max_token_limit: int) -> Dict[str, Any]:
+		"""
+		Compress older messages and generate updated summary.
+		
+		Returns:
+			Dict with keys: summary, retained_messages, compression_applied, rollup_applied
+		"""
+		...
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -150,28 +176,28 @@ class MemoryCompressionProtocol(Protocol):
 
 @runtime_checkable
 class TelemetryProtocol(Protocol):
-    """Telemetry and observability."""
-
-    def track_request(self, request: Any, trace_id: Optional[str] = None) -> Any:
-        """Track request lifecycle."""
-        ...
+	"""Telemetry and observability."""
+	
+	def track_request(self, request: Any, trace_id: Optional[str] = None) -> Any:
+		"""Track request lifecycle."""
+		...
 
 
 @runtime_checkable
 class TracerProtocol(Protocol):
-    """Tracing for tool execution and LLM calls."""
-
-    def start(self, name: str, **kwargs) -> Any:
-        """Start a trace span."""
-        ...
-
-    def update(self, **kwargs) -> None:
-        """Update current trace with data."""
-        ...
-
-    def flush(self) -> None:
-        """Flush trace data."""
-        ...
+	"""Tracing for tool execution and LLM calls."""
+	
+	def start(self, name: str, **kwargs) -> Any:
+		"""Start a trace span."""
+		...
+	
+	def update(self, **kwargs) -> None:
+		"""Update current trace with data."""
+		...
+	
+	def flush(self) -> None:
+		"""Flush trace data."""
+		...
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -180,8 +206,8 @@ class TracerProtocol(Protocol):
 
 @runtime_checkable
 class PostProcessorProtocol(Protocol):
-    """Post-processes tool result messages."""
-
-    def process_tool_messages(self, messages: List[BaseMessage]) -> List[BaseMessage]:
-        """Process and transform tool result messages."""
-        ...
+	"""Post-processes tool result messages."""
+	
+	def process_tool_messages(self, messages: List[BaseMessage]) -> List[BaseMessage]:
+		"""Process and transform tool result messages."""
+		...

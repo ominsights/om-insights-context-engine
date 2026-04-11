@@ -32,11 +32,11 @@ To extend further:
 from dependency_injector import containers, providers
 
 from context_engine.cache.cache_interceptor import CacheInterceptor
-from context_engine.cache.mcp_tool_cache import MCPToolCache
 # Caching (V2 tiered)
 from context_engine.cache.cache_stats import CacheStats
 from context_engine.cache.embedding_service import LocalEmbeddingService
 from context_engine.cache.exact_match_cache import ExactMatchCache
+from context_engine.cache.mcp_tool_cache import MCPToolCache
 from context_engine.cache.semantic_cache_v2 import SemanticCacheV2
 from context_engine.cache.tiered_cache import TieredCache
 from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
@@ -48,11 +48,16 @@ from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembl
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
+from context_engine.fusion.query_rewriter import QueryRewriter
 from context_engine.fusion.smart_context_manager import SmartContextManager
+from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
 # Context components
 from context_engine.memory.context_loader import ContextLoader
+from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.memory.parallel_context_loader import ParallelContextLoader
 from context_engine.memory.persistence_coordinator import PersistenceCoordinator
+from context_engine.phases.kb_refinement import KBRefinementPhase
+from context_engine.phases.kb_refinement.style_extractor import StyleExtractor
 from context_engine.phases.llm import DefaultLLMPhase
 from context_engine.phases.post_llm import DefaultPostLLMPhase
 # Phases
@@ -60,164 +65,176 @@ from context_engine.phases.pre_llm import DefaultPreLLMPhase
 # Service
 from context_engine.service.context_engine_service import ContextEngineService
 from shared_layer.logging import StructuredLogger
+from langchain_openai import ChatOpenAI
 
-logger = StructuredLogger.get_logger("context-engine")
+logger=StructuredLogger.get_logger("context-engine")
 
 
 def validate_container_configuration(container: containers.DeclarativeContainer) -> None:
-    """Validate full Context Engine configuration (core + MCP)."""
-    # First validate core infrastructure
-    validate_core_configuration(container)
-
-    # Then validate MCP-specific config
-    try:
-        mcp_servers = container.config.mcp.servers()
-        if not mcp_servers:
-            raise ConfigurationError("MCP servers configuration is required", details={"key": "mcp.servers"})
-    except ConfigurationError:
-        raise
-    except Exception as e:
-        raise ConfigurationError(f"Failed to validate MCP configuration: {str(e)}", details={"error": str(e)})
-
-    logger.info("Context Engine configuration validated successfully")
+	"""Validate full Context Engine configuration (core + MCP)."""
+	# First validate core infrastructure
+	validate_core_configuration(container)
+	
+	# Then validate MCP-specific config
+	try:
+		mcp_servers=container.config.mcp.servers()
+		if not mcp_servers:
+			raise ConfigurationError("MCP servers configuration is required", details={"key": "mcp.servers"})
+	except ConfigurationError:
+		raise
+	except Exception as e:
+		raise ConfigurationError(f"Failed to validate MCP configuration: {str(e)}", details={"error": str(e)})
+	
+	logger.info("Context Engine configuration validated successfully")
 
 
 class ContextEngineContainer(CoreInfraContainer):
-    """
-    Context Engine Feature Container.
-    
-    Extends CoreInfraContainer with Context Engine specific components.
-    Inherits all core infrastructure (config, stores, LLM, telemetry).
-    
-    Components added:
-    - MCP client and tool cache
-    - Semantic cache
-    - Context loader and persistence coordinator
-    - Prompt builder
-    - Phases (pre_llm, llm, post_llm)
-    - Context Engine service
-    - Cache interceptor
-    
-    Usage:
-        container = ContextEngineContainer()
-        validate_container_configuration(container)
-        service = container.context_engine_service()
-    """
-
-    wiring_config = containers.WiringConfiguration(modules=["context_engine.handler"])
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # MCP COMPONENTS
-    # ═══════════════════════════════════════════════════════════════════════════
-
-    mcp_tool_cache = providers.Singleton(MCPToolCache, redis_client=CoreInfraContainer.async_redis_client,
-                                         default_ttl=CoreInfraContainer.config.caching.tool_cache.default_ttl,
-                                         tool_ttl_config=CoreInfraContainer.config.caching.tool_cache.tool_specific_ttl, )
-
-    mcp = providers.Container(MCPClientContainer, config=CoreInfraContainer.config.mcp, tool_cache=mcp_tool_cache,
-                              shared_llm=CoreInfraContainer.llm, )
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # CACHING
-    # ═══════════════════════════════════════════════════════════════════════════
-
-    # V2 Tiered Cache Components
-    embedding_service = providers.Singleton(
-        LocalEmbeddingService,
-        model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model,
-    )
-
-    exact_match_cache = providers.Singleton(
-        ExactMatchCache,
-        redis_client=CoreInfraContainer.async_redis_client,
-        default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
-    )
-
-    semantic_cache_v2 = providers.Singleton(
-        SemanticCacheV2,
-        redis_client=CoreInfraContainer.async_redis_client,
-        embedding_service=embedding_service,
-        similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
-        default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
-        max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope,
-    )
-
-    cache_stats = providers.Singleton(
-        CacheStats,
-        redis_client=CoreInfraContainer.async_redis_client,
-    )
-
-    tiered_cache = providers.Singleton(
-        TieredCache,
-        exact_cache=exact_match_cache,
-        semantic_cache=semantic_cache_v2,
-        stats=cache_stats,
-        enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
-        tier2_enabled=CoreInfraContainer.config.caching.semantic_cache.tier2_enabled,
-    )
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # CONTEXT COMPONENTS
-    # ═══════════════════════════════════════════════════════════════════════════
-
-    prompt_composer = providers.Singleton(PromptComposer.from_yaml)
-
-    message_builder = providers.Singleton(DefaultMessageBuilder,
-                                          prompt_composer=prompt_composer)
-
-    smart_context_manager = providers.Singleton(SmartContextManager, reranker=None,
-        # Can inject a reranker implementation later
-        token_counter=None,  # Uses tiktoken by default
-        max_tokens=CoreInfraContainer.config.performance.max_context_tokens, )
-
-    prompt_builder = providers.Singleton(PromptBuilder, message_builder=message_builder,
-        context_manager=smart_context_manager, )
-
-    parallel_context_loader = providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
-                                                  timeout=2.0, )
-
-    context_loader = providers.Singleton(ContextLoader, store=CoreInfraContainer.session_memory_store,
-                                         language_model=CoreInfraContainer.llm,
-                                         max_token_limit=CoreInfraContainer.config.memory.max_token_limit,
-                                         summary_store=CoreInfraContainer.summary_store, )
-
-    persistence_coordinator = providers.Singleton(PersistenceCoordinator,
-                                                  session_memory_store=CoreInfraContainer.session_memory_store,
-                                                  summary_store=CoreInfraContainer.summary_store,
-                                                  language_model=CoreInfraContainer.llm,
-                                                  max_token_limit=CoreInfraContainer.config.memory.max_token_limit,
-                                                  rollup_every_n_turns=CoreInfraContainer.config.memory.rollup_every_n_turns,
-                                                  keep_last_messages=CoreInfraContainer.config.memory.keep_last_messages,
-                                                  compression_enabled=CoreInfraContainer.config.memory.compression_enabled,
-                                                  compression_threshold=CoreInfraContainer.config.memory.compression_threshold,
-                                                  compression_target=CoreInfraContainer.config.memory.compression_target,
-                                                  compression_keep_recent=CoreInfraContainer.config.memory.compression_keep_recent,
-                                                  max_summary_tokens=CoreInfraContainer.config.memory.max_summary_tokens, )
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # PHASES
-    # ═══════════════════════════════════════════════════════════════════════════
-
-    mcp_context_assembler = providers.Singleton(DefaultMCPContextAssembler)
-
-    pre_llm_phase = providers.Singleton(DefaultPreLLMPhase, context_loader=context_loader,
-                                        parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
-                                        tool_executor=mcp.mcp_client, prompt_builder=prompt_builder, )
-
-    llm_phase = providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
-                                    timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
-
-    post_llm_phase = providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
-                                         timeout_seconds=30, )
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # SERVICE
-    # ═══════════════════════════════════════════════════════════════════════════
-
-    context_engine_service = providers.Singleton(ContextEngineService, pre_llm_phase=pre_llm_phase, llm_phase=llm_phase,
-                                                 post_llm_phase=post_llm_phase,
-                                                 telemetry=CoreInfraContainer.telemetry_coordinator, )
-
-    cache_interceptor = providers.Singleton(CacheInterceptor, service=context_engine_service,
-                                            tiered_cache=tiered_cache,
-                                            enabled=CoreInfraContainer.config.caching.semantic_cache.enabled, )
+	"""
+	Context Engine Feature Container.
+	
+	Extends CoreInfraContainer with Context Engine specific components.
+	Inherits all core infrastructure (config, stores, LLM, telemetry).
+	
+	Components added:
+	- MCP client and tool cache
+	- Semantic cache
+	- Context loader and persistence coordinator
+	- Prompt builder
+	- Phases (pre_llm, llm, post_llm)
+	- Context Engine service
+	- Cache interceptor
+	
+	Usage:
+		container = ContextEngineContainer()
+		validate_container_configuration(container)
+		service = container.context_engine_service()
+	"""
+	
+	wiring_config=containers.WiringConfiguration(modules=["context_engine.handler"])
+	
+	# ═══════════════════════════════════════════════════════════════════════════
+	# MCP COMPONENTS
+	# ═══════════════════════════════════════════════════════════════════════════
+	
+	mcp_tool_cache=providers.Singleton(MCPToolCache, redis_client=CoreInfraContainer.async_redis_client,
+									   default_ttl=CoreInfraContainer.config.caching.tool_cache.default_ttl,
+									   tool_ttl_config=CoreInfraContainer.config.caching.tool_cache.tool_specific_ttl, )
+	
+	mcp=providers.Container(MCPClientContainer, config=CoreInfraContainer.config.mcp, tool_cache=mcp_tool_cache,
+							shared_llm=CoreInfraContainer.llm, )
+	
+	# ═══════════════════════════════════════════════════════════════════════════
+	# CACHING
+	# ═══════════════════════════════════════════════════════════════════════════
+	
+	# V2 Tiered Cache Components
+	embedding_service=providers.Singleton(LocalEmbeddingService,
+										  model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model, )
+	
+	exact_match_cache=providers.Singleton(ExactMatchCache, redis_client=CoreInfraContainer.async_redis_client,
+										  default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds, )
+	
+	semantic_cache_v2=providers.Singleton(SemanticCacheV2, redis_client=CoreInfraContainer.async_redis_client,
+										  embedding_service=embedding_service,
+										  similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
+										  default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
+										  max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope, )
+	
+	cache_stats=providers.Singleton(CacheStats, redis_client=CoreInfraContainer.async_redis_client, )
+	
+	tiered_cache=providers.Singleton(TieredCache, exact_cache=exact_match_cache, semantic_cache=semantic_cache_v2,
+									 stats=cache_stats,
+									 enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
+									 tier2_enabled=CoreInfraContainer.config.caching.semantic_cache.tier2_enabled, )
+	
+	# ═══════════════════════════════════════════════════════════════════════════
+	# CONTEXT COMPONENTS
+	# ═══════════════════════════════════════════════════════════════════════════
+	
+	prompt_composer=providers.Singleton(PromptComposer.from_yaml)
+	
+	message_builder=providers.Singleton(DefaultMessageBuilder, prompt_composer=prompt_composer)
+	
+	smart_context_manager=providers.Singleton(SmartContextManager, reranker=None,
+											  # Can inject a reranker implementation later
+											  token_counter=None,  # Uses tiktoken by default
+											  max_tokens=CoreInfraContainer.config.performance.max_context_tokens, )
+	
+	prompt_builder=providers.Singleton(PromptBuilder, message_builder=message_builder,
+									   context_manager=smart_context_manager, )
+	
+	# Query Rewriter — uses its own lightweight LLM (gpt-4o-mini) for fast rewrites.
+	# Separate from the main LLM so we can use a cheaper/faster model for expansion.
+	rewriter_llm=providers.Singleton(ChatOpenAI,
+									 model=CoreInfraContainer.config.query_rewriter.model,
+									 temperature=CoreInfraContainer.config.query_rewriter.temperature,
+									 api_key=CoreInfraContainer.config.llm.api_key, )
+	
+	query_rewriter=providers.Singleton(QueryRewriter, language_model=rewriter_llm,
+									   min_confidence=CoreInfraContainer.config.query_rewriter.min_confidence,
+									   max_history_messages=CoreInfraContainer.config.query_rewriter.max_history_messages,
+									   timeout_seconds=CoreInfraContainer.config.query_rewriter.timeout_seconds, )
+	
+	kb_context_loader=providers.Singleton(KBContextLoader,
+										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
+										  timeout=CoreInfraContainer.config.kb.resolve_timeout,
+										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget, )
+	
+	parallel_context_loader=providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
+												kb_loader=kb_context_loader, timeout=2.0, )
+	
+	context_loader=providers.Singleton(ContextLoader, store=CoreInfraContainer.session_memory_store,
+									   language_model=CoreInfraContainer.llm,
+									   max_token_limit=CoreInfraContainer.config.memory.max_token_limit,
+									   summary_store=CoreInfraContainer.summary_store, )
+	
+	persistence_coordinator=providers.Singleton(PersistenceCoordinator,
+												session_memory_store=CoreInfraContainer.session_memory_store,
+												summary_store=CoreInfraContainer.summary_store,
+												language_model=CoreInfraContainer.llm,
+												max_token_limit=CoreInfraContainer.config.memory.max_token_limit,
+												rollup_every_n_turns=CoreInfraContainer.config.memory.rollup_every_n_turns,
+												keep_last_messages=CoreInfraContainer.config.memory.keep_last_messages,
+												compression_enabled=CoreInfraContainer.config.memory.compression_enabled,
+												compression_threshold=CoreInfraContainer.config.memory.compression_threshold,
+												compression_target=CoreInfraContainer.config.memory.compression_target,
+												compression_keep_recent=CoreInfraContainer.config.memory.compression_keep_recent,
+												max_summary_tokens=CoreInfraContainer.config.memory.max_summary_tokens,
+												summary_update_every_n_turns=CoreInfraContainer.config.memory.summary_update_every_n_turns,
+												mongo_persist_every_n_turns=CoreInfraContainer.config.memory.mongo_persist_every_n_turns,
+												mongo_keep_messages=CoreInfraContainer.config.memory.mongo_keep_messages,
+												track_kb_in_summary=CoreInfraContainer.config.memory.track_kb_in_summary, )
+	
+	# ═══════════════════════════════════════════════════════════════════════════
+	# PHASES
+	# ═══════════════════════════════════════════════════════════════════════════
+	
+	mcp_context_assembler=providers.Singleton(DefaultMCPContextAssembler)
+	
+	pre_llm_phase=providers.Singleton(DefaultPreLLMPhase, context_loader=context_loader,
+									  parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
+									  tool_executor=mcp.mcp_client, prompt_builder=prompt_builder,
+									  query_rewriter=query_rewriter, )
+	
+	llm_phase=providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
+								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
+	
+	kb_refinement_phase=providers.Singleton(KBRefinementPhase, llm_model=CoreInfraContainer.llm,
+											timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
+	
+	style_extractor=providers.Singleton(StyleExtractor, llm_model=CoreInfraContainer.llm, )
+	
+	post_llm_phase=providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
+									   timeout_seconds=30, kb_context_loader=kb_context_loader, )
+	
+	# ═══════════════════════════════════════════════════════════════════════════
+	# SERVICE
+	# ═══════════════════════════════════════════════════════════════════════════
+	
+	context_engine_service=providers.Singleton(ContextEngineService, pre_llm_phase=pre_llm_phase, llm_phase=llm_phase,
+											   post_llm_phase=post_llm_phase,
+											   telemetry=CoreInfraContainer.telemetry_coordinator,
+											   kb_refinement_phase=kb_refinement_phase, )
+	
+	cache_interceptor=providers.Singleton(CacheInterceptor, service=context_engine_service, tiered_cache=tiered_cache,
+										  enabled=CoreInfraContainer.config.caching.semantic_cache.enabled, )
