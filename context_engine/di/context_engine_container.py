@@ -50,7 +50,6 @@ from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.query_rewriter import QueryRewriter
 from context_engine.fusion.smart_context_manager import SmartContextManager
-from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
 # Context components
 from context_engine.memory.context_loader import ContextLoader
 from context_engine.memory.kb_context_loader import KBContextLoader
@@ -65,9 +64,48 @@ from context_engine.phases.pre_llm import DefaultPreLLMPhase
 # Service
 from context_engine.service.context_engine_service import ContextEngineService
 from shared_layer.logging import StructuredLogger
-from langchain_openai import ChatOpenAI
 
 logger=StructuredLogger.get_logger("context-engine")
+
+
+def _get_config_value(config, path: str, default=None):
+	"""Resolve nested config values from either DI Configuration or plain dicts."""
+	if isinstance(config, dict):
+		value = config
+		for part in path.split("."):
+			if not isinstance(value, dict):
+				return default
+			value = value.get(part)
+			if value is None:
+				return default
+		return value
+
+	accessor = config
+	for part in path.split("."):
+		try:
+			accessor = getattr(accessor, part)
+		except Exception:
+			return default
+
+	try:
+		value = accessor()
+		return value if value is not None else default
+	except Exception:
+		return default
+
+
+def provide_query_rewriter(config, fast_llm):
+	"""Create the query rewriter using the fast decision-model role."""
+	min_confidence = float(_get_config_value(config, "query_rewriter.min_confidence", 0.6) or 0.6)
+	max_history_messages = int(_get_config_value(config, "query_rewriter.max_history_messages", 4) or 4)
+	timeout_seconds = float(_get_config_value(config, "query_rewriter.timeout_seconds", 10) or 10)
+
+	return QueryRewriter(
+		language_model=fast_llm,
+		min_confidence=min_confidence,
+		max_history_messages=max_history_messages,
+		timeout_seconds=timeout_seconds,
+	)
 
 
 def validate_container_configuration(container: containers.DeclarativeContainer) -> None:
@@ -119,9 +157,9 @@ class ContextEngineContainer(CoreInfraContainer):
 	mcp_tool_cache=providers.Singleton(MCPToolCache, redis_client=CoreInfraContainer.async_redis_client,
 									   default_ttl=CoreInfraContainer.config.caching.tool_cache.default_ttl,
 									   tool_ttl_config=CoreInfraContainer.config.caching.tool_cache.tool_specific_ttl, )
-	
+
 	mcp=providers.Container(MCPClientContainer, config=CoreInfraContainer.config.mcp, tool_cache=mcp_tool_cache,
-							shared_llm=CoreInfraContainer.llm, )
+							shared_llm=CoreInfraContainer.fast_llm, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# CACHING
@@ -163,17 +201,8 @@ class ContextEngineContainer(CoreInfraContainer):
 	prompt_builder=providers.Singleton(PromptBuilder, message_builder=message_builder,
 									   context_manager=smart_context_manager, )
 	
-	# Query Rewriter — uses its own lightweight LLM (gpt-4o-mini) for fast rewrites.
-	# Separate from the main LLM so we can use a cheaper/faster model for expansion.
-	rewriter_llm=providers.Singleton(ChatOpenAI,
-									 model=CoreInfraContainer.config.query_rewriter.model,
-									 temperature=CoreInfraContainer.config.query_rewriter.temperature,
-									 api_key=CoreInfraContainer.config.llm.api_key, )
-	
-	query_rewriter=providers.Singleton(QueryRewriter, language_model=rewriter_llm,
-									   min_confidence=CoreInfraContainer.config.query_rewriter.min_confidence,
-									   max_history_messages=CoreInfraContainer.config.query_rewriter.max_history_messages,
-									   timeout_seconds=CoreInfraContainer.config.query_rewriter.timeout_seconds, )
+	query_rewriter=providers.Singleton(provide_query_rewriter, config=CoreInfraContainer.config,
+									   fast_llm=CoreInfraContainer.fast_llm, )
 	
 	kb_context_loader=providers.Singleton(KBContextLoader,
 										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
@@ -191,7 +220,7 @@ class ContextEngineContainer(CoreInfraContainer):
 	persistence_coordinator=providers.Singleton(PersistenceCoordinator,
 												session_memory_store=CoreInfraContainer.session_memory_store,
 												summary_store=CoreInfraContainer.summary_store,
-												language_model=CoreInfraContainer.llm,
+												language_model=CoreInfraContainer.fast_llm,
 												max_token_limit=CoreInfraContainer.config.memory.max_token_limit,
 												rollup_every_n_turns=CoreInfraContainer.config.memory.rollup_every_n_turns,
 												keep_last_messages=CoreInfraContainer.config.memory.keep_last_messages,

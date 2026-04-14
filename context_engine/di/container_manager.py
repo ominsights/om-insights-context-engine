@@ -9,6 +9,7 @@ across all requests.
 from typing import Optional
 
 from context_engine.di.context_engine_container import ContextEngineContainer, validate_container_configuration
+from context_engine.di.core_infra_container import apply_runtime_overrides
 
 
 class ContainerManager:
@@ -44,11 +45,12 @@ class ContainerManager:
 		"""
 		if cls._instance is None:
 			cls._instance=ContextEngineContainer()
+			apply_runtime_overrides(cls._instance)
 			
 			# Validate configuration immediately after initialization (fail-fast)
 			validate_container_configuration(cls._instance)
-			
-			cls._initialized=True
+		
+		cls._initialized=True
 		return cls._instance
 	
 	@classmethod

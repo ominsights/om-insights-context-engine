@@ -166,8 +166,9 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			# Timeout prevents zombie threads if Redis/LLM hangs
 			session_result=await asyncio.wait_for(
 				asyncio.to_thread(self._persist_session_memory, langchain_memory, business_id, session_id, user_id,
-								  user_query, ai_response, session_context), timeout=20
-				# 20s for session persistence (includes potential LLM summarization)
+								  user_query, ai_response, session_context), timeout=30
+				# 30s for session persistence (includes potential LLM summarization)
+				# Summary generation alone can take 10-15s with gpt-4.1
 			)
 			
 			# Enrich the last AI message with turn metadata (tools used, documents referenced)

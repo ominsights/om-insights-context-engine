@@ -1,8 +1,11 @@
 # context_engine/api/routers/query.py
 """Query endpoints for Context Engine."""
 
-from fastapi import APIRouter, Request as FastAPIRequest
+import os
 
+from fastapi import APIRouter, Depends, Header, HTTPException, Request as FastAPIRequest
+
+from context_engine.config.cors import build_preflight_headers
 from context_engine.di.container_manager import ContainerManager
 from context_engine.handler import process_request
 from context_engine.models.mcp_response import MCPResponse
@@ -15,14 +18,31 @@ logger=StructuredLogger.get_logger("context-engine")
 
 router=APIRouter(tags=["query"])
 
+# ── Lightweight API key auth for public-facing endpoints ──────────────
+# CE_API_KEY env var must be set in production (injected via ECS task def).
+# In local dev, if unset, auth is skipped for convenience.
+_CE_API_KEY = os.environ.get("CE_API_KEY", "")
 
-@router.post("/v1/context-engine", response_model=MCPResponse)
+
+async def _verify_api_key(x_api_key: str = Header(default="", alias="X-API-Key")):
+	"""
+	Verify the caller provided a valid API key.
+
+	In production (CE_API_KEY is set): rejects requests without a matching key.
+	In local dev (CE_API_KEY is empty): allows all requests (no auth overhead).
+	"""
+	if _CE_API_KEY and x_api_key != _CE_API_KEY:
+		raise HTTPException(status_code=401, detail="Unauthorized — missing or invalid X-API-Key header")
+
+
+@router.post("/v1/context-engine", response_model=MCPResponse, dependencies=[Depends(_verify_api_key)])
 @api_handler(debug=False)
 async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	"""
 	Main query endpoint for Context Engine.
 
 	Flow: PRE-LLM → LLM → POST-LLM (background)
+	Requires X-API-Key header in production.
 	"""
 	trace_id=request.state.trace_id
 	logger.info(f"[{trace_id}] Incoming request received")
@@ -30,6 +50,23 @@ async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	response=await process_request(mcp_request, trace_id)
 	
 	return MCPResponse(success=True, data=response)
+
+
+@router.options("/v1/context-engine")
+async def context_engine_options(request: FastAPIRequest):
+	"""
+	Explicit OPTIONS handler for CORS preflight.
+
+	API Gateway HTTP API with CfnRoute-based integrations may not
+	reliably inject CORS headers on preflight responses routed through
+	VPC Link → ALB. This handler ensures the browser always gets a
+	valid preflight response directly from CE.
+	"""
+	from fastapi.responses import Response
+	return Response(
+		status_code=200,
+		headers=build_preflight_headers(request.headers.get("origin")),
+	)
 
 
 @router.delete("/v1/context-engine/cache/{business_id}")

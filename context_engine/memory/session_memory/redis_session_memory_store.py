@@ -5,8 +5,13 @@ This module provides RedisSessionMemoryStore for short-term session memory
 with sliding TTL. Uses StructuredLogger for consistent JSON logging with
 automatic trace_id correlation.
 
-Keys are structured as: {prefix}:sess:{biz}:{user}:{sid}:history|meta
-When user_id is None, uses "anon" as placeholder for backward compatibility.
+Keys use Redis hash tags to ensure all keys for a session land on the same
+cluster slot (required for pipeline operations in Redis Cluster / ElastiCache Serverless):
+  - {prefix}:sess:{{{biz}:{user}:{sid}}}:history
+  - {prefix}:sess:{{{biz}:{user}:{sid}}}:meta
+  - {prefix}:user_sessions:{biz}:{user}  (separate slot, no pipeline with above)
+
+When user_id is None, the hash tag omits the user segment for backward compatibility.
 """
 from __future__ import annotations
 
@@ -28,10 +33,10 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 	"""
 	Short-term session memory with sliding TTL.
 	
-	Keys per session (includes user_id for per-user isolation):
-	  - <prefix>:sess:{biz}:{user}:{sid}:history  (Redis LIST of JSON messages)
-	  - <prefix>:sess:{biz}:{user}:{sid}:meta     (Redis HASH with timestamps)
-	  - <prefix>:user_sessions:{biz}:{user}       (Redis SET of session_ids)
+	Keys per session use Redis hash tags for cluster slot co-location:
+	  - <prefix>:sess:{biz:user:sid}:history  (Redis LIST of JSON messages)
+	  - <prefix>:sess:{biz:user:sid}:meta     (Redis HASH with timestamps)
+	  - <prefix>:user_sessions:{biz}:{user}   (Redis SET — separate slot, no pipeline)
 	
 	Uses StructuredLogger for consistent JSON logging with trace_id correlation.
 	Includes graceful fallback to in-memory store when Redis is unavailable.
@@ -78,21 +83,30 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 		"""
 		return user_id if user_id else ""
 	
-	def _history_key(self, biz: str, sid: str, user_id: Optional[str] = None) -> str:
+	def _slot_tag(self, biz: str, sid: str, user_id: Optional[str] = None) -> str:
+		"""Build a Redis hash-tag so all keys for one session land on the same cluster slot.
+		
+		Redis Cluster hashes only the substring inside {…}, so wrapping the
+		session identity in braces guarantees that history, meta, and
+		user_sessions keys all resolve to the same slot — which is required
+		for pipeline / MULTI operations.
+		"""
 		user_part=self._user_key(user_id)
 		if user_part:
-			return f"{self.prefix}:sess:{biz}:{user_part}:{sid}:history"
-		# Backward compatible key (no user_id segment)
-		return f"{self.prefix}:sess:{biz}:{sid}:history"
+			return f"{{{biz}:{user_part}:{sid}}}"
+		return f"{{{biz}:{sid}}}"
+	
+	def _history_key(self, biz: str, sid: str, user_id: Optional[str] = None) -> str:
+		tag=self._slot_tag(biz, sid, user_id)
+		return f"{self.prefix}:sess:{tag}:history"
 	
 	def _meta_key(self, biz: str, sid: str, user_id: Optional[str] = None) -> str:
-		user_part=self._user_key(user_id)
-		if user_part:
-			return f"{self.prefix}:sess:{biz}:{user_part}:{sid}:meta"
-		# Backward compatible key (no user_id segment)
-		return f"{self.prefix}:sess:{biz}:{sid}:meta"
+		tag=self._slot_tag(biz, sid, user_id)
+		return f"{self.prefix}:sess:{tag}:meta"
 	
 	def _user_sessions_key(self, biz: str, user_id: str) -> str:
+		# NOTE: user_sessions spans multiple sessions so it can't share a slot
+		# with a specific session. Use individual commands (no pipeline) for this key.
 		return f"{self.prefix}:user_sessions:{biz}:{user_id}"
 	
 	def load_context(self, business_id: str, session_id: str, user_id: Optional[str] = None) -> Optional[
@@ -137,6 +151,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 			hk=self._history_key(context.business_id, context.session_id, context.user_id)
 			mk=self._meta_key(context.business_id, context.session_id, context.user_id)
 			
+			# Pipeline for same-slot keys (history + meta share hash tag)
 			pipe=self.r.pipeline()
 			pipe.delete(hk)
 			if context.history:
@@ -145,14 +160,13 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 			pipe.hset(mk, mapping={"last_access_ts": now, "created_ts": now})
 			pipe.expire(hk, self.ttl)
 			pipe.expire(mk, self.ttl)
+			pipe.execute()
 			
-			# Track user sessions for listing
+			# Track user sessions separately (different hash slot)
 			if context.user_id:
 				usk=self._user_sessions_key(context.business_id, context.user_id)
-				pipe.sadd(usk, context.session_id)
-				pipe.expire(usk, self.ttl * 7)  # Keep session list longer
-			
-			pipe.execute()
+				self.r.sadd(usk, context.session_id)
+				self.r.expire(usk, self.ttl * 7)  # Keep session list longer
 		except Exception as e:
 			logger.error(f"Error saving context: {e}", component="RedisSessionMemoryStore")
 			self._fallback_store.save_context(context)
@@ -215,6 +229,7 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 			hk=self._history_key(business_id, session_id, user_id)
 			mk=self._meta_key(business_id, session_id, user_id)
 			
+			# Pipeline for same-slot keys (history + meta share hash tag)
 			pipe=self.r.pipeline()
 			if msgs:
 				pipe.rpush(hk, *[self._serialize_msg(m) for m in msgs])
@@ -223,13 +238,13 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 			pipe.hset(mk, mapping={"last_access_ts": now})
 			pipe.expire(hk, self.ttl)
 			pipe.expire(mk, self.ttl)
+			pipe.execute()
 			
+			# Track user sessions separately (different hash slot)
 			if user_id:
 				usk=self._user_sessions_key(business_id, user_id)
-				pipe.sadd(usk, session_id)
-				pipe.expire(usk, self.ttl * 7)
-			
-			pipe.execute()
+				self.r.sadd(usk, session_id)
+				self.r.expire(usk, self.ttl * 7)
 		except Exception as e:
 			logger.error(f"Error appending messages: {e}", component="RedisSessionMemoryStore")
 			self._fallback_store.append_messages(business_id, session_id, msgs, user_id)

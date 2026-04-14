@@ -225,7 +225,8 @@ class SemanticCacheV2:
 			results=await self.redis.ft(self.INDEX_NAME).search(q)
 			if results.docs:
 				keys=[doc.id for doc in results.docs]
-				await self.redis.delete(*keys)
+				for key in keys:
+					await self.redis.delete(key)
 				logger.info(f"Invalidated {len(keys)} semantic cache entries for business {business_id}")
 				return len(keys)
 			return 0
@@ -248,7 +249,8 @@ class SemanticCacheV2:
 			async for key in self.redis.scan_iter(match=f"{self.PREFIX}*", count=500):
 				keys.append(key)
 			if keys:
-				await self.redis.delete(*keys)
+				for key in keys:
+					await self.redis.delete(key)
 			self._index_available=None
 			return True
 		except Exception as e:

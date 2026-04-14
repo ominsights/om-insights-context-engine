@@ -24,9 +24,9 @@ logger=StructuredLogger.get_logger("cache-interceptor")
 
 # Heuristic phrases indicating a tool failure / fallback response.
 # These should NOT be cached — they'd poison the cache with unhelpful answers.
-_FALLBACK_PHRASES=["please upload", "please ensure that the documents", "please provide", "i will need to review",
+_FALLBACK_PHRASES=("please upload", "please ensure that the documents", "please provide", "i will need to review",
 				   "could not find a relevant document", "unable to access",
-				   "i need to analyze the specific document", ]
+				   "i need to analyze the specific document", )
 
 
 class CacheInterceptor:

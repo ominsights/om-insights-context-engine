@@ -124,7 +124,9 @@ class ExactMatchCache:
 			async for key in self.redis.scan_iter(match=pattern, count=500):
 				keys.append(key)
 			if keys:
-				await self.redis.delete(*keys)
+				# Delete individually — keys may hash to different cluster slots
+				for key in keys:
+					await self.redis.delete(key)
 				logger.info(f"Invalidated {len(keys)} exact-match entries for business {business_id}")
 			return len(keys)
 		except Exception as e:
@@ -138,7 +140,8 @@ class ExactMatchCache:
 			async for key in self.redis.scan_iter(match=f"{self.PREFIX}:*", count=500):
 				keys.append(key)
 			if keys:
-				await self.redis.delete(*keys)
+				for key in keys:
+					await self.redis.delete(key)
 			return True
 		except Exception as e:
 			logger.warning(f"Exact cache clear failed: {e}")

@@ -23,7 +23,7 @@ class ConfigValidator(BaseConfigValidator):
 	Adds MCP server structure validation.
 	"""
 	
-	REQUIRED_KEYS=["mongo.uri", "mongo.db_name", "mongo.collection_name", "mcp.servers", "llm.model", "llm.api_key", ]
+	REQUIRED_KEYS=["mongo.uri", "mongo.db_name", "mongo.collection_name", "mcp.servers", "llm.model"]
 	
 	OPTIONAL_DEFAULTS={"session_memory.use_inmemory_store": True, "session_memory.ttl_seconds": 86400,
 					   "session_memory.max_messages": 50, "mcp.timeout": 600, "llm.temperature": 0.0,
@@ -68,6 +68,11 @@ class ConfigValidator(BaseConfigValidator):
 			config=super().validate_all(config, logger)
 		except ValueError as e:
 			raise ConfigurationError(str(e)) from e
+
+		llm_provider=((cls._get_nested_value(config, "llm.provider") or "openai")).lower()
+		llm_api_key=cls._get_nested_value(config, "llm.api_key")
+		if llm_provider=="openai" and (llm_api_key is None or (isinstance(llm_api_key, str) and not llm_api_key.strip())):
+			raise ConfigurationError("Missing required configuration key: llm.api_key", config_key="llm.api_key")
 		
 		# CE-specific: validate MCP server structure
 		cls.validate_mcp_servers(config)

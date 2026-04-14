@@ -38,11 +38,12 @@ Architecture:
 """
 
 import os
-from typing import Any
+from typing import Any, Dict
 
 from dependency_injector import containers, providers
-from langchain_openai import ChatOpenAI
 from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
+
+# Bedrock is imported lazily to avoid hard dep in dev environments
 
 from context_engine.config.validator import ConfigValidator
 from context_engine.exceptions.configuration import ConfigurationError
@@ -85,6 +86,81 @@ def provide_session_memory_store(core, config: dict):
 		return RedisSessionMemoryStore(redis_client, ttl_seconds=session_mem_cfg.get("ttl_seconds", 86400),
 									   max_messages=session_mem_cfg.get("max_messages", 50), )
 
+def _get_config_value(config, path: str, default=None):
+	"""Resolve nested config values from either DI Configuration or plain dicts."""
+	if isinstance(config, dict):
+		value = config
+		for part in path.split("."):
+			if not isinstance(value, dict):
+				return default
+			value = value.get(part)
+			if value is None:
+				return default
+		return value
+
+	accessor = config
+	for part in path.split("."):
+		try:
+			accessor = getattr(accessor, part)
+		except Exception:
+			return default
+
+	try:
+		value = accessor()
+		return value if value is not None else default
+	except Exception:
+		return default
+
+
+def _get_role_config_value(config, role: str, key: str, default=None):
+	"""Resolve `llm.roles.<role>.<key>` with fallback to legacy `llm.<key>`."""
+	role_path = f"llm.roles.{role}.{key}" if role else None
+	if role_path:
+		role_value = _get_config_value(config, role_path, None)
+		if role_value is not None and not (isinstance(role_value, str) and not role_value.strip()):
+			return role_value
+	return _get_config_value(config, f"llm.{key}", default)
+
+
+def _create_llm_from_config(config, role: str = "synthesis"):
+	"""Create an LLM instance for a named role.
+
+	Provider selection (via config.llm.roles.<role>.provider or config.llm.provider):
+	  - "openai" (default): TokenAwareChatOpenAI — works with GPT-5, gpt-4o, etc.
+	  - "bedrock": ChatBedrock from langchain_aws — uses AWS Bedrock runtime.
+	"""
+	provider = os.getenv("LLM_PROVIDER") or _get_role_config_value(config, role, "provider", "openai") or "openai"
+	provider = str(provider).lower().strip()
+
+	if provider == "bedrock":
+		try:
+			from langchain_aws import ChatBedrock
+		except ImportError:
+			raise ImportError(
+				"langchain_aws is required for Bedrock LLM provider. "
+				"Install via: pip install langchain-aws"
+			)
+		model_id = _get_role_config_value(config, role, "bedrock_model_id", "anthropic.claude-3-sonnet-20240229-v1:0")
+		region = _get_role_config_value(config, role, "bedrock_region") or os.getenv("AWS_REGION", "ap-south-1")
+		temperature = float(_get_role_config_value(config, role, "temperature", 0.1) or 0.1)
+		logger.info("Using ChatBedrock LLM", role=role, model_id=model_id, region=region)
+		return ChatBedrock(
+			model_id=model_id,
+			region_name=region,
+			model_kwargs={"temperature": temperature},
+		)
+	else:
+		# Default: OpenAI via TokenAwareChatOpenAI
+		model = os.getenv("CONTEXT_ENGINE_MODEL") or _get_role_config_value(config, role, "model", "gpt-4.1")
+		temperature = float(_get_role_config_value(config, role, "temperature", 0.1) or 0.1)
+		api_key = _get_config_value(config, "llm.api_key", "") or os.getenv("OPENAI_API_KEY", "")
+		logger.info("Using TokenAwareChatOpenAI LLM", role=role, model=model)
+		return TokenAwareChatOpenAI(
+			model=model,
+			temperature=temperature,
+			api_key=api_key,
+		)
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # UTILITY FUNCTIONS
@@ -105,6 +181,40 @@ def get_config_value(container: containers.DeclarativeContainer, key_path: str, 
 		return default
 
 
+def load_runtime_overrides() -> Dict[str, Any]:
+	"""Overlay checked-in YAML with runtime environment values."""
+	overrides: Dict[str, Any]={}
+	if os.getenv("OPENAI_API_KEY"):
+		overrides.setdefault("llm", {})["api_key"]=os.getenv("OPENAI_API_KEY")
+	if os.getenv("CONTEXT_ENGINE_MODEL"):
+		overrides.setdefault("llm", {})["model"]=os.getenv("CONTEXT_ENGINE_MODEL")
+	if os.getenv("FAST_LLM_MODEL"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("fast", {})["model"]=os.getenv("FAST_LLM_MODEL")
+	if os.getenv("LLM_PROVIDER"):
+		overrides.setdefault("llm", {})["provider"]=os.getenv("LLM_PROVIDER")
+	if os.getenv("FAST_LLM_PROVIDER"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("fast", {})["provider"]=os.getenv("FAST_LLM_PROVIDER")
+	if os.getenv("BEDROCK_MODEL_ID"):
+		overrides.setdefault("llm", {})["bedrock_model_id"]=os.getenv("BEDROCK_MODEL_ID")
+	if os.getenv("FAST_BEDROCK_MODEL_ID"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("fast", {})["bedrock_model_id"]=os.getenv("FAST_BEDROCK_MODEL_ID")
+	if os.getenv("BEDROCK_REGION"):
+		overrides.setdefault("llm", {})["bedrock_region"]=os.getenv("BEDROCK_REGION")
+	if os.getenv("FAST_BEDROCK_REGION"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("fast", {})["bedrock_region"]=os.getenv("FAST_BEDROCK_REGION")
+	if os.getenv("MONGODB_URI"):
+		overrides.setdefault("mongo", {})["uri"]=os.getenv("MONGODB_URI")
+	if os.getenv("MONGODB_DATABASE"):
+		overrides.setdefault("mongo", {})["db_name"]=os.getenv("MONGODB_DATABASE")
+	if os.getenv("BUSINESS_SERVICE_URL"):
+		overrides.setdefault("kb", {})["business_service_url"]=os.getenv("BUSINESS_SERVICE_URL")
+	if os.getenv("MCP_SERVER_URL"):
+		mcp_url=os.getenv("MCP_SERVER_URL")
+		overrides["mcp_server_url"]=mcp_url
+		overrides.setdefault("mcp", {}).setdefault("servers", {}).setdefault("default", {})["url"]=mcp_url
+	return overrides
+
+
 def validate_core_configuration(container: containers.DeclarativeContainer) -> None:
 	"""
 	Validate core infrastructure configuration.
@@ -115,18 +225,27 @@ def validate_core_configuration(container: containers.DeclarativeContainer) -> N
 	config_dict={}
 	
 	try:
+		llm_config = container.config.llm()
 		config_dict={'mongo': {'uri': container.config.mongo.uri(), 'db_name': container.config.mongo.db_name(),
 							   'collection_name': container.config.mongo.collection_name(), },
-					 'llm': {'model': container.config.llm.model(), 'temperature': container.config.llm.temperature(),
-							 'api_key': container.config.llm.api_key(), },
+					 'llm': llm_config,
 					 'session_memory': {'use_inmemory_store': container.config.session_memory.use_inmemory_store(),
 										'ttl_seconds': container.config.session_memory.get('ttl_seconds', 86400),
 										'max_messages': container.config.session_memory.get('max_messages', 50), }}
 	except Exception as e:
 		raise ConfigurationError(f"Failed to extract configuration for validation: {str(e)}", details={"error": str(e)})
-	
+
 	# Validate only core required keys (not mcp.servers)
-	core_required_keys=["mongo.uri", "mongo.db_name", "mongo.collection_name", "llm.model", "llm.api_key", ]
+	core_required_keys=["mongo.uri", "mongo.db_name", "mongo.collection_name", "llm.model"]
+	llm_provider=(config_dict.get("llm", {}).get("provider") or "openai").lower()
+	if llm_provider=="openai":
+		core_required_keys.append("llm.api_key")
+	fast_provider = (
+		config_dict.get("llm", {}).get("roles", {}).get("fast", {}).get("provider")
+		or llm_provider
+	).lower()
+	if fast_provider == "openai" and "llm.api_key" not in core_required_keys:
+		core_required_keys.append("llm.api_key")
 	
 	missing_keys=[]
 	for key_path in core_required_keys:
@@ -186,13 +305,8 @@ class CoreInfraContainer(containers.DeclarativeContainer):
 	# DATA STORES
 	# ───────────────────────────────────────────────────────────────────────
 	
-	# MongoDB Adapter
 	mongo_adapter=providers.Singleton(MongoDBAdapter, mongo_uri=config.mongo.uri, db_name=config.mongo.db_name, )
-	
-	# Session Memory Store (Redis or InMemory)
 	session_memory_store=providers.Singleton(provide_session_memory_store, core=core, config=config, )
-	
-	# Business Summaries Store
 	summary_store=providers.Singleton(BusinessSummaryStore, repository=mongo_adapter,
 									  collection_name=config.mongo.collection_name, )
 	
@@ -206,14 +320,21 @@ class CoreInfraContainer(containers.DeclarativeContainer):
 	# LANGUAGE MODEL (Shared)
 	# ───────────────────────────────────────────────────────────────────────
 	
-	# TokenAwareChatOpenAI wraps ChatOpenAI with a working get_num_tokens_from_messages()
-	# implementation. Required for LangChain's ConversationSummaryBufferMemory to work
-	# with gpt-4.1 and other newer models that use cl100k_base encoding.
-	llm=providers.Singleton(TokenAwareChatOpenAI, model=config.llm.model, temperature=config.llm.temperature,
-							api_key=config.llm.api_key)
+	# Named LLM roles:
+	# - `llm`: synthesis/final answer generation
+	# - `fast_llm`: tool selection and other quick decision paths
+	llm=providers.Singleton(_create_llm_from_config, config=config, role="synthesis")
+	fast_llm=providers.Singleton(_create_llm_from_config, config=config, role="fast")
 	
 	# ───────────────────────────────────────────────────────────────────────
 	# OBSERVABILITY
 	# ───────────────────────────────────────────────────────────────────────
 	
 	telemetry_coordinator=providers.Singleton(TelemetryCoordinator, min_log_level=config.observability.min_log_level, )
+
+
+def apply_runtime_overrides(container: containers.DeclarativeContainer) -> None:
+	"""Apply runtime env overrides after the container is instantiated."""
+	overrides=load_runtime_overrides()
+	if overrides:
+		container.config.from_dict(overrides)
