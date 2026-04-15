@@ -5,26 +5,38 @@
 # Legacy MCP server URL (deprecated, use mcp.servers instead)
 mcp_server_url: "http://127.0.0.1:8001/sse"
 
-# LLM Configuration (shared across all components)
-# This is the single source of truth for LLM settings
+# LLM Configuration
+# `llm.*` remains the synthesis/default role for backward compatibility.
+# `llm.roles.fast.*` is used for tool selection and quick decision paths.
 llm:
   # Primary model for response generation, KB refinement, and memory compression.
-  # gpt-4.1 delivers significantly better reasoning, document analysis, and
-  # instruction following compared to gpt-4o-mini. The quality difference is
-  # most visible on multi-document analysis, nuanced follow-ups, and citation accuracy.
-  # Cost: ~$0.15/request (vs $0.03 with mini). Worth it for professional-grade output.
-  model: "gpt-4.1"
+  model: "gpt-5"
   # Slight temperature for richer analysis. 0.0 is deterministic but conservative —
   # the model picks the safest token every time, which can miss connections between
   # document sections. 0.1 adds just enough exploration for better synthesis.
-  # Tool selection stays at 0 (deterministic routing is what we want there).
   temperature: 0.1
   # Timeout for LLM invocation in seconds.
   # gpt-4.1 with 48K context needs more headroom than mini.
   # 120s covers worst-case document-heavy queries without premature timeouts.
   timeout_seconds: 120
-  # OpenAI API key (required)
-  api_key: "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"
+  # OpenAI API key (required for openai provider)
+  api_key: ""
+  # LLM Provider: "openai" (default for dev) or "bedrock" (for prod)
+  # Override via LLM_PROVIDER env var.
+  provider: "openai"
+  # Bedrock model ID (used when provider=bedrock)
+  # Override via BEDROCK_MODEL_ID env var.
+  bedrock_model_id: "anthropic.claude-3-sonnet-20240229-v1:0"
+  # Bedrock region (used when provider=bedrock)
+  # Override via BEDROCK_REGION env var.
+  bedrock_region: "ap-south-1"
+  roles:
+    fast:
+      # Fast/cheap model for tool selection, retrieval recovery, and query rewriting.
+      # Override via FAST_LLM_MODEL / FAST_LLM_PROVIDER for runtime changes.
+      provider: "openai"
+      model: "gpt-4o"
+      temperature: 0.0
 
 # Session Memory Configuration
 session_memory:
@@ -129,7 +141,7 @@ kb:
 # MongoDB Configuration (required)
 mongo:
   # MongoDB connection URI (required)
-  uri: "mongodb+srv://ominsights1:xIbYfjmt4lvQebmP@ominsightscluster1.x9cy7ib.mongodb.net/"
+  uri: ""
   # Database name (required)
   db_name: "context-engine"
   # Collection name for long-term summaries (required)
@@ -168,9 +180,7 @@ mcp:
 # using conversation history. The rewritten query flows through the entire
 # pipeline: tool selection, tool execution, and the main LLM prompt.
 query_rewriter:
-  # Model for rewriting — gpt-4o-mini is fast and cheap for this task.
-  # Rewriting is a simple expansion, not deep analysis.
-  model: "gpt-4o-mini"
+  # Uses the fast LLM role from `llm.roles.fast` for model/provider selection.
   # Temperature 0 for deterministic rewrites
   temperature: 0
   # Timeout in seconds — rewriting should be fast

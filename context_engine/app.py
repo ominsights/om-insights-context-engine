@@ -9,6 +9,14 @@ from fastapi import FastAPI, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
 
 from context_engine.api.routers import query_router, health_router
+from context_engine.config.cors import (
+	ALLOW_CREDENTIALS,
+	ALLOWED_HEADERS,
+	ALLOWED_METHODS,
+	ALLOWED_ORIGINS,
+	EXPOSE_HEADERS,
+	MAX_AGE_SECONDS,
+)
 from context_engine.di.container_manager import ContainerManager
 from context_engine.exceptions import register_context_engine_errors
 from shared_layer.exceptions import register_exception_handlers
@@ -104,8 +112,15 @@ async def shutdown_event():
 
 
 # CORS
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"],
-				   allow_headers=["*"], )
+app.add_middleware(
+	CORSMiddleware,
+	allow_origins=ALLOWED_ORIGINS,
+	allow_credentials=ALLOW_CREDENTIALS,
+	allow_methods=ALLOWED_METHODS,
+	allow_headers=ALLOWED_HEADERS,
+	expose_headers=EXPOSE_HEADERS,
+	max_age=MAX_AGE_SECONDS,
+)
 
 
 @app.middleware("http")
@@ -123,7 +138,7 @@ app.add_middleware(LoggingMiddleware, service="context-engine")
 # Dev request/response logging (local only — logs full bodies)
 import os as _os
 
-if _os.getenv("ENVIRONMENT", "local")!="production":
+if _os.getenv("ENVIRONMENT", "local").lower() not in {"prod", "production"}:
 	app.add_middleware(DevLoggingMiddleware, service_name="context-engine")
 
 # Include routers

@@ -27,7 +27,7 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("context-engine.kb-loader")
 
 # Default Business Service base URL (overridden via config)
-_DEFAULT_BUSINESS_SERVICE_URL="http://localhost:8000"
+_DEFAULT_BUSINESS_SERVICE_URL="http://localhost:8005"
 
 
 class KBContextLoader(KBUsageTrackerProtocol):

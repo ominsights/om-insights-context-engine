@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Dict, Any, Tuple, Callable
 
 import tiktoken
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage, ToolMessage
 
 from shared_layer.logging import StructuredLogger
 
@@ -502,7 +502,19 @@ class SmartContextManager:
 		if isinstance(original, HumanMessage):
 			return HumanMessage(content=content)
 		elif isinstance(original, AIMessage):
-			return AIMessage(content=content)
+			return AIMessage(
+				content=content,
+				additional_kwargs=getattr(original, "additional_kwargs", {}) or {},
+				response_metadata=getattr(original, "response_metadata", {}) or {},
+				tool_calls=getattr(original, "tool_calls", []) or [],
+				invalid_tool_calls=getattr(original, "invalid_tool_calls", []) or [],
+			)
+		elif isinstance(original, ToolMessage):
+			return ToolMessage(
+				content=content,
+				tool_call_id=getattr(original, "tool_call_id", ""),
+				name=getattr(original, "name", None),
+			)
 		elif isinstance(original, SystemMessage):
 			return SystemMessage(content=content)
 		else:

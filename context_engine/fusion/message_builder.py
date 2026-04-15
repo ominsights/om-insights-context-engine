@@ -111,16 +111,26 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 		area so it never breaks the AIMessage → ToolMessage adjacency rule.
 		"""
 		messages: list[BaseMessage]=[]
-		messages+=system_prefix
+		system_parts: list[str]=[]
+		for msg in system_prefix:
+			if isinstance(msg, SystemMessage) and msg.content:
+				system_parts.append(str(msg.content))
+			else:
+				messages.append(msg)
 		
 		if summary_memory:
-			messages.append(SystemMessage(content=f"Conversation Summary: {summary_memory}"))
+			system_parts.append(f"Conversation Summary: {summary_memory}")
 		
-		# Layer 7: tool result frame goes in system area, NOT between AI+Tool messages
+		# Keep a single leading SystemMessage for Bedrock/provider compatibility.
+		# Tool-result framing still belongs in the system preamble, but should not
+		# become a second SystemMessage later in the list.
 		if tool_result_messages:
 			frame=self._composer.get_tool_result_frame()
 			if frame:
-				messages.append(SystemMessage(content=frame))
+				system_parts.append(frame)
+		
+		if system_parts:
+			messages.insert(0, SystemMessage(content="\n\n".join(system_parts)))
 		
 		messages+=chat_history
 		messages.append(current_user_turn)
@@ -129,23 +139,7 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 		# If SmartContextManager dropped some ToolMessages, only keep
 		# tool_calls that still have a matching ToolMessage response.
 		if tool_result_messages:
-			if not tool_selection_message:
-				# active_tools path: frontend specified tools, so no LLM selection
-				# happened and selection_message is None. Synthesize an AIMessage
-				# with matching tool_calls so the OpenAI contract is satisfied.
-				tool_selection_message=AIMessage(content="", tool_calls=[
-					{"name": getattr(msg, "name", "tool"), "args": {}, "id": getattr(msg, "tool_call_id", ""), } for msg
-					in tool_result_messages], )
-			
-			result_ids={getattr(msg, "tool_call_id", None) for msg in tool_result_messages}
-			tool_calls=getattr(tool_selection_message, "tool_calls", None)
-			if tool_calls:
-				matched=[tc for tc in tool_calls if tc.get("id") in result_ids]
-				if len(matched) < len(tool_calls):
-					# Rebuild AIMessage with only the matched tool_calls
-					tool_selection_message=tool_selection_message.copy()
-					tool_selection_message.tool_calls=matched
-			
+			tool_selection_message=self._normalize_tool_selection_message(tool_selection_message, tool_result_messages)
 			messages.append(tool_selection_message)
 			messages+=tool_result_messages
 		elif tool_selection_message and not tool_result_messages:
@@ -154,3 +148,31 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 			pass
 		
 		return messages
+
+	def _normalize_tool_selection_message(self, tool_selection_message: Optional[BaseMessage],
+										  tool_result_messages: List[BaseMessage]) -> AIMessage:
+		"""Guarantee an AIMessage with tool_calls matching the returned ToolMessages."""
+		matched_tool_calls=[]
+		if tool_selection_message:
+			existing_tool_calls=getattr(tool_selection_message, "tool_calls", None) or []
+			result_ids={getattr(msg, "tool_call_id", None) for msg in tool_result_messages}
+			matched_tool_calls=[tc for tc in existing_tool_calls if tc.get("id") in result_ids]
+		
+		# OpenAI requires every ToolMessage to directly follow an assistant message
+		# that declares the exact tool_call ids. Rebuild that frame from the actual
+		# tool results whenever the original selection message is missing or mismatched.
+		if len(matched_tool_calls) != len(tool_result_messages):
+			matched_tool_calls=[
+				{
+					"name": getattr(msg, "name", "tool"),
+					"args": {},
+					"id": getattr(msg, "tool_call_id", ""),
+				}
+				for msg in tool_result_messages
+			]
+		
+		content=""
+		if isinstance(tool_selection_message, AIMessage):
+			content=str(tool_selection_message.content or "")
+		
+		return AIMessage(content=content, tool_calls=matched_tool_calls)

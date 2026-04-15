@@ -38,10 +38,9 @@ class CacheStats:
 			business_id: Business that triggered the hit
 		"""
 		try:
-			pipe=self.redis.pipeline()
-			pipe.hincrby(self.GLOBAL_KEY, f"{tier}_hits", 1)
-			pipe.hincrby(f"{self.SCOPE_PREFIX}:{business_id}", f"{tier}_hits", 1)
-			await pipe.execute()
+			# Separate commands — keys hash to different cluster slots
+			await self.redis.hincrby(self.GLOBAL_KEY, f"{tier}_hits", 1)
+			await self.redis.hincrby(f"{self.SCOPE_PREFIX}:{business_id}", f"{tier}_hits", 1)
 		except Exception as e:
 			# Stats are best-effort — never block the request
 			logger.warning(f"Failed to record cache hit: {e}")
@@ -54,10 +53,9 @@ class CacheStats:
 			business_id: Business that triggered the miss
 		"""
 		try:
-			pipe=self.redis.pipeline()
-			pipe.hincrby(self.GLOBAL_KEY, "misses", 1)
-			pipe.hincrby(f"{self.SCOPE_PREFIX}:{business_id}", "misses", 1)
-			await pipe.execute()
+			# Separate commands — keys hash to different cluster slots
+			await self.redis.hincrby(self.GLOBAL_KEY, "misses", 1)
+			await self.redis.hincrby(f"{self.SCOPE_PREFIX}:{business_id}", "misses", 1)
 		except Exception as e:
 			logger.warning(f"Failed to record cache miss: {e}")
 	
@@ -124,7 +122,8 @@ class CacheStats:
 			async for key in self.redis.scan_iter(match=f"{self.SCOPE_PREFIX}:*", count=500):
 				keys.append(key)
 			if keys:
-				await self.redis.delete(*keys)
+				for key in keys:
+					await self.redis.delete(key)
 			return True
 		except Exception as e:
 			logger.warning(f"Failed to reset cache stats: {e}")

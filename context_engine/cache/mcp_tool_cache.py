@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 from redis.asyncio import Redis as AsyncRedis
@@ -42,14 +42,10 @@ class MCPToolCache(BaseCache):
 		self.cache_prefix="tool_cache"
 		self.stats_key=f"{self.cache_prefix}:stats"
 		
-		# Statistics tracking
-		self.hits=0
-		self.misses=0
-		
 		# In-memory fallback storage
 		self._fallback_cache: OrderedDict[str, tuple[ToolCacheEntry, float]]=OrderedDict()
 		self._redis_available=True
-		self._last_health_check=datetime.utcnow()
+		self._last_health_check=datetime.now(timezone.utc)
 		self._health_check_interval=60  # Check every 60 seconds
 		self._max_fallback_entries=1000  # Limit fallback cache size
 	
@@ -101,7 +97,7 @@ class MCPToolCache(BaseCache):
 			True if Redis is available, False otherwise
 		"""
 		# Only check periodically to avoid overhead
-		now=datetime.utcnow()
+		now=datetime.now(timezone.utc)
 		if (now - self._last_health_check).total_seconds() < self._health_check_interval:
 			return self._redis_available
 		
@@ -136,7 +132,7 @@ class MCPToolCache(BaseCache):
 		entry, expiry=self._fallback_cache[cache_key]
 		
 		# Check if expired
-		if datetime.utcnow().timestamp() > expiry:
+		if datetime.now(timezone.utc).timestamp() > expiry:
 			del self._fallback_cache[cache_key]
 			return None
 		
@@ -168,11 +164,11 @@ class MCPToolCache(BaseCache):
 				self._fallback_cache.popitem(last=False)
 			
 			# Create cache entry
-			entry=ToolCacheEntry(tool_name=tool_name, tool_args=tool_args, result=result, timestamp=datetime.utcnow(),
+			entry=ToolCacheEntry(tool_name=tool_name, tool_args=tool_args, result=result, timestamp=datetime.now(timezone.utc),
 								 ttl=ttl, hit_count=0)
 			
 			# Compute expiry time
-			expiry=datetime.utcnow().timestamp() + ttl
+			expiry=datetime.now(timezone.utc).timestamp() + ttl
 			
 			# Store in fallback cache
 			self._fallback_cache[cache_key]=(entry, expiry)
@@ -182,6 +178,20 @@ class MCPToolCache(BaseCache):
 			logger.error(f"Error storing in fallback tool cache: {e}")
 			return False
 	
+	async def _record_hit(self) -> None:
+		"""Record a cache hit atomically in Redis."""
+		try:
+			await self.redis_client.hincrby(self.stats_key, "hits", 1)
+		except Exception:
+			pass  # Stats are best-effort
+
+	async def _record_miss(self) -> None:
+		"""Record a cache miss atomically in Redis."""
+		try:
+			await self.redis_client.hincrby(self.stats_key, "misses", 1)
+		except Exception:
+			pass  # Stats are best-effort
+
 	async def get_tool_result(self, tool_name: str, tool_args: Dict[str, Any], business_id: Optional[str] = None) -> \
 			Optional[Any]:
 		"""
@@ -205,11 +215,11 @@ class MCPToolCache(BaseCache):
 				# Use in-memory fallback
 				result=self._fallback_get_tool_result(cache_key)
 				if result is not None:
-					self.hits+=1
+					await self._record_hit()
 					logger.info(f"Fallback tool cache hit for {tool_name}", extra={"business_id": business_id})
 					return result
 				else:
-					self.misses+=1
+					await self._record_miss()
 					return None
 			
 			data=await self.redis_client.get(cache_key)
@@ -224,7 +234,7 @@ class MCPToolCache(BaseCache):
 				await self.redis_client.setex(cache_key, ttl, json.dumps(entry.model_dump(), default=str))
 				
 				# Update stats
-				self.hits+=1
+				await self._record_hit()
 				await self._update_stats()
 				
 				logger.info(f"Tool cache hit for {tool_name} (hit_count: {entry.hit_count})",
@@ -233,13 +243,13 @@ class MCPToolCache(BaseCache):
 				return entry.result
 			
 			# Cache miss
-			self.misses+=1
+			await self._record_miss()
 			await self._update_stats()
 			return None
 		
 		except Exception as e:
 			logger.error(f"Error getting tool cache for {tool_name}: {e}", extra={"business_id": business_id})
-			self.misses+=1
+			await self._record_miss()
 			
 			# Try fallback on error
 			try:
@@ -248,7 +258,7 @@ class MCPToolCache(BaseCache):
 				if result is not None:
 					logger.info(f"Fallback tool cache hit after Redis error for {tool_name}",
 								extra={"business_id": business_id})
-					self.hits+=1
+					await self._record_hit()
 					return result
 			except Exception as fallback_error:
 				logger.error(f"Fallback tool cache also failed: {fallback_error}")
@@ -289,7 +299,7 @@ class MCPToolCache(BaseCache):
 				return success
 			
 			# Create cache entry
-			entry=ToolCacheEntry(tool_name=tool_name, tool_args=tool_args, result=result, timestamp=datetime.utcnow(),
+			entry=ToolCacheEntry(tool_name=tool_name, tool_args=tool_args, result=result, timestamp=datetime.now(timezone.utc),
 								 ttl=ttl, hit_count=0)
 			
 			# Store in Redis
@@ -404,12 +414,11 @@ class MCPToolCache(BaseCache):
 				keys.append(key)
 			
 			if keys:
-				await self.redis_client.delete(*keys)
+				for key in keys:
+					await self.redis_client.delete(key)
 			
 			await self.redis_client.delete(self.stats_key)
 			
-			self.hits=0
-			self.misses=0
 			logger.info("Cleared tool cache")
 			return True
 		except Exception as e:
@@ -418,7 +427,7 @@ class MCPToolCache(BaseCache):
 	
 	async def get_stats(self) -> Dict[str, Any]:
 		"""
-		Get cache statistics.
+		Get cache statistics from Redis (distributed, accurate across all instances).
 		
 		Returns:
 			Dictionary containing cache statistics
@@ -430,20 +439,19 @@ class MCPToolCache(BaseCache):
 			async for _ in self.redis_client.scan_iter(match=pattern):
 				count+=1
 			
-			total=self.hits + self.misses
-			hit_rate=self.hits / total if total > 0 else 0.0
+			# Read distributed counters from Redis
+			raw=await self.redis_client.hgetall(self.stats_key)
+			hits=int(raw.get("hits", 0)) if raw else 0
+			misses=int(raw.get("misses", 0)) if raw else 0
+			total=hits + misses
+			hit_rate=hits / total if total > 0 else 0.0
 			
-			return {"tool_cache_hits": self.hits, "tool_cache_misses": self.misses, "hit_rate": hit_rate,
-					"current_size": count, "timestamp": datetime.utcnow().isoformat()}
+			return {"tool_cache_hits": hits, "tool_cache_misses": misses, "hit_rate": hit_rate,
+					"current_size": count, "timestamp": datetime.now(timezone.utc).isoformat()}
 		except Exception as e:
 			logger.error(f"Error getting tool cache stats: {e}")
 			return {}
 	
 	async def _update_stats(self) -> None:
-		"""Update statistics in Redis."""
-		try:
-			stats=await self.get_stats()
-			await self.redis_client.setex(self.stats_key, 86400,  # 24 hours
-										  json.dumps(stats, default=str))
-		except Exception as e:
-			logger.error(f"Error updating tool cache stats: {e}")
+		"""No-op — stats are now tracked atomically via HINCRBY on each hit/miss."""
+		pass

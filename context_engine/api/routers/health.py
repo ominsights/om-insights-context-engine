@@ -1,8 +1,6 @@
 # context_engine/api/routers/health.py
 """Health and version endpoints."""
 
-import os
-
 from fastapi import APIRouter
 
 from shared_layer.logging import StructuredLogger
@@ -10,6 +8,12 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("context-engine")
 
 router=APIRouter(tags=["health"])
+
+
+@router.get("/ping")
+def ping():
+	"""Shallow health check for ALB/ECS probing. Returns 200 without checking dependencies."""
+	return {"status": "ok"}
 
 
 @router.get("/health")
@@ -29,13 +33,13 @@ def health_check():
 		checks["mongodb"]=f"error: {str(e)[:100]}"
 		logger.error("Health check: MongoDB failed", error=str(e))
 	
-	# Check Redis
+	# Check Redis — use container's pooled client, not a new connection
 	try:
-		redis_url=os.getenv("REDIS_URL", "")
-		if redis_url:
-			import redis
-			r=redis.from_url(redis_url, socket_connect_timeout=3, socket_timeout=3)
-			r.ping()
+		from context_engine.di.container_manager import ContainerManager
+		container=ContainerManager.get_container()
+		redis_client=container.core.aws_clients().redis_client
+		if redis_client:
+			redis_client.ping()
 			checks["redis"]="connected"
 		else:
 			checks["redis"]="not_configured"

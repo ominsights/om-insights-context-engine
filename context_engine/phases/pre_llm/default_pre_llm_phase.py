@@ -98,12 +98,18 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		langchain_memory, session_context, business_resources=await self._load_context(request, tracker)
 		
 		# Step 1.5: Query Rewrite (uses conversation context to expand vague queries)
-		rewrite_result = await self._rewrite_query(request, langchain_memory, tracker)
-		if rewrite_result and rewrite_result.was_rewritten:
-			effective = rewrite_result.effective_query
-			# Guard: only replace if the rewritten query is valid (min 3 chars, matching Request.query constraint)
-			if len(effective.strip()) >= 3:
-				request = request.model_copy(update={"query": effective})
+		# Skip rewrite when user explicitly selected tools — the rewrite is primarily
+		# for improving tool selection, which is already bypassed with active_tools.
+		# This saves ~3s of LLM latency on the critical path.
+		rewrite_result = None
+		has_explicit_tools = bool(getattr(request, 'active_tools', None))
+		if not has_explicit_tools:
+			rewrite_result = await self._rewrite_query(request, langchain_memory, tracker)
+			if rewrite_result and rewrite_result.was_rewritten:
+				effective = rewrite_result.effective_query
+				# Guard: only replace if the rewritten query is valid (min 3 chars, matching Request.query constraint)
+				if len(effective.strip()) >= 3:
+					request = request.model_copy(update={"query": effective})
 		
 		# Step 2: Assemble MCP Context
 		mcp_context=self.mcp_assembler.assemble(request, langchain_memory, business_resources, tracker)
