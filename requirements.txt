@@ -27,8 +27,8 @@ jsonpatch==1.33
 jsonpointer==3.0.0
 langchain-core==0.3.55
 langchain-openai==0.3.14
-langchain-mcp-adapters
-langchain-aws>=0.2.0
+langchain-mcp-adapters==0.1.9
+langchain-aws==0.2.21
 langgraph==0.3.33
 langgraph-checkpoint==2.0.24
 langgraph-prebuilt==0.1.8
@@ -86,7 +86,7 @@ aws_lambda_powertools~=3.11.0
 anthropic~=0.49.0
 pymongo~=4.14.0
 certifi~=2025.1.31
-langchain~=0.3.23
+langchain==0.3.23
 sentence-transformers>=2.2.0
 hypothesis>=6.0.0
 pytest-asyncio>=0.21.0

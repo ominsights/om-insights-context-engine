@@ -16,6 +16,7 @@ from context_engine.core.interfaces import TelemetryProtocol
 from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
 										KBRefinementPhaseProtocol, )
 from context_engine.exceptions.base import ContextEngineException
+from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.request import Request
 from shared_layer.logging import log_operation, StructuredLogger
 
@@ -172,6 +173,7 @@ class ContextEngineService:
 					return {
 						"response": llm_result.response_text,
 						"response_mode": session_payload.get("response_mode", "auto"),
+						"context_strategy": self._cache_context_strategy(cache_tier="semantic", cache_hit=True),
 						"debug_logs": ["Session cache hit — Phase 1 skipped"] if request.debug else [],
 						"execution_warnings": [w.model_dump() for w in tracker.warnings],
 					}
@@ -214,6 +216,8 @@ class ContextEngineService:
 								 metadata={"response_mode": response_mode})
 				
 				return {"response": llm_result.response_text, "response_mode": response_mode,
+						"context_strategy": self._strategy_to_dict(
+							getattr(pre_llm_result.mcp_context, "context_strategy", None)),
 						"debug_logs": pre_llm_result.debug_logs if request.debug else [],
 						"execution_warnings": [w.model_dump() for w in tracker.warnings],
 						"_internal_tool_results": self._extract_tool_messages(pre_llm_result.final_messages)}
@@ -236,3 +240,19 @@ class ContextEngineService:
 		if not messages:
 			return []
 		return [m for m in messages if isinstance(m, ToolMessage)]
+
+	@staticmethod
+	def _strategy_to_dict(strategy: Any) -> Dict[str, Any]:
+		"""Convert a strategy trace to its response-safe dict."""
+		if hasattr(strategy, "to_response_dict"):
+			return strategy.to_response_dict()
+		if hasattr(strategy, "model_dump"):
+			return strategy.model_dump()
+		return ContextStrategyTrace().to_response_dict()
+
+	@staticmethod
+	def _cache_context_strategy(*, cache_tier: str, cache_hit: bool) -> Dict[str, Any]:
+		"""Build a minimal strategy trace for cache paths that skip planning."""
+		trace=ContextStrategyTrace()
+		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
+		return trace.to_response_dict()

@@ -47,6 +47,7 @@ from context_engine.exceptions.configuration import ConfigurationError
 # Fusion (context assembly)
 from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembler
 from context_engine.fusion.message_builder import DefaultMessageBuilder
+from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.query_rewriter import QueryRewriter
@@ -106,6 +107,28 @@ def provide_query_rewriter(config, fast_llm):
 		min_confidence=min_confidence,
 		max_history_messages=max_history_messages,
 		timeout_seconds=timeout_seconds,
+	)
+
+
+def _as_bool(value, default: bool = True) -> bool:
+	if value is None:
+		return default
+	if isinstance(value, bool):
+		return value
+	if isinstance(value, str):
+		return value.strip().lower() in {"1", "true", "yes", "on"}
+	return bool(value)
+
+
+def provide_context_needs_detector(config):
+	"""Create the deterministic pre-load context needs detector."""
+	cross_session_enabled=_as_bool(_get_config_value(config, "context_needs.cross_session.enabled", True), True)
+	kb_candidate_detection_enabled=_as_bool(
+		_get_config_value(config, "context_needs.kb_candidate_detection.enabled", True), True)
+
+	return DeterministicContextNeedsDetector(
+		cross_session_enabled=cross_session_enabled,
+		kb_candidate_detection_enabled=kb_candidate_detection_enabled,
 	)
 
 
@@ -209,13 +232,16 @@ class ContextEngineContainer(CoreInfraContainer):
 	smart_context_manager=providers.Singleton(SmartContextManager, reranker=None,
 											  # Can inject a reranker implementation later
 											  token_counter=None,  # Uses tiktoken by default
-											  max_tokens=CoreInfraContainer.config.performance.max_context_tokens, )
+											  max_tokens=CoreInfraContainer.config.performance.max_context_tokens,
+											  apply_strategy_budgets=CoreInfraContainer.config.context_strategy.apply_budgets, )
 	
 	prompt_builder=providers.Singleton(PromptBuilder, message_builder=message_builder,
 									   context_manager=smart_context_manager, )
 	
 	query_rewriter=providers.Singleton(provide_query_rewriter, config=CoreInfraContainer.config,
 									   fast_llm=CoreInfraContainer.fast_llm, )
+
+	context_needs_detector=providers.Singleton(provide_context_needs_detector, config=CoreInfraContainer.config, )
 	
 	kb_context_loader=providers.Singleton(KBContextLoader,
 										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
@@ -223,7 +249,9 @@ class ContextEngineContainer(CoreInfraContainer):
 										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget, )
 	
 	parallel_context_loader=providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
-												kb_loader=kb_context_loader, timeout=2.0, )
+												kb_loader=kb_context_loader, timeout=2.0,
+												cross_session_enabled=CoreInfraContainer.config.context_loading.cross_session.enabled,
+												max_cross_session_summaries=CoreInfraContainer.config.context_loading.cross_session.max_summaries, )
 	
 	context_loader=providers.Singleton(ContextLoader, store=CoreInfraContainer.session_memory_store,
 									   language_model=CoreInfraContainer.llm,
@@ -256,7 +284,8 @@ class ContextEngineContainer(CoreInfraContainer):
 	pre_llm_phase=providers.Singleton(DefaultPreLLMPhase, context_loader=context_loader,
 									  parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
 									  tool_executor=mcp.mcp_client, prompt_builder=prompt_builder,
-									  query_rewriter=query_rewriter, )
+									  query_rewriter=query_rewriter,
+									  context_needs_detector=context_needs_detector, )
 	
 	llm_phase=providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
 								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )

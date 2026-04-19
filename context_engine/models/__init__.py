@@ -21,9 +21,12 @@ from context_engine.models.business_context import BusinessContext
 from context_engine.models.cache_models import (ToolCacheEntry, CompressedHistory, OptimizedContext, )
 # Context Loading Models
 from context_engine.models.context_loading import ParallelLoadResult
+from context_engine.models.context_needs import ContextNeeds
+from context_engine.models.context_strategy import ContextPlan, ContextStrategyActual, ContextStrategyTrace
 # Phase Results
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 
-__all__=["ToolCacheEntry", "CompressedHistory", "OptimizedContext", "ParallelLoadResult", "BusinessContext",
+__all__=["ToolCacheEntry", "CompressedHistory", "OptimizedContext", "ParallelLoadResult", "ContextNeeds",
+		 "ContextPlan", "ContextStrategyActual", "ContextStrategyTrace", "BusinessContext",
 		 # Phase results
 		 "PreLLMResult", "LLMResult", ]

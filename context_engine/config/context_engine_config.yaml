@@ -138,6 +138,32 @@ kb:
   # Maximum KB entries to include per request
   max_entries_per_request: 8
 
+# Pre-load context needs detection.
+# This runs before Step 5 loaders so optional context sources do not stall the
+# common query path.
+context_needs:
+  cross_session:
+    enabled: true
+  # Future telemetry signal only. UI-selected KB remains the enforced path today.
+  kb_candidate_detection:
+    enabled: true
+
+# Context loading controls.
+context_loading:
+  cross_session:
+    # Cross-session summaries are loaded only when ContextNeeds says the user
+    # explicitly referenced prior sessions/documents/work.
+    enabled: true
+    # Keep this intentionally small. Session memory already covers the current
+    # conversation; cross-session context is a recall aid, not the main evidence.
+    max_summaries: 3
+
+# Context strategy trace and rollout controls.
+context_strategy:
+  # Keep deterministic planning observability-only until production traces and
+  # feedback prove these budgets improve quality for each query class.
+  apply_budgets: false
+
 # MongoDB Configuration (required)
 mongo:
   # MongoDB connection URI (required)
@@ -304,4 +330,3 @@ performance:
 observability:
   # Minimum log level (DEBUG, INFO, WARNING, ERROR)
   min_log_level: "INFO"
-

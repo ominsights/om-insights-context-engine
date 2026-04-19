@@ -1,0 +1,109 @@
+"""Typed context strategy models for planning and response tracing."""
+
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+QueryType = Literal["factual", "analytical", "comparative", "generative", "follow_up", "unknown"]
+LayoutHint = Literal["standard", "evidence_first", "brief_plus_evidence", "minimal"]
+
+
+class ContextPlan(BaseModel):
+	"""
+	Pre-execution strategy selected before expensive context work runs.
+
+	This is intentionally response-safe: it records decisions and budget intent,
+	not raw prompts, chunks, KB content, or business-sensitive identifiers.
+	"""
+
+	schema_version: str=Field("context_strategy.v1", description="Schema version for UI and telemetry consumers.")
+	needs_cross_session: bool=Field(False, description="Whether prior session summaries should be loaded.")
+	is_document_scoped: bool=Field(False, description="Whether the request is scoped to a specific document.")
+	candidate_kb_needed: bool=Field(False, description="Whether the query appears to benefit from KB context.")
+	query_type: QueryType=Field("unknown", description="Deterministic query classification.")
+	layout_hint: LayoutHint=Field("standard", description="Recommended prompt/context layout.")
+	evidence_budget_pct: float=Field(0.60, ge=0.0, le=1.0)
+	history_budget_pct: float=Field(0.20, ge=0.0, le=1.0)
+	kb_budget_pct: float=Field(0.10, ge=0.0, le=1.0)
+	reasons: List[str]=Field(default_factory=list, description="Short non-sensitive strategy reasons.")
+
+
+class ContextStrategyActual(BaseModel):
+	"""Execution facts collected as the pipeline runs."""
+
+	cross_session_loaded: bool=False
+	kb_entries_loaded: int=0
+	evidence_tokens_used: int=0
+	history_tokens_used: int=0
+	kb_tokens_used: int=0
+	summary_tokens_used: int=0
+	resource_tokens_used: int=0
+	total_context_tokens_used: int=0
+	tool_results_truncated: bool=False
+	history_truncated: bool=False
+	summary_truncated: bool=False
+	cache_hit: bool=False
+	cache_tier: Optional[str]=None
+	tools_skipped: bool=False
+	tool_calls_count: int=0
+	tool_result_count: int=0
+
+
+class ContextStrategyTrace(BaseModel):
+	"""
+	Response-safe flight recorder for the context pipeline.
+
+	`planned` explains what the planner intended. `actual` explains what the
+	pipeline really used after cache, tool execution, KB loading, and context
+	window optimization.
+	"""
+
+	schema_version: str="context_strategy.v1"
+	query_type: QueryType="unknown"
+	layout_hint: LayoutHint="standard"
+	needs_cross_session: bool=False
+	is_document_scoped: bool=False
+	candidate_kb_needed: bool=False
+	planned: Dict[str, Any]=Field(default_factory=dict)
+	actual: ContextStrategyActual=Field(default_factory=ContextStrategyActual)
+	reasons: List[str]=Field(default_factory=list)
+
+	@classmethod
+	def from_plan(cls, plan: Optional[ContextPlan]) -> "ContextStrategyTrace":
+		if not plan:
+			return cls()
+		return cls(
+			schema_version=plan.schema_version,
+			query_type=plan.query_type,
+			layout_hint=plan.layout_hint,
+			needs_cross_session=plan.needs_cross_session,
+			is_document_scoped=plan.is_document_scoped,
+			candidate_kb_needed=plan.candidate_kb_needed,
+			planned={
+				"evidence_budget_pct": plan.evidence_budget_pct,
+				"history_budget_pct": plan.history_budget_pct,
+				"kb_budget_pct": plan.kb_budget_pct,
+			},
+			reasons=list(plan.reasons or []),
+		)
+
+	def mark_actual(self, **updates: Any) -> None:
+		"""Merge execution facts into the actual trace."""
+		current=self.actual.model_dump()
+		current.update({k: v for k, v in updates.items() if v is not None})
+		self.actual=ContextStrategyActual(**current)
+
+	def to_response_dict(self) -> Dict[str, Any]:
+		"""Return the redacted stable response contract."""
+		return {
+			"schema_version": self.schema_version,
+			"query_type": self.query_type,
+			"layout_hint": self.layout_hint,
+			"needs_cross_session": self.needs_cross_session,
+			"is_document_scoped": self.is_document_scoped,
+			"candidate_kb_needed": self.candidate_kb_needed,
+			"planned": dict(self.planned or {}),
+			"actual": self.actual.model_dump(),
+			"reasons": list(self.reasons or []),
+		}

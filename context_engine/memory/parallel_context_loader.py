@@ -22,14 +22,16 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 	Loads context sources in parallel to reduce latency.
 
 	Currently loads:
-	- Business summaries (long-term AI-generated context from MongoDB)
+	- Cross-session business summaries when explicitly needed
+	- User-selected Knowledge Base entries
 
 	The parallel execution framework supports adding more sources
 	(e.g., business profile, knowledge base) by adding tasks to load_all().
 	"""
 	
 	def __init__(self, summary_store: BusinessSummaryStore, kb_loader: Optional[KBContextLoader] = None,
-				 timeout: float = 2.0):
+					 timeout: float = 2.0, cross_session_enabled: bool = True,
+					 max_cross_session_summaries: int = 3):
 		"""
 		Initialize the parallel context loader.
 
@@ -37,12 +39,16 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			summary_store: Store for business summaries
 			kb_loader: Loader for Knowledge Base entries
 			timeout: Timeout in seconds for each load operation (default: 2.0)
+			cross_session_enabled: Master switch for cross-session context loading
+			max_cross_session_summaries: Maximum session summaries loaded when needed
 		"""
 		self.summary_store=summary_store
 		self.kb_loader=kb_loader
 		self.timeout=timeout
-	
-	async def load_all(self, *, request: Any) -> ParallelLoadResult:
+		self.cross_session_enabled=cross_session_enabled
+		self.max_cross_session_summaries=max(1, min(int(max_cross_session_summaries or 3), 10))
+
+	async def load_all(self, *, request: Any, context_needs: Any = None) -> ParallelLoadResult:
 		"""
 		Load all context sources in parallel.
 
@@ -62,8 +68,19 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 		logger.info(f"Starting parallel context loading for business_id={business_id}, "
 					f"session_id={session_id}")
 		
-		tasks: Dict[str, Any]={"business_summaries": self._load_business_summaries(business_id, data_type), }
-		
+		tasks: Dict[str, Any]={}
+
+		if self._should_load_cross_session(context_needs):
+			tasks["business_summaries"]=self._load_business_summaries(
+				business_id=business_id,
+				data_type=data_type,
+				current_session_id=session_id,
+			)
+		else:
+			logger.debug("Skipping cross-session summaries for request",
+						 business_id=business_id, session_id=session_id,
+						 context_needs=context_needs.model_dump() if hasattr(context_needs, "model_dump") else None)
+
 		if self.kb_loader:
 			filters=getattr(request, "filters", {}) or {}
 			metadata=getattr(request, "metadata", {}) or {}
@@ -97,6 +114,12 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 		
 		return ParallelLoadResult(business_summary=results.get("business_summaries") or {},
 								  kb_entries=results.get("kb_entries") or [], load_times=load_times, errors=errors, )
+
+	def _should_load_cross_session(self, context_needs: Any) -> bool:
+		"""Cross-session context is opt-in per request, not always-on."""
+		if not self.cross_session_enabled:
+			return False
+		return bool(getattr(context_needs, "needs_cross_session", False))
 	
 	async def _execute_with_timeout(self, name: str, coro):
 		"""Execute a coroutine with timeout and timing."""
@@ -120,13 +143,14 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			logger.error(f"{name} failed: {e}", exc_info=True)
 			return name, None, elapsed, f"{name} failed: {str(e)}"
 	
-	async def _load_business_summaries(self, business_id: str, data_type: str) -> Optional[Dict[str, str]]:
+	async def _load_business_summaries(self, business_id: str, data_type: str,
+									   current_session_id: str = None) -> Optional[Dict[str, str]]:
 		"""
 		Load cross-session business memory from MongoDB.
 
-		Fetches ALL session summaries for the business and aggregates them
-		into a single context block. This gives the LLM awareness of what
-		the user has worked on across previous sessions.
+		Fetches a small, bounded summary slice only when the request explicitly
+		needs cross-session recall. The current session is excluded because its
+		memory is already loaded from Redis/Mongo by ContextLoader.
 
 		Args:
 			business_id: Business identifier
@@ -136,30 +160,19 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			Dictionary with aggregated cross-session context, or None
 		"""
 		try:
-			all_sessions=await asyncio.to_thread(self.summary_store.get_all_session_summaries, business_id, data_type)
+			recent_sessions=await asyncio.to_thread(
+				self.summary_store.get_recent_session_summaries,
+				business_id,
+				data_type,
+				current_session_id=current_session_id,
+				limit=self.max_cross_session_summaries,
+			)
 			
-			if not all_sessions:
+			if not recent_sessions:
 				return None
 			
-			# Aggregate session summaries into a concise cross-session context block.
-			# Sort by last_updated (most recent first) and cap to avoid token bloat.
-			# Sort by last_updated (most recent first). Normalize to string for safe
-			# comparison — MongoDB returns datetime objects, but we guard against
-			# any type inconsistency by converting to ISO string.
-			def _sort_key(s):
-				ts = s.get("last_updated")
-				if ts is None:
-					return ""
-				if hasattr(ts, "isoformat"):
-					return ts.isoformat()
-				return str(ts)
-
-			sorted_sessions = sorted(all_sessions, key=_sort_key, reverse=True)
-			
-			# Keep the 5 most recent session summaries to stay within token budget
-			max_sessions=5
 			summaries=[]
-			for session_doc in sorted_sessions[:max_sessions]:
+			for session_doc in recent_sessions:
 				summary_text=session_doc.get("session_summary", "")
 				if summary_text:
 					turn_count=session_doc.get("turn_count", 0)
@@ -168,7 +181,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			if not summaries:
 				return None
 			
-			return {"cross_session_context": "\n---\n".join(summaries), "session_count": len(all_sessions), }
+			return {"cross_session_context": "\n---\n".join(summaries), "session_count": len(recent_sessions), }
 		except Exception as e:
 			logger.error(f"Failed to load business summaries: {e}", exc_info=True)
 			raise

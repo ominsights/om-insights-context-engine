@@ -10,17 +10,16 @@ Orchestrates the pre-LLM processing pipeline with injectable sub-components:
 4. Prompt Building (PromptBuilderProtocol)
 """
 
-import json
 import asyncio
 from typing import Any, Optional, Tuple
 
-from langchain.schema import SystemMessage, HumanMessage
 from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoaderProtocol, ToolExecutorProtocol,
-											PromptBuilderProtocol, QueryRewriterProtocol, )
+											PromptBuilderProtocol, QueryRewriterProtocol,
+											ContextNeedsDetectorProtocol, )
 from context_engine.core.phases import PreLLMPhaseProtocol, MCPContextAssemblerProtocol
-from context_engine.models.execution_warning import (
-	WARN_SESSION_MEMORY_DEGRADED, WARN_KB_LOAD_FAILED, WARN_HISTORY_TRUNCATED)
+from context_engine.models.execution_warning import WARN_SESSION_MEMORY_DEGRADED, WARN_KB_LOAD_FAILED
 from context_engine.models.phase_results import PreLLMResult
+from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.request import Request
 from shared_layer.logging import StructuredLogger
 
@@ -56,7 +55,8 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 	def __init__(self, context_loader: ContextLoaderProtocol, parallel_loader: ParallelLoaderProtocol,
 				 mcp_assembler: MCPContextAssemblerProtocol, tool_executor: ToolExecutorProtocol,
 				 prompt_builder: PromptBuilderProtocol,
-				 query_rewriter: Optional[QueryRewriterProtocol] = None, ):
+				 query_rewriter: Optional[QueryRewriterProtocol] = None,
+				 context_needs_detector: Optional[ContextNeedsDetectorProtocol] = None, ):
 		"""
 		Initialize pre-LLM phase with injectable components.
 		
@@ -67,6 +67,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 			tool_executor: Executes MCP tools
 			prompt_builder: Builds final prompt messages
 			query_rewriter: Optional query rewriter for expanding vague queries
+			context_needs_detector: Optional detector for pre-load context decisions
 		"""
 		self.context_loader=context_loader
 		self.parallel_loader=parallel_loader
@@ -74,6 +75,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		self.tool_executor=tool_executor
 		self.prompt_builder=prompt_builder
 		self.query_rewriter=query_rewriter
+		self.context_needs_detector=context_needs_detector
 	
 	async def execute(self, request: Request, tracker: Any) -> PreLLMResult:
 		"""
@@ -96,50 +98,11 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		Raises:
 			ContextLoadingError: If context loading fails critically
 		"""
+		# Step 0.5: Detect optional context needs before expensive loaders run.
+		context_needs=self._detect_context_needs(request, tracker)
+
 		# Step 1: Load Context (Parallel)
-		langchain_memory, session_context, business_resources=await self._load_context(request, tracker)
-		
-		# ── Session Semantic Cache Fast Path ──
-		if request.metadata and request.metadata.get("session_cache_payload"):
-			tracker.start_stage("semantic_cache_fast_path")
-			payload = request.metadata.get("session_cache_payload", {})
-			
-			# Assemble minimal MCPContext to carry through `response_mode` and `kb_context`
-			mcp_context = self.mcp_assembler.assemble(request, langchain_memory, business_resources, tracker)
-			mcp_context.response_mode = payload.get("response_mode")
-			
-			cached_response = payload.get("response", "")
-			tool_results = payload.get("tool_results", [])
-			
-			# P1 FIX: Bounded Memory Growth Constraint
-			# Ensure that the heavily appended context doesn't blow out the 48k context window.
-			if tool_results:
-				# Cap to top 15 chunks logically deduplicated
-				tool_results = tool_results[:15]
-				chunks_context = "\n\n--- MERGED EVIDENCE CHUNKS ---\n"
-				chunks_context += json.dumps(tool_results, indent=2, default=str)
-				cached_response += chunks_context
-			
-			# Construct lightweight context prompt avoiding full 8-layer assembly
-			sys_msg = SystemMessage(content=(
-				"You are operating in a fast-track follow-up mode.\n"
-				"Use the established context from previous turns to answer the user's new query.\n\n"
-				f"--- PREVIOUS TURN CONTEXT ---\n{cached_response}\n--- END PREVIOUS TURN CONTEXT ---"
-			))
-			# Also prepend the original conversational history for continuity
-			final_messages = list(langchain_memory.chat_memory.messages[-4:]) if langchain_memory and langchain_memory.chat_memory else []
-			final_messages.insert(0, sys_msg)
-			final_messages.append(HumanMessage(content=request.query))
-			
-			tracker.end_stage("semantic_cache_fast_path", metadata={"bypassed_tools": True})
-			
-			return PreLLMResult(
-				final_messages=final_messages, 
-				mcp_context=mcp_context, 
-				langchain_memory=langchain_memory,
-				session_context=session_context, 
-				debug_logs=["Session Semantic Cache HIT: Bypassed tool execution and prompt assembly."]
-			)
+		langchain_memory, session_context, business_resources=await self._load_context(request, tracker, context_needs)
 
 		# Step 1.5: Query Rewrite (uses conversation context to expand vague queries)
 		# Skip rewrite when user explicitly selected tools — the rewrite is primarily
@@ -157,6 +120,11 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		
 		# Step 2: Assemble MCP Context
 		mcp_context=self.mcp_assembler.assemble(request, langchain_memory, business_resources, tracker)
+		mcp_context.context_strategy=ContextStrategyTrace.from_plan(context_needs)
+		mcp_context.context_strategy.mark_actual(
+			cross_session_loaded=bool(mcp_context.memory.get("previous_session_context")),
+			kb_entries_loaded=self._count_kb_entries(getattr(mcp_context, "kb_context", None)),
+		)
 		
 		# Attach rewrite metadata to MCPContext for observability and prompt enrichment
 		if rewrite_result and rewrite_result.was_rewritten:
@@ -167,11 +135,19 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		
 		# Step 3: Execute MCP Tools
 		tool_result=await self._execute_tools(mcp_context, tracker)
+		if getattr(mcp_context, "context_strategy", None):
+			mcp_context.context_strategy.mark_actual(
+				tool_calls_count=len(tool_result.tool_calls) if tool_result.tool_calls else 0,
+				tool_result_count=len(tool_result.tool_result_messages) if tool_result.tool_result_messages else 0,
+				tools_skipped=not bool(tool_result.tool_calls or tool_result.tool_result_messages),
+			)
 		
 		# Step 4: Build Prompt
 		final_messages=await self._build_prompt(mcp_context, langchain_memory, tool_result, tracker)
 		
 		debug_logs = tool_result.debug_logs if tool_result.debug_logs else []
+		if context_needs and context_needs.reasons and request.debug:
+			debug_logs.append(f"Context needs: {', '.join(context_needs.reasons)}")
 		if rewrite_result and rewrite_result.was_rewritten:
 			debug_logs.append(
 				f"Query rewritten: '{rewrite_result.original}' → '{rewrite_result.rewritten}' "
@@ -181,7 +157,22 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		return PreLLMResult(final_messages=final_messages, mcp_context=mcp_context, langchain_memory=langchain_memory,
 							session_context=session_context, debug_logs=debug_logs)
 	
-	async def _load_context(self, request: Request, tracker: Any) -> Tuple[Any, Any, Any]:
+	def _detect_context_needs(self, request: Request, tracker: Any) -> Any:
+		"""Detect optional context needs before Step 5 loaders run."""
+		if not self.context_needs_detector:
+			return None
+
+		tracker.start_stage("context_needs_detection")
+		try:
+			context_needs=self.context_needs_detector.detect(request)
+			tracker.end_stage("context_needs_detection", metadata=context_needs.model_dump())
+			return context_needs
+		except Exception as e:
+			logger.warning(f"Context needs detection failed, using minimal context: {e}")
+			tracker.end_stage("context_needs_detection", metadata={"error": str(e)})
+			return None
+
+	async def _load_context(self, request: Request, tracker: Any, context_needs: Any = None) -> Tuple[Any, Any, Any]:
 		"""
 		Load session memory and business resources in parallel.
 		
@@ -191,7 +182,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		data_type=getattr(request, 'data_type', 'general')
 		
 		# Both tasks run concurrently
-		business_resources_task=self.parallel_loader.load_all(request=request)
+		business_resources_task=self.parallel_loader.load_all(request=request, context_needs=context_needs)
 		session_memory_task=self.context_loader.load_session_context(business_id=request.business_id,
 																	 session_id=request.session_id,
 																	 user_id=request.user_id, data_type=data_type)
@@ -234,9 +225,23 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 													   "load_errors": business_resources.errors if hasattr(
 														   business_resources, 'errors') else [],
 													   "load_times": business_resources.load_times if hasattr(
-														   business_resources, 'load_times') else {}})
+														   business_resources, 'load_times') else {},
+													   "context_needs": context_needs.model_dump() if hasattr(
+														   context_needs, "model_dump") else None})
 		
 		return langchain_memory, session_context, business_resources
+
+	@staticmethod
+	def _count_kb_entries(kb_context: Any) -> int:
+		"""Count resolved KB entries without exposing their content."""
+		if not kb_context:
+			return 0
+		if getattr(kb_context, "trace", None):
+			return len(kb_context.trace or [])
+		total=0
+		for field in ("policies", "style_guides", "checklists", "terminologies", "templates", "exemplars"):
+			total+=len(getattr(kb_context, field, None) or [])
+		return total
 	
 	async def _create_fallback_memory(self, request: Request) -> Any:
 		"""Create fallback memory when session loading fails."""

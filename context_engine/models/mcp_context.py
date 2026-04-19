@@ -4,6 +4,7 @@ from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
 from context_engine.models.execution_policy import ExecutionPolicy
+from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.request import Request
 from shared_layer.model.kb_contracts import ResolvedKBContext
 
@@ -66,6 +67,8 @@ class MCPContext(BaseModel):
 	# Execution governance
 	policy: ExecutionPolicy=Field(default_factory=ExecutionPolicy,
 								  description="Execution policy governing tool selection, caching, and output behavior")
+	context_strategy: Optional[ContextStrategyTrace]=Field(default=None,
+														   description="Response-safe strategy trace for context planning and execution")
 	
 	# Final output
 	response: Optional[str]=Field(None, description="Final generated response from the LLM")

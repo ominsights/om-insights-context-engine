@@ -59,8 +59,17 @@ class ContextLoaderProtocol(Protocol):
 class ParallelLoaderProtocol(Protocol):
 	"""Loads business resources in parallel."""
 	
-	async def load_all(self, *, request: Any) -> Any:
+	async def load_all(self, *, request: Any, context_needs: Optional[Any] = None) -> Any:
 		"""Load all business resources."""
+		...
+
+
+@runtime_checkable
+class ContextNeedsDetectorProtocol(Protocol):
+	"""Detects optional context loading needs before expensive loaders run."""
+
+	def detect(self, request: Any) -> Any:
+		"""Return per-request context loading signals."""
 		...
 
 

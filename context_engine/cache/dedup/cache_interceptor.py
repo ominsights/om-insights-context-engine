@@ -27,6 +27,7 @@ from typing import Any, Dict, Optional
 
 from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.dedup.tiered_cache import TieredCache
+from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.request import Request
 from context_engine.service.context_engine_service import ContextEngineService
 from shared_layer.logging import StructuredLogger
@@ -83,6 +84,7 @@ class CacheInterceptor:
 			result["cache_tier"] = None
 			result["cache_check_time"] = 0.0
 			result["service_time"] = service_time
+			self._merge_cache_strategy(result, cache_hit=False, cache_tier=None)
 			result.setdefault("execution_warnings", [])
 			return result
 
@@ -129,6 +131,7 @@ class CacheInterceptor:
 						return {
 							"response": cached.get("response", ""),
 							"response_mode": cached.get("response_mode"),
+							"context_strategy": self._cache_context_strategy(cache_tier=tier, cache_hit=True),
 							"debug_logs": [],
 							"execution_warnings": [],
 							"cache_hit": True,
@@ -178,17 +181,19 @@ class CacheInterceptor:
 			if not cache_write_allowed:
 				logger.info(f"[{trace_id}] Cache write skipped via execution policy")
 			else:
+				raw_tool_results = result.get("_internal_tool_results")
+				ai_response = result.get("response", "")
+				response_mode = result.get("response_mode")
+
 				async def _write_cache():
 					try:
-						raw_tool_results = result.pop("_internal_tool_results", None)
-						ai_response = result.get("response", "")
 						scored_tool_results = self._score_tool_results(raw_tool_results, ai_response)
 						
 						await self.cache.set(
 							request=request,
 							scope=scope,
 							response=ai_response,
-							response_mode=result.get("response_mode"),
+							response_mode=response_mode,
 							tool_results=scored_tool_results,
 							metadata={
 								"business_id": request.business_id,
@@ -207,6 +212,7 @@ class CacheInterceptor:
 		result["cache_tier"] = cache_tier
 		result["cache_check_time"] = cache_check_time
 		result["service_time"] = service_time
+		self._merge_cache_strategy(result, cache_hit=cache_hit, cache_tier=cache_tier)
 		result.pop("_internal_tool_results", None)  # Clean up just in case
 
 		# Merge interceptor warnings into service warnings
@@ -215,6 +221,25 @@ class CacheInterceptor:
 			result["execution_warnings"] = interceptor_warnings + existing
 
 		return result
+
+	@staticmethod
+	def _cache_context_strategy(*, cache_tier: str, cache_hit: bool) -> Dict[str, Any]:
+		trace=ContextStrategyTrace()
+		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
+		return trace.to_response_dict()
+
+	@staticmethod
+	def _merge_cache_strategy(result: Dict, *, cache_hit: bool, cache_tier: Optional[str]) -> None:
+		"""Attach cache facts to an existing response-safe context strategy."""
+		raw=result.get("context_strategy")
+		if isinstance(raw, dict):
+			trace=ContextStrategyTrace(**raw)
+		else:
+			trace=ContextStrategyTrace()
+		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier)
+		if cache_hit:
+			trace.mark_actual(tools_skipped=True)
+		result["context_strategy"]=trace.to_response_dict()
 
 	async def _inject_recent_messages(self, request: Request) -> None:
 		"""

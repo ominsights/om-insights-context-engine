@@ -90,7 +90,8 @@ class PromptBuilder(PromptBuilderProtocol):
 																  chat_history=chat_history, summaries=summary_memory,
 																  tool_results=tool_result_messages,
 																  resources=mcp_context.resources,
-																  kb_entries=kb_entries_for_budget, )
+																  kb_entries=kb_entries_for_budget,
+																  context_strategy=getattr(mcp_context, "context_strategy", None), )
 			
 			# Use optimized context
 			chat_history=optimized.selected_messages
@@ -111,6 +112,21 @@ class PromptBuilder(PromptBuilderProtocol):
 			
 			# Store optimization warnings on the per-request MCPContext (not on the singleton PromptBuilder)
 			mcp_context._optimization_warnings=getattr(optimized, "optimization_warnings", []) or []
+			strategy=getattr(mcp_context, "context_strategy", None)
+			if strategy:
+				dropped=getattr(optimized, "dropped_elements", {}) or {}
+				breakdown=getattr(optimized, "token_breakdown", {}) or {}
+				strategy.mark_actual(
+					evidence_tokens_used=breakdown.get("tool_results", 0),
+					history_tokens_used=breakdown.get("history", 0),
+					kb_tokens_used=breakdown.get("kb", 0),
+					summary_tokens_used=breakdown.get("summary", 0),
+					resource_tokens_used=breakdown.get("resources", 0),
+					total_context_tokens_used=optimized.total_tokens,
+					tool_results_truncated=dropped.get("tool_results", 0) > 0,
+					history_truncated=dropped.get("messages", 0) > 0,
+					summary_truncated=bool(dropped.get("summary_truncated")),
+				)
 		
 		# Build the system prefix from MCP context
 		# Domain-specific instructions + business description are handled by message_builder
