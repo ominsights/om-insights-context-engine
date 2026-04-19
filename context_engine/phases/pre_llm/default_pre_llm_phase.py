@@ -4,7 +4,7 @@ Default Pre-LLM Phase Implementation.
 
 Orchestrates the pre-LLM processing pipeline with injectable sub-components:
 1. Context Loading (ContextLoaderProtocol, ParallelLoaderProtocol)
-1.5. Query Rewriting (QueryRewriterProtocol) — expands vague queries
+1.5. Context Plan Refinement (ContextPlanRefinerProtocol) — optional memory-aware query interpretation
 2. MCP Context Assembly (MCPContextAssemblerProtocol)
 3. Tool Execution (ToolExecutorProtocol)
 4. Prompt Building (PromptBuilderProtocol)
@@ -14,7 +14,7 @@ import asyncio
 from typing import Any, Optional, Tuple
 
 from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoaderProtocol, ToolExecutorProtocol,
-											PromptBuilderProtocol, QueryRewriterProtocol,
+											PromptBuilderProtocol, ContextPlanRefinerProtocol,
 											ContextNeedsDetectorProtocol, )
 from context_engine.core.phases import PreLLMPhaseProtocol, MCPContextAssemblerProtocol
 from context_engine.models.execution_warning import WARN_SESSION_MEMORY_DEGRADED, WARN_KB_LOAD_FAILED
@@ -55,7 +55,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 	def __init__(self, context_loader: ContextLoaderProtocol, parallel_loader: ParallelLoaderProtocol,
 				 mcp_assembler: MCPContextAssemblerProtocol, tool_executor: ToolExecutorProtocol,
 				 prompt_builder: PromptBuilderProtocol,
-				 query_rewriter: Optional[QueryRewriterProtocol] = None,
+				 context_plan_refiner: Optional[ContextPlanRefinerProtocol] = None,
 				 context_needs_detector: Optional[ContextNeedsDetectorProtocol] = None, ):
 		"""
 		Initialize pre-LLM phase with injectable components.
@@ -66,7 +66,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 			mcp_assembler: Assembles MCPContext from components
 			tool_executor: Executes MCP tools
 			prompt_builder: Builds final prompt messages
-			query_rewriter: Optional query rewriter for expanding vague queries
+			context_plan_refiner: Optional LLM refiner for ambiguous context plans
 			context_needs_detector: Optional detector for pre-load context decisions
 		"""
 		self.context_loader=context_loader
@@ -74,7 +74,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		self.mcp_assembler=mcp_assembler
 		self.tool_executor=tool_executor
 		self.prompt_builder=prompt_builder
-		self.query_rewriter=query_rewriter
+		self.context_plan_refiner=context_plan_refiner
 		self.context_needs_detector=context_needs_detector
 	
 	async def execute(self, request: Request, tracker: Any) -> PreLLMResult:
@@ -83,9 +83,9 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		
 		Pipeline:
 		1. Load context (session + business) in parallel
-		1.5. Rewrite query using conversation context (if rewriter available)
+		1.5. Optionally refine ContextPlan and effective query using conversation context
 		2. Assemble MCP context
-		3. Execute MCP tools (using rewritten query)
+		3. Execute MCP tools (using effective query when refinement is accepted)
 		4. Build final prompt
 		
 		Args:
@@ -104,19 +104,16 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		# Step 1: Load Context (Parallel)
 		langchain_memory, session_context, business_resources=await self._load_context(request, tracker, context_needs)
 
-		# Step 1.5: Query Rewrite (uses conversation context to expand vague queries)
-		# Skip rewrite when user explicitly selected tools — the rewrite is primarily
-		# for improving tool selection, which is already bypassed with active_tools.
-		# This saves ~3s of LLM latency on the critical path.
-		rewrite_result = None
+		# Step 1.5: Optional context-plan refinement + effective query.
+		# Deterministic context_needs governs loading. This LLM call only refines
+		# downstream interpretation and is gated to ambiguous queries.
+		original_query=request.query
 		has_explicit_tools = bool(getattr(request, 'active_tools', None))
 		if not has_explicit_tools:
-			rewrite_result = await self._rewrite_query(request, langchain_memory, tracker)
-			if rewrite_result and rewrite_result.was_rewritten:
-				effective = rewrite_result.effective_query
-				# Guard: only replace if the rewritten query is valid (min 3 chars, matching Request.query constraint)
-				if len(effective.strip()) >= 3:
-					request = request.model_copy(update={"query": effective})
+			context_needs=await self._refine_context_plan(request, context_needs, langchain_memory, tracker)
+			effective_query=getattr(context_needs, "effective_query", None) if context_needs else None
+			if getattr(context_needs, "refinement_applied", False) and effective_query:
+				request = request.model_copy(update={"query": effective_query})
 		
 		# Step 2: Assemble MCP Context
 		mcp_context=self.mcp_assembler.assemble(request, langchain_memory, business_resources, tracker)
@@ -126,11 +123,12 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 			kb_entries_loaded=self._count_kb_entries(getattr(mcp_context, "kb_context", None)),
 		)
 		
-		# Attach rewrite metadata to MCPContext for observability and prompt enrichment
-		if rewrite_result and rewrite_result.was_rewritten:
+		# Attach accepted interpretation metadata to MCPContext for observability and prompt enrichment.
+		if context_needs and getattr(context_needs, "refinement_applied", False):
 			mcp_context.memory["query_rewrite"] = (
-				f"Original query: {rewrite_result.original}\n"
-				f"Intent: {rewrite_result.intent}"
+				f"Original query: {getattr(context_needs, 'original_query', original_query)}\n"
+				f"Effective query: {getattr(context_needs, 'effective_query', request.query)}\n"
+				f"Intent: {getattr(context_needs, 'refinement_intent', context_needs.query_type)}"
 			)
 		
 		# Step 3: Execute MCP Tools
@@ -148,10 +146,12 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		debug_logs = tool_result.debug_logs if tool_result.debug_logs else []
 		if context_needs and context_needs.reasons and request.debug:
 			debug_logs.append(f"Context needs: {', '.join(context_needs.reasons)}")
-		if rewrite_result and rewrite_result.was_rewritten:
+		if context_needs and getattr(context_needs, "refinement_applied", False):
 			debug_logs.append(
-				f"Query rewritten: '{rewrite_result.original}' → '{rewrite_result.rewritten}' "
-				f"(intent={rewrite_result.intent}, confidence={rewrite_result.confidence:.2f})"
+				f"Context plan refined: '{getattr(context_needs, 'original_query', original_query)}' → "
+				f"'{getattr(context_needs, 'effective_query', request.query)}' "
+				f"(intent={getattr(context_needs, 'refinement_intent', context_needs.query_type)}, "
+				f"confidence={getattr(context_needs, 'refinement_confidence', 0.0) or 0.0:.2f})"
 			)
 		
 		return PreLLMResult(final_messages=final_messages, mcp_context=mcp_context, langchain_memory=langchain_memory,
@@ -253,53 +253,45 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		return ConversationSummaryBufferMemory(llm=self.context_loader.language_model, chat_memory=history_adapter,
 											   return_messages=True, max_token_limit=1600)
 	
-	async def _rewrite_query(self, request: Request, langchain_memory: Any, tracker: Any) -> Any:
+	async def _refine_context_plan(self, request: Request, context_needs: Any, langchain_memory: Any,
+								   tracker: Any) -> Any:
 		"""
-		Rewrite the user's query using conversation context.
-		
-		Runs only when a query_rewriter is configured and there's prior
-		conversation context to draw from. First-turn queries pass through
-		unchanged (the rewriter handles this internally).
-		
-		Returns None if rewriter is not configured.
+		Optionally refine ContextPlan after session memory is available.
+
+		This replaces the old standalone query-rewrite step. Deterministic
+		pre-load signals remain authoritative for context loading; refinement only
+		shapes downstream query interpretation, layout hints, and trace metadata.
 		"""
-		if not self.query_rewriter:
-			return None
-		
-		tracker.start_stage("query_rewrite")
-		
+		if not self.context_plan_refiner or not context_needs:
+			return context_needs
+		if not getattr(context_needs, "should_refine_with_llm", False):
+			return context_needs
+
+		tracker.start_stage("context_plan_refinement")
 		try:
-			# Extract context for the rewriter
-			summary = langchain_memory.moving_summary_buffer or ""
-			recent_messages = langchain_memory.chat_memory.messages or []
-			document_filenames = getattr(request, "document_filenames", None) or []
-			domain = getattr(request, "domain", "all") or "all"
-			
-			from context_engine.models.query_rewrite import RewrittenQuery
-			result: RewrittenQuery = await self.query_rewriter.rewrite(
-				query=request.query,
-				conversation_summary=summary,
-				recent_messages=recent_messages,
-				document_filenames=document_filenames,
-				domain=domain,
+			refined_plan=await self.context_plan_refiner.refine(
+				request=request,
+				plan=context_needs,
+				conversation_summary=langchain_memory.moving_summary_buffer or "",
+				recent_messages=langchain_memory.chat_memory.messages or [],
+				document_filenames=getattr(request, "document_filenames", None) or [],
 			)
-			
-			tracker.end_stage("query_rewrite", metadata={
-				"was_rewritten": result.was_rewritten,
-				"intent": result.intent,
-				"confidence": result.confidence,
-				"entity_count": len(result.key_entities),
+			tracker.end_stage("context_plan_refinement", metadata={
+				"applied": getattr(refined_plan, "refinement_applied", False),
+				"confidence": getattr(refined_plan, "refinement_confidence", None),
+				"intent": getattr(refined_plan, "refinement_intent", None),
+				"rejected_reason": getattr(refined_plan, "refinement_rejected_reason", None),
 			})
-			
-			return result
-		
+			return refined_plan
+
 		except Exception as e:
-			logger.warning(f"Query rewrite failed, continuing with original query: {e}")
-			tracker.end_stage("query_rewrite", metadata={"error": str(e)})
+			logger.warning(f"Context plan refinement failed, continuing with deterministic plan: {e}")
+			tracker.end_stage("context_plan_refinement", metadata={"error": str(e)})
 			from context_engine.models.execution_warning import WARN_QUERY_REWRITE_FAILED
 			tracker.add_warning(WARN_QUERY_REWRITE_FAILED,
-				f"Query rewrite failed, using original: {e}", "query_rewrite")
-			return None
+				f"Context plan refinement failed, using deterministic plan: {e}",
+				"context_plan_refinement")
+			return context_needs
 	
 	async def _execute_tools(self, mcp_context: Any, tracker: Any) -> Any:
 		"""Execute MCP tools based on user query."""

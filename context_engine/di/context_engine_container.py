@@ -48,9 +48,9 @@ from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembler
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
+from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
-from context_engine.fusion.query_rewriter import QueryRewriter
 from context_engine.fusion.smart_context_manager import SmartContextManager
 # Context components
 from context_engine.memory.context_loader import ContextLoader
@@ -96,17 +96,23 @@ def _get_config_value(config, path: str, default=None):
 		return default
 
 
-def provide_query_rewriter(config, fast_llm):
-	"""Create the query rewriter using the fast decision-model role."""
-	min_confidence = float(_get_config_value(config, "query_rewriter.min_confidence", 0.6) or 0.6)
-	max_history_messages = int(_get_config_value(config, "query_rewriter.max_history_messages", 4) or 4)
-	timeout_seconds = float(_get_config_value(config, "query_rewriter.timeout_seconds", 10) or 10)
+def provide_context_plan_refiner(config, fast_llm):
+	"""Create the optional LLM context-plan refiner using the fast decision-model role."""
+	min_confidence = float(_get_config_value(config, "context_plan_refinement.min_confidence",
+											 _get_config_value(config, "query_rewriter.min_confidence", 0.6)) or 0.6)
+	max_history_messages = int(_get_config_value(config, "context_plan_refinement.max_history_messages",
+												 _get_config_value(config, "query_rewriter.max_history_messages", 4)) or 4)
+	timeout_seconds = float(_get_config_value(config, "context_plan_refinement.timeout_seconds",
+											  _get_config_value(config, "query_rewriter.timeout_seconds", 10)) or 10)
+	max_effective_query_chars = int(_get_config_value(config,
+		"context_plan_refinement.max_effective_query_chars", 600) or 600)
 
-	return QueryRewriter(
+	return ContextPlanRefiner(
 		language_model=fast_llm,
 		min_confidence=min_confidence,
 		max_history_messages=max_history_messages,
 		timeout_seconds=timeout_seconds,
+		max_effective_query_chars=max_effective_query_chars,
 	)
 
 
@@ -238,8 +244,8 @@ class ContextEngineContainer(CoreInfraContainer):
 	prompt_builder=providers.Singleton(PromptBuilder, message_builder=message_builder,
 									   context_manager=smart_context_manager, )
 	
-	query_rewriter=providers.Singleton(provide_query_rewriter, config=CoreInfraContainer.config,
-									   fast_llm=CoreInfraContainer.fast_llm, )
+	context_plan_refiner=providers.Singleton(provide_context_plan_refiner, config=CoreInfraContainer.config,
+											 fast_llm=CoreInfraContainer.fast_llm, )
 
 	context_needs_detector=providers.Singleton(provide_context_needs_detector, config=CoreInfraContainer.config, )
 	
@@ -287,7 +293,7 @@ class ContextEngineContainer(CoreInfraContainer):
 	pre_llm_phase=providers.Singleton(DefaultPreLLMPhase, context_loader=context_loader,
 									  parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
 									  tool_executor=mcp.mcp_client, prompt_builder=prompt_builder,
-									  query_rewriter=query_rewriter,
+									  context_plan_refiner=context_plan_refiner,
 									  context_needs_detector=context_needs_detector, )
 	
 	llm_phase=providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,

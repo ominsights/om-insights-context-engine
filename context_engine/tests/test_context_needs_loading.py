@@ -1,6 +1,9 @@
 import asyncio
 
+from langchain_core.messages import AIMessage, HumanMessage
+
 from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
+from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.memory.parallel_context_loader import ParallelContextLoader
@@ -48,6 +51,7 @@ def test_context_needs_detector_marks_long_specific_follow_up():
 	assert needs.query_type == "follow_up"
 	assert needs.layout_hint == "standard"
 	assert needs.needs_cross_session is False
+	assert needs.should_refine_with_llm is True
 	assert "query_type:follow_up" in needs.reasons
 
 
@@ -68,6 +72,7 @@ def test_context_needs_detector_supports_indian_english_prior_reference():
 
 	assert needs.needs_cross_session is True
 	assert needs.query_type == "comparative"
+	assert needs.should_refine_with_llm is True
 	assert "explicit_cross_session_reference" in needs.reasons
 
 
@@ -77,7 +82,70 @@ def test_context_needs_detector_supports_indian_english_kb_style_signal():
 	needs=detector.detect(_request("Please use same format only for this summary."))
 
 	assert needs.candidate_kb_needed is True
+	assert needs.query_type == "generative"
+	assert needs.should_refine_with_llm is True
 	assert "kb_candidate_reference" in needs.reasons
+
+
+def test_context_needs_detector_supports_regional_follow_up_phrases():
+	detector=DeterministicContextNeedsDetector()
+
+	queries=[
+		"Kindly explain in detail about the same.",
+		"Please continue from where we stopped.",
+		"Give more clarity on the same point.",
+		"Please check and confirm the same.",
+		"Do the needful on this.",
+	]
+
+	for query in queries:
+		needs=detector.detect(_request(query))
+		assert needs.query_type == "follow_up", query
+		assert needs.needs_cross_session is False, query
+		assert needs.should_refine_with_llm is True, query
+
+
+def test_context_needs_detector_supports_regional_prior_work_references():
+	detector=DeterministicContextNeedsDetector()
+
+	queries=[
+		"Same with previous one, please compare.",
+		"Refer to the earlier discussion and check this.",
+		"Based on our last discussion, is this matching?",
+		"As discussed yesterday, please compare this one.",
+	]
+
+	for query in queries:
+		needs=detector.detect(_request(query))
+		assert needs.needs_cross_session is True, query
+		assert needs.query_type == "comparative", query
+		assert needs.should_refine_with_llm is True, query
+
+
+def test_context_needs_detector_supports_regional_kb_and_action_phrases():
+	detector=DeterministicContextNeedsDetector()
+
+	kb_queries=[
+		"Kindly make this in our standard format.",
+		"Please follow same template only for this summary.",
+		"Use SOP format for this response.",
+	]
+	for query in kb_queries:
+		needs=detector.detect(_request(query))
+		assert needs.candidate_kb_needed is True, query
+		assert needs.query_type == "generative", query
+		assert needs.should_refine_with_llm is True, query
+
+	analytical_queries=[
+		"Please help to check whether this is correct.",
+		"Kindly check and revert on this.",
+		"Please confirm if this is correct.",
+	]
+	for query in analytical_queries:
+		needs=detector.detect(_request(query))
+		assert needs.query_type == "analytical", query
+		assert needs.needs_cross_session is False, query
+		assert needs.should_refine_with_llm is False, query
 
 
 def test_context_needs_detector_does_not_treat_this_only_as_follow_up():
@@ -87,6 +155,7 @@ def test_context_needs_detector_does_not_treat_this_only_as_follow_up():
 
 	assert needs.query_type == "analytical"
 	assert needs.needs_cross_session is False
+	assert needs.should_refine_with_llm is False
 
 
 def test_context_needs_detector_marks_document_scope_without_cross_session_load():
@@ -120,7 +189,91 @@ def test_context_needs_detector_keeps_kb_signal_as_candidate_only():
 
 	assert needs.candidate_kb_needed is True
 	assert needs.needs_cross_session is False
+	assert needs.should_refine_with_llm is True
 	assert "kb_candidate_reference" in needs.reasons
+
+
+class _FakeLLMResponse:
+	def __init__(self, content):
+		self.content=content
+
+
+class _FakeRefinerLLM:
+	def __init__(self, content):
+		self.content=content
+		self.calls=[]
+
+	async def ainvoke(self, messages):
+		self.calls.append(messages)
+		return _FakeLLMResponse(self.content)
+
+
+def test_context_plan_refiner_applies_safe_effective_query():
+	detector=DeterministicContextNeedsDetector()
+	plan=detector.detect(_request("Please use same format only for this summary."))
+	llm=_FakeRefinerLLM(
+		'{"effective_query":"Draft this summary using the same format from the prior discussion.",'
+		'"confidence":0.91,"intent":"generative","candidate_kb_needed":true,'
+		'"layout_hint":"brief_plus_evidence","reason":"User referenced a prior output format."}'
+	)
+	refiner=ContextPlanRefiner(language_model=llm)
+
+	refined=asyncio.run(refiner.refine(
+		request=_request("Please use same format only for this summary."),
+		plan=plan,
+		recent_messages=[
+			HumanMessage(content="Use this concise findings format."),
+			AIMessage(content="I used the concise findings format in the prior response."),
+		],
+	))
+
+	assert refined.refinement_applied is True
+	assert refined.effective_query == "Draft this summary using the same format from the prior discussion."
+	assert refined.query_type == "generative"
+	assert refined.candidate_kb_needed is True
+	assert "llm_refinement_applied" in refined.reasons
+
+
+def test_context_plan_refiner_rejects_entity_drift():
+	detector=DeterministicContextNeedsDetector()
+	plan=detector.detect(_request("Tell me more about that."))
+	llm=_FakeRefinerLLM(
+		'{"effective_query":"Tell me more about ACME Corp and the Q4 Report.",'
+		'"confidence":0.95,"intent":"follow_up","candidate_kb_needed":false,'
+		'"layout_hint":"standard","reason":"The query was a follow-up."}'
+	)
+	refiner=ContextPlanRefiner(language_model=llm)
+
+	refined=asyncio.run(refiner.refine(
+		request=_request("Tell me more about that."),
+		plan=plan,
+		recent_messages=[HumanMessage(content="We discussed the second item.")],
+	))
+
+	assert refined.refinement_applied is False
+	assert refined.effective_query == "Tell me more about that."
+	assert refined.refinement_rejected_reason == "entity_drift"
+
+
+def test_context_plan_refiner_rejects_unsafe_intent_transition():
+	detector=DeterministicContextNeedsDetector()
+	plan=detector.detect(_request("Please use same format only for this summary."))
+	llm=_FakeRefinerLLM(
+		'{"effective_query":"What is the status of this summary?",'
+		'"confidence":0.92,"intent":"factual","candidate_kb_needed":false,'
+		'"layout_hint":"evidence_first","reason":"The query asks for a status."}'
+	)
+	refiner=ContextPlanRefiner(language_model=llm)
+
+	refined=asyncio.run(refiner.refine(
+		request=_request("Please use same format only for this summary."),
+		plan=plan,
+		recent_messages=[HumanMessage(content="We used a concise summary format earlier.")],
+	))
+
+	assert refined.refinement_applied is False
+	assert refined.effective_query == "Please use same format only for this summary."
+	assert refined.refinement_rejected_reason == "intent_mismatch"
 
 
 class _FakeSummaryStore:

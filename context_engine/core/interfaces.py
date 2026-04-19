@@ -78,17 +78,13 @@ class ContextNeedsDetectorProtocol(Protocol):
 # ═══════════════════════════════════════════════════════════════════════════
 
 @runtime_checkable
-class QueryRewriterProtocol(Protocol):
-	"""Rewrites vague/follow-up queries into precise, context-aware queries."""
-	
-	async def rewrite(self, *, query: str, conversation_summary: str, recent_messages: List[BaseMessage],
-					  document_filenames: Optional[List[str]] = None, domain: str = "all") -> Any:
-		"""
-		Rewrite a query using conversation context.
-		
-		Returns a RewrittenQuery with the expanded query, detected intent,
-		key entities, and confidence score.
-		"""
+class ContextPlanRefinerProtocol(Protocol):
+	"""Optionally refines ContextPlan after session memory is available."""
+
+	async def refine(self, *, request: Any, plan: Any, conversation_summary: str = "",
+					 recent_messages: Optional[List[BaseMessage]] = None,
+					 document_filenames: Optional[List[str]] = None) -> Any:
+		"""Return a refined ContextPlan with effective query metadata."""
 		...
 
 

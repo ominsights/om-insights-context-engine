@@ -12,6 +12,7 @@ from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
+from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
 
 __all__=["DefaultMCPContextAssembler", "DefaultMessageBuilder", "PromptBuilder", "PromptComposer",
-		 "SmartContextManager", "DeterministicContextNeedsDetector", ]
+		 "SmartContextManager", "DeterministicContextNeedsDetector", "ContextPlanRefiner", ]

@@ -153,6 +153,18 @@ context_needs:
   kb_candidate_detection:
     enabled: true
 
+# Optional LLM refinement after deterministic context planning and session-memory
+# loading. This replaces the old standalone Step 6 rewrite-only call.
+context_plan_refinement:
+  # Below this, the deterministic query is used unchanged.
+  min_confidence: 0.6
+  # Refiner gets only recent context to avoid turning into a hidden planner.
+  max_history_messages: 4
+  # Refinement must stay fast because it is on the pre-tool critical path.
+  timeout_seconds: 10
+  # Prevent runaway rewrites from changing user intent or polluting retrieval.
+  max_effective_query_chars: 600
+
 # Context loading controls.
 context_loading:
   cross_session:
@@ -206,20 +218,18 @@ mcp:
     # AOSS (Amazon OpenSearch Serverless) threshold (default: 80.0, range: 0-100)
     aoss_threshold: 80.0
 
-# Query Rewriter Configuration
-# Rewrites vague/follow-up queries into precise, context-aware queries
-# using conversation history. The rewritten query flows through the entire
-# pipeline: tool selection, tool execution, and the main LLM prompt.
+# Deprecated compatibility: ContextPlanRefiner reads these as fallbacks when
+# context_plan_refinement.* is not set.
 query_rewriter:
   # Uses the fast LLM role from `llm.roles.fast` for model/provider selection.
-  # Temperature 0 for deterministic rewrites
+  # Temperature 0 for deterministic refinement.
   temperature: 0
-  # Timeout in seconds — rewriting should be fast
+  # Timeout in seconds — refinement should be fast.
   timeout_seconds: 10
-  # Minimum confidence threshold to use the rewritten query.
+  # Minimum confidence threshold to use the effective query.
   # Below this, the original query passes through unchanged.
   min_confidence: 0.6
-  # Maximum recent messages to include as context for rewriting.
+  # Maximum recent messages to include as context for refinement.
   # 4 messages = 2 full turns — enough context without adding latency.
   max_history_messages: 4
 
