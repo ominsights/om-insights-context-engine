@@ -24,6 +24,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 	Currently loads:
 	- Cross-session business summaries when explicitly needed
 	- User-selected Knowledge Base entries
+	- Auto-apply ambient KB entries when ContextNeeds says KB may help
 
 	The parallel execution framework supports adding more sources
 	(e.g., business profile, knowledge base) by adding tasks to load_all().
@@ -31,7 +32,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 	
 	def __init__(self, summary_store: BusinessSummaryStore, kb_loader: Optional[KBContextLoader] = None,
 					 timeout: float = 2.0, cross_session_enabled: bool = True,
-					 max_cross_session_summaries: int = 3):
+					 max_cross_session_summaries: int = 3, kb_enabled: bool = True):
 		"""
 		Initialize the parallel context loader.
 
@@ -41,12 +42,14 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			timeout: Timeout in seconds for each load operation (default: 2.0)
 			cross_session_enabled: Master switch for cross-session context loading
 			max_cross_session_summaries: Maximum session summaries loaded when needed
+			kb_enabled: Master switch for KB context loading
 		"""
 		self.summary_store=summary_store
 		self.kb_loader=kb_loader
 		self.timeout=timeout
 		self.cross_session_enabled=cross_session_enabled
 		self.max_cross_session_summaries=max(1, min(int(max_cross_session_summaries or 3), 10))
+		self.kb_enabled=kb_enabled
 
 	async def load_all(self, *, request: Any, context_needs: Any = None) -> ParallelLoadResult:
 		"""
@@ -81,14 +84,14 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 						 business_id=business_id, session_id=session_id,
 						 context_needs=context_needs.model_dump() if hasattr(context_needs, "model_dump") else None)
 
-		if self.kb_loader:
+		if self.kb_loader and self.kb_enabled:
 			filters=getattr(request, "filters", {}) or {}
 			metadata=getattr(request, "metadata", {}) or {}
-			kb_entry_ids=metadata.get("kb_entry_ids")
+			kb_entry_ids=self._normalize_entry_ids(metadata.get("kb_entry_ids"))
 			
-			# Only load KB entries if user explicitly selected them in Ask AI
-			# This is the guard: no selection = no KB injection = BAU flow
 			if kb_entry_ids:
+				# User-selected KB wins. The user deliberately chose exact entries,
+				# so selective artifacts like templates/checklists are allowed here.
 				tasks["kb_entries"]=self.kb_loader.load_kb_entries(business_id=business_id,
 																   domain=getattr(request, "domain", None),
 																   subdomain=filters.get("subdomain"),
@@ -96,6 +99,13 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 																   document_id=filters.get("document_id"),
 																   active_tools=getattr(request, "active_tools", []),
 																   entry_ids=kb_entry_ids, )
+			elif getattr(context_needs, "candidate_kb_needed", False):
+				# Detector-triggered KB is intentionally conservative: only ambient,
+				# user-configured auto-apply policies/style/terminology are loaded.
+				tasks["kb_entries"]=self.kb_loader.load_auto_apply_ambient_entries(
+					business_id=business_id, domain=getattr(request, "domain", None),
+					subdomain=filters.get("subdomain"), project_id=filters.get("project_id"),
+					document_id=filters.get("document_id"), active_tools=getattr(request, "active_tools", []), )
 		
 		results={}
 		load_times={}
@@ -120,6 +130,17 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 		if not self.cross_session_enabled:
 			return False
 		return bool(getattr(context_needs, "needs_cross_session", False))
+
+	@staticmethod
+	def _normalize_entry_ids(value: Any) -> list[str]:
+		"""Normalize UI-provided KB ids without treating a string as iterable chars."""
+		if not value:
+			return []
+		if isinstance(value, str):
+			return [value] if value.strip() else []
+		if isinstance(value, (list, tuple, set)):
+			return [str(entry_id).strip() for entry_id in value if str(entry_id).strip()]
+		return []
 	
 	async def _execute_with_timeout(self, name: str, coro):
 		"""Execute a coroutine with timeout and timing."""

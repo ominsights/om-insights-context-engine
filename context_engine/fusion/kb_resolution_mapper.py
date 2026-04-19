@@ -50,11 +50,10 @@ def map_raw_kb_to_resolved_context(raw_entries: List[Dict[str, Any]]) -> Resolve
 
 def build_ambient_prompt_block(resolved: ResolvedKBContext) -> str:
 	"""
-	Renders ALL user-selected KB entries into a text block for System Prompt injection.
+	Renders resolved KB entries into a text block for System Prompt injection.
 	
-	In V1, users explicitly choose which KB entries to apply per query.
-	Every selected entry should be injected regardless of type — the user
-	made a deliberate choice to include it.
+	Explicit UI selections may include any shape. Detector-triggered backend
+	auto-KB is constrained upstream to auto-apply ambient shapes only.
 	"""
 	blocks=[]
 	

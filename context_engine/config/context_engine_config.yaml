@@ -137,6 +137,10 @@ kb:
   default_token_budget: 2000
   # Maximum KB entries to include per request
   max_entries_per_request: 8
+  # Detector-triggered KB is narrower than UI-selected KB. It only loads
+  # user-configured auto-apply ambient entries (policy/style/terminology).
+  auto_apply_token_budget: 900
+  auto_apply_max_entries: 3
 
 # Pre-load context needs detection.
 # This runs before Step 5 loaders so optional context sources do not stall the
@@ -144,7 +148,8 @@ kb:
 context_needs:
   cross_session:
     enabled: true
-  # Future telemetry signal only. UI-selected KB remains the enforced path today.
+  # Detector signal for safe auto-apply ambient KB. Templates/checklists/exemplars
+  # remain explicit UI selections until semantic KB selection is built.
   kb_candidate_detection:
     enabled: true
 

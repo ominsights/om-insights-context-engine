@@ -2,6 +2,7 @@ import asyncio
 
 from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.memory.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_needs import ContextNeeds
 from context_engine.models.request import Request
@@ -137,6 +138,20 @@ class _FakeSummaryStore:
 		return self.summaries
 
 
+class _FakeKBLoader:
+	def __init__(self):
+		self.explicit_calls=[]
+		self.auto_apply_calls=[]
+
+	async def load_kb_entries(self, **kwargs):
+		self.explicit_calls.append(kwargs)
+		return [{"entry_id": "kb-explicit", "entry_type": "template_schema"}]
+
+	async def load_auto_apply_ambient_entries(self, **kwargs):
+		self.auto_apply_calls.append(kwargs)
+		return [{"entry_id": "kb-auto", "entry_type": "policy", "auto_apply": True}]
+
+
 def test_parallel_loader_skips_cross_session_when_not_needed():
 	store=_FakeSummaryStore()
 	loader=ParallelContextLoader(summary_store=store, kb_loader=None)
@@ -171,6 +186,99 @@ def test_parallel_loader_loads_bounded_cross_session_context_when_needed():
 	}]
 	assert result.business_summary["session_count"] == 1
 	assert "Prior review found a 500K liability cap." in result.business_summary["cross_session_context"]
+
+
+def test_parallel_loader_loads_explicit_kb_entries_from_ui_selection():
+	store=_FakeSummaryStore()
+	kb_loader=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader)
+
+	result=asyncio.run(loader.load_all(
+		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1", "kb-2"]}),
+		context_needs=ContextNeeds(candidate_kb_needed=True),
+	))
+
+	assert result.kb_entries == [{"entry_id": "kb-explicit", "entry_type": "template_schema"}]
+	assert kb_loader.explicit_calls[0]["entry_ids"] == ["kb-1", "kb-2"]
+	assert kb_loader.auto_apply_calls == []
+
+
+def test_parallel_loader_auto_loads_only_ambient_kb_when_detector_signals():
+	store=_FakeSummaryStore()
+	kb_loader=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader)
+
+	result=asyncio.run(loader.load_all(
+		request=_request("Please use same format only for this summary."),
+		context_needs=ContextNeeds(candidate_kb_needed=True),
+	))
+
+	assert result.kb_entries == [{"entry_id": "kb-auto", "entry_type": "policy", "auto_apply": True}]
+	assert kb_loader.explicit_calls == []
+	assert kb_loader.auto_apply_calls[0]["business_id"] == "biz-123"
+
+
+def test_parallel_loader_skips_kb_without_selection_or_detector_signal():
+	store=_FakeSummaryStore()
+	kb_loader=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader)
+
+	result=asyncio.run(loader.load_all(
+		request=_request("What does this section mean?"),
+		context_needs=ContextNeeds(candidate_kb_needed=False),
+	))
+
+	assert result.kb_entries == []
+	assert kb_loader.explicit_calls == []
+	assert kb_loader.auto_apply_calls == []
+
+
+def test_parallel_loader_respects_kb_master_switch():
+	store=_FakeSummaryStore()
+	kb_loader=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader, kb_enabled=False)
+
+	result=asyncio.run(loader.load_all(
+		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1"]}),
+		context_needs=ContextNeeds(candidate_kb_needed=True),
+	))
+
+	assert result.kb_entries == []
+	assert kb_loader.explicit_calls == []
+	assert kb_loader.auto_apply_calls == []
+
+
+def test_kb_loader_defensively_filters_unselected_entries():
+	entries=[
+		{"entry_id": "kb-1", "entry_type": "template_schema"},
+		{"entry_id": "kb-2", "entry_type": "policy"},
+	]
+
+	filtered=KBContextLoader._filter_resolved_entries(
+		entries=entries,
+		entry_ids=["kb-2"],
+		auto_apply_only=False,
+		entry_types=[],
+	)
+
+	assert filtered == [{"entry_id": "kb-2", "entry_type": "policy"}]
+
+
+def test_kb_loader_defensively_filters_auto_apply_ambient_entries():
+	entries=[
+		{"entry_id": "kb-policy", "entry_type": "policy", "auto_apply": True},
+		{"entry_id": "kb-template", "entry_type": "template_schema", "auto_apply": True},
+		{"entry_id": "kb-style-manual", "entry_type": "style_guide", "auto_apply": False},
+	]
+
+	filtered=KBContextLoader._filter_resolved_entries(
+		entries=entries,
+		entry_ids=[],
+		auto_apply_only=True,
+		entry_types=["policy", "style_guide", "terminology"],
+	)
+
+	assert filtered == [{"entry_id": "kb-policy", "entry_type": "policy", "auto_apply": True}]
 
 
 class _AggregateRepository:

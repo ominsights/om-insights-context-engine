@@ -246,12 +246,15 @@ class ContextEngineContainer(CoreInfraContainer):
 	kb_context_loader=providers.Singleton(KBContextLoader,
 										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
 										  timeout=CoreInfraContainer.config.kb.resolve_timeout,
-										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget, )
+										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget,
+										  auto_apply_token_budget=CoreInfraContainer.config.kb.auto_apply_token_budget,
+										  auto_apply_max_entries=CoreInfraContainer.config.kb.auto_apply_max_entries, )
 	
 	parallel_context_loader=providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
 												kb_loader=kb_context_loader, timeout=2.0,
 												cross_session_enabled=CoreInfraContainer.config.context_loading.cross_session.enabled,
-												max_cross_session_summaries=CoreInfraContainer.config.context_loading.cross_session.max_summaries, )
+												max_cross_session_summaries=CoreInfraContainer.config.context_loading.cross_session.max_summaries,
+												kb_enabled=CoreInfraContainer.config.kb.enabled, )
 	
 	context_loader=providers.Singleton(ContextLoader, store=CoreInfraContainer.session_memory_store,
 									   language_model=CoreInfraContainer.llm,
