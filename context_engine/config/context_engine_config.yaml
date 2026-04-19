@@ -10,7 +10,7 @@ mcp_server_url: "http://127.0.0.1:8001/sse"
 # `llm.roles.fast.*` is used for tool selection and quick decision paths.
 llm:
   # Primary model for response generation, KB refinement, and memory compression.
-  model: "gpt-5"
+  model: "gpt-4.1"
   # Slight temperature for richer analysis. 0.0 is deterministic but conservative —
   # the model picks the safest token every time, which can miss connections between
   # document sections. 0.1 adds just enough exploration for better synthesis.
@@ -194,43 +194,67 @@ query_rewriter:
 
 
 # Caching Configuration
+# Three-layer architecture:
+#   Layer 0: Provider prefix cache (automatic — OpenAI/Anthropic handle it via message ordering)
+#   Layer 1: Retrieval cache (MCPToolCache — caches tool results, especially document chunks)
+#   Layer 2: Dedup guard (ExactMatchCache — catches page refreshes, double-submits)
 caching:
-  # Semantic Cache Configuration (V2 — Tiered: Exact Match + Vector Search)
+  # Layer 2: Dedup Guard Configuration
   semantic_cache:
-    # Master switch for tiered cache (Tier 1 exact match)
-    # Set to true only after verifying in staging/dev
+    # Master switch for dedup guard
     enabled: true
-    # Tier 2 (semantic/vector search) — separate feature flag
-    # Enable when scale justifies the embedding model overhead (~200MB RAM)
-    tier2_enabled: false
-    # Similarity threshold for Tier 2 semantic hits (default: 0.92, range: 0-1)
-    similarity_threshold: 0.92
-    # Cache entry TTL in seconds (default: 1800 = 30 minutes)
-    # 30 minutes covers the typical professional work session.
-    # Professionals often re-run searches after reading results and refining.
-    # Bumped from 600 (10 min) — the quality gain is fewer redundant LLM calls
-    # during active analysis sessions.
-    ttl_seconds: 1800
-    # Maximum number of cache entries globally (default: 10000)
+    # Tier 2 semantic similarity (semantic matching belongs at retrieval layer, not response layer)
+    tier2_enabled: true
+    # Similarity threshold for Tier 2 (if ever enabled)
+    similarity_threshold: 0.90
+    # Dedup TTL: 3 minutes. Just long enough for page refreshes, short enough
+    # to never serve stale answers for evolving conversations.
+    # Previous: 1800 (30 min) — over-engineered for a <5% hit rate use case.
+    ttl_seconds: 180
+    # Maximum number of cache entries globally
     max_entries: 10000
-    # Maximum entries per business (prevents one business from hogging cache)
+    # Maximum entries per scope (business + session)
     max_entries_per_scope: 50
-    # Local embedding model for Tier 2 semantic similarity
-    # all-MiniLM-L6-v2: 384 dims, ~5ms on CPU, zero external API calls
+    # Local embedding model for Tier 2 (if ever enabled)
     embedding_model: "all-MiniLM-L6-v2"
-    # HNSW index parameters for Tier 2 (Redis Vector Search)
+    # HNSW index parameters for Tier 2
     hnsw:
       m: 16
       ef_construction: 200
       ef_runtime: 50
-  
-  # MCP Tool Result Cache Configuration
-  tool_cache:
-    # Enable tool result caching (default: true)
+      
+  # Tier 2: Session Semantic Cache
+  # Caches conversational context directly to skip tool execution
+  session_cache:
     enabled: true
-    # Default TTL for tool results in seconds (default: 300 = 5 minutes)
+    similarity_threshold: 0.70
+    max_entries_per_scope: 20
+    ttl_seconds: 3600
+    context_window: 2
+  
+  # Layer 1: Tool Result Cache Configuration (MCPToolCache)
+  # Two matching strategies:
+  #   - Search tools (document_search): Semantic similarity matching via SimilarityEvaluator.
+  #     Stores query embeddings alongside results. New queries compared against cached
+  #     query embeddings within the same document scope. Hit = cosine similarity >= threshold.
+  #   - Non-search tools: Exact args hash matching (deterministic, zero false positives).
+  tool_cache:
+    enabled: true
+    # Default TTL for tool results (5 minutes)
     default_ttl: 300
-    # Tool-specific TTL overrides (in seconds)
+    # Cosine similarity threshold for semantic-matched search tools.
+    # 0.85 is safe for same-scope comparisons (same document context).
+    # Lower = more hits but risk of returning irrelevant chunks.
+    # Higher = fewer hits but every hit is highly relevant.
+    similarity_threshold: 0.85
+    # Max cached entries per document scope (LRU eviction when full).
+    # 10 entries covers a typical analysis session (5-10 different queries
+    # about the same document before the user moves on).
+    max_entries_per_scope: 10
+    # Which tools use semantic matching (others use exact hash)
+    search_tools:
+      - document_search
+    # Tool-specific TTL overrides
     tool_specific_ttl:
       database_query: 600
       api_call: 180
@@ -280,3 +304,4 @@ performance:
 observability:
   # Minimum log level (DEBUG, INFO, WARNING, ERROR)
   min_log_level: "INFO"
+

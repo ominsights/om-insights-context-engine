@@ -109,3 +109,53 @@ async def extract_style(body: StyleExtractionRequest):
 	except Exception as e:
 		logger.warning(f"Style extraction endpoint error: {e}")
 		return MCPResponse(success=True, data={"entries": []})
+
+
+@router.get("/v1/context-engine/session/{session_id}/summary", dependencies=[Depends(_verify_api_key)])
+@api_handler(debug=False)
+async def get_session_summary(session_id: str, business_id: str = None):
+	"""
+	Get the AI-generated session summary from longterm_summaries.
+
+	Returns the rolling LLM-compressed summary for a session, including
+	turn count and last update time. Used by the UI to show a quick
+	preview of what a session was about (eye icon in session sidebar).
+
+	This reads from the context-engine MongoDB (longterm_summaries),
+	NOT from the business-service chat_sessions collection.
+	"""
+	import asyncio
+	container = ContainerManager.get_container()
+	summary_store = container.summary_store()
+
+	try:
+		doc = await asyncio.to_thread(
+			summary_store.get_summaries,
+			business_id=business_id or "unknown",
+			data_type="general",
+			session_id=session_id,
+		)
+
+		if not doc:
+			return MCPResponse(success=True, data={
+				"session_id": session_id,
+				"summary": None,
+				"turn_count": 0,
+				"has_summary": False,
+			})
+
+		return MCPResponse(success=True, data={
+			"session_id": session_id,
+			"summary": doc.get("session_summary") or doc.get("user_intent_summary", ""),
+			"turn_count": doc.get("turn_count", 0),
+			"last_updated": str(doc.get("last_updated", "")),
+			"has_summary": True,
+		})
+	except Exception as e:
+		logger.warning(f"Session summary fetch failed for {session_id}: {e}")
+		return MCPResponse(success=True, data={
+			"session_id": session_id,
+			"summary": None,
+			"turn_count": 0,
+			"has_summary": False,
+		})

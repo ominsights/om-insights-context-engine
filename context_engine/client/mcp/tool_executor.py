@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 
-from context_engine.cache.mcp_tool_cache import MCPToolCache
+from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.client.mcp.interfaces.interfaces import ToolExecutor
 from shared_layer.logging import StructuredLogger
 

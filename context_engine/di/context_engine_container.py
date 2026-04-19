@@ -31,14 +31,15 @@ To extend further:
 
 from dependency_injector import containers, providers
 
-from context_engine.cache.cache_interceptor import CacheInterceptor
+from context_engine.cache.dedup.cache_interceptor import CacheInterceptor
 # Caching (V2 tiered)
-from context_engine.cache.cache_stats import CacheStats
-from context_engine.cache.embedding_service import LocalEmbeddingService
-from context_engine.cache.exact_match_cache import ExactMatchCache
-from context_engine.cache.mcp_tool_cache import MCPToolCache
-from context_engine.cache.semantic_cache_v2 import SemanticCacheV2
-from context_engine.cache.tiered_cache import TieredCache
+from context_engine.cache.dedup.cache_stats import CacheStats
+from context_engine.cache.core.embedding_service import LocalEmbeddingService
+from context_engine.cache.dedup.exact_match_cache import ExactMatchCache
+from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
+from context_engine.cache.session.session_semantic_cache import SessionSemanticCache
+from context_engine.cache.core.similarity_evaluator import SimilarityEvaluator
+from context_engine.cache.dedup.tiered_cache import TieredCache
 from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
 # MCP
 from context_engine.di.mcp_client_container import MCPClientContainer
@@ -153,37 +154,49 @@ class ContextEngineContainer(CoreInfraContainer):
 	# ═══════════════════════════════════════════════════════════════════════════
 	# MCP COMPONENTS
 	# ═══════════════════════════════════════════════════════════════════════════
-	
-	mcp_tool_cache=providers.Singleton(MCPToolCache, redis_client=CoreInfraContainer.async_redis_client,
-									   default_ttl=CoreInfraContainer.config.caching.tool_cache.default_ttl,
-									   tool_ttl_config=CoreInfraContainer.config.caching.tool_cache.tool_specific_ttl, )
 
-	mcp=providers.Container(MCPClientContainer, config=CoreInfraContainer.config.mcp, tool_cache=mcp_tool_cache,
-							shared_llm=CoreInfraContainer.fast_llm, )
-	
+	# mcp is defined lower down because it depends on mcp_tool_cache
+
 	# ═══════════════════════════════════════════════════════════════════════════
 	# CACHING
 	# ═══════════════════════════════════════════════════════════════════════════
-	
+
 	# V2 Tiered Cache Components
 	embedding_service=providers.Singleton(LocalEmbeddingService,
 										  model_name=CoreInfraContainer.config.caching.semantic_cache.embedding_model, )
+
+	# Reusable similarity evaluator — shared across Layer 1 (tool cache) and future Tier 2 (session cache)
+	similarity_evaluator=providers.Singleton(SimilarityEvaluator,
+											 embedding_service=embedding_service,
+											 default_threshold=0.85, )
+
+	# Layer 1: Tool result cache with semantic matching for search tools
+	mcp_tool_cache=providers.Singleton(MCPToolCache, redis_client=CoreInfraContainer.async_redis_client,
+									   default_ttl=CoreInfraContainer.config.caching.tool_cache.default_ttl,
+									   tool_ttl_config=CoreInfraContainer.config.caching.tool_cache.tool_specific_ttl,
+									   similarity_evaluator=similarity_evaluator,
+									   similarity_threshold=0.85,
+									   max_entries_per_scope=10, )
+									   
+	mcp=providers.Container(MCPClientContainer, config=CoreInfraContainer.config.mcp, tool_cache=mcp_tool_cache,
+							shared_llm=CoreInfraContainer.fast_llm, )
+	
 	
 	exact_match_cache=providers.Singleton(ExactMatchCache, redis_client=CoreInfraContainer.async_redis_client,
-										  default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds, )
+										  default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds, )  # 180s dedup TTL
 	
-	semantic_cache_v2=providers.Singleton(SemanticCacheV2, redis_client=CoreInfraContainer.async_redis_client,
-										  embedding_service=embedding_service,
-										  similarity_threshold=CoreInfraContainer.config.caching.semantic_cache.similarity_threshold,
-										  default_ttl=CoreInfraContainer.config.caching.semantic_cache.ttl_seconds,
-										  max_entries_per_scope=CoreInfraContainer.config.caching.semantic_cache.max_entries_per_scope, )
+	session_semantic_cache=providers.Singleton(SessionSemanticCache, redis_client=CoreInfraContainer.async_redis_client,
+										  similarity_evaluator=similarity_evaluator,
+										  similarity_threshold=CoreInfraContainer.config.caching.session_cache.similarity_threshold,
+										  ttl_seconds=CoreInfraContainer.config.caching.session_cache.ttl_seconds,
+										  max_entries_per_scope=CoreInfraContainer.config.caching.session_cache.max_entries_per_scope, )
 	
 	cache_stats=providers.Singleton(CacheStats, redis_client=CoreInfraContainer.async_redis_client, )
 	
-	tiered_cache=providers.Singleton(TieredCache, exact_cache=exact_match_cache, semantic_cache=semantic_cache_v2,
+	tiered_cache=providers.Singleton(TieredCache, exact_cache=exact_match_cache, semantic_cache=session_semantic_cache,
 									 stats=cache_stats,
 									 enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
-									 tier2_enabled=CoreInfraContainer.config.caching.semantic_cache.tier2_enabled, )
+									 tier2_enabled=CoreInfraContainer.config.caching.session_cache.enabled, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# CONTEXT COMPONENTS
@@ -266,4 +279,5 @@ class ContextEngineContainer(CoreInfraContainer):
 											   kb_refinement_phase=kb_refinement_phase, )
 	
 	cache_interceptor=providers.Singleton(CacheInterceptor, service=context_engine_service, tiered_cache=tiered_cache,
-										  enabled=CoreInfraContainer.config.caching.semantic_cache.enabled, )
+										  enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
+										  session_memory_store=CoreInfraContainer.session_memory_store, )

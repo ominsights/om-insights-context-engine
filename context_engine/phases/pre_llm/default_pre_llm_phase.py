@@ -10,9 +10,11 @@ Orchestrates the pre-LLM processing pipeline with injectable sub-components:
 4. Prompt Building (PromptBuilderProtocol)
 """
 
+import json
 import asyncio
 from typing import Any, Optional, Tuple
 
+from langchain.schema import SystemMessage, HumanMessage
 from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoaderProtocol, ToolExecutorProtocol,
 											PromptBuilderProtocol, QueryRewriterProtocol, )
 from context_engine.core.phases import PreLLMPhaseProtocol, MCPContextAssemblerProtocol
@@ -97,6 +99,48 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		# Step 1: Load Context (Parallel)
 		langchain_memory, session_context, business_resources=await self._load_context(request, tracker)
 		
+		# ── Session Semantic Cache Fast Path ──
+		if request.metadata and request.metadata.get("session_cache_payload"):
+			tracker.start_stage("semantic_cache_fast_path")
+			payload = request.metadata.get("session_cache_payload", {})
+			
+			# Assemble minimal MCPContext to carry through `response_mode` and `kb_context`
+			mcp_context = self.mcp_assembler.assemble(request, langchain_memory, business_resources, tracker)
+			mcp_context.response_mode = payload.get("response_mode")
+			
+			cached_response = payload.get("response", "")
+			tool_results = payload.get("tool_results", [])
+			
+			# P1 FIX: Bounded Memory Growth Constraint
+			# Ensure that the heavily appended context doesn't blow out the 48k context window.
+			if tool_results:
+				# Cap to top 15 chunks logically deduplicated
+				tool_results = tool_results[:15]
+				chunks_context = "\n\n--- MERGED EVIDENCE CHUNKS ---\n"
+				chunks_context += json.dumps(tool_results, indent=2, default=str)
+				cached_response += chunks_context
+			
+			# Construct lightweight context prompt avoiding full 8-layer assembly
+			sys_msg = SystemMessage(content=(
+				"You are operating in a fast-track follow-up mode.\n"
+				"Use the established context from previous turns to answer the user's new query.\n\n"
+				f"--- PREVIOUS TURN CONTEXT ---\n{cached_response}\n--- END PREVIOUS TURN CONTEXT ---"
+			))
+			# Also prepend the original conversational history for continuity
+			final_messages = list(langchain_memory.chat_memory.messages[-4:]) if langchain_memory and langchain_memory.chat_memory else []
+			final_messages.insert(0, sys_msg)
+			final_messages.append(HumanMessage(content=request.query))
+			
+			tracker.end_stage("semantic_cache_fast_path", metadata={"bypassed_tools": True})
+			
+			return PreLLMResult(
+				final_messages=final_messages, 
+				mcp_context=mcp_context, 
+				langchain_memory=langchain_memory,
+				session_context=session_context, 
+				debug_logs=["Session Semantic Cache HIT: Bypassed tool execution and prompt assembly."]
+			)
+
 		# Step 1.5: Query Rewrite (uses conversation context to expand vague queries)
 		# Skip rewrite when user explicitly selected tools — the rewrite is primarily
 		# for improving tool selection, which is already bypassed with active_tools.

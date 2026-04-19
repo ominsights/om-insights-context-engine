@@ -66,8 +66,10 @@ class Request(BaseModel):
 																				  description="Unique identifier for this specific request")
 	business_id: constr(strip_whitespace=True, min_length=3, max_length=100)=Field(...,
 																				   description="Identifier for the business/tenant making the request")
-	domain: Optional[Literal["all", "legal", "ca", "consulting", "healthcare", "food_beverage"]]=Field("all",
-																									   description="Business domain for tool filtering (determines which tools are available)")
+	domain: Optional[constr(strip_whitespace=True, max_length=50)]=Field("all",
+																		description="Business domain for tool filtering (e.g., legal, ca, consulting). "
+																					"New verticals are added without code changes — the value flows "
+																					"through to MCP Server for data-driven tool filtering.")
 	tier: Optional[Literal["free", "pro", "enterprise"]]=Field("free",
 															   description="Subscription tier for tool access control")
 	user_id: Optional[constr(strip_whitespace=True, max_length=100)]=Field(None,

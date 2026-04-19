@@ -21,8 +21,8 @@ from typing import Optional, Dict, Any
 
 from redis.asyncio import Redis as AsyncRedis
 
-from context_engine.cache.cache_scope import CacheScope
-from context_engine.cache.embedding_service import LocalEmbeddingService
+from context_engine.cache.core.cache_scope import CacheScope
+from context_engine.cache.core.embedding_service import LocalEmbeddingService
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("semantic-cache-v2")

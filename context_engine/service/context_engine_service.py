@@ -100,8 +100,87 @@ class ContextEngineService:
 		with self.telemetry.track_request(request, trace_id=trace_id) as tracker:
 			try:
 				# ───────────────────────────────────────────────────────────────
-				# PRE-LLM PHASE
+				# CHECK: Session cache hit? Skip Phase 1, use cached context.
+				# The CacheInterceptor attaches cached tool results + response
+				# to request.metadata["session_cache_payload"] on a Tier 2 hit.
+				# We skip the expensive Phase 1 (context loading, tool execution,
+				# prompt assembly) and go straight to LLM with cached context.
 				# ───────────────────────────────────────────────────────────────
+				session_payload = (getattr(request, "metadata", None) or {}).get("session_cache_payload")
+				
+				if session_payload:
+					tracker.start_stage("session_cache_prompt")
+					
+					# Build lightweight prompt from cached context
+					from langchain_core.messages import SystemMessage, HumanMessage
+					
+					cached_response = session_payload.get("response", "")
+					cached_tools = session_payload.get("tool_results", [])
+					
+					# Format cached tool results as context
+					context_parts = []
+					for chunk in cached_tools:
+						content = chunk.get("content", "") if isinstance(chunk, dict) else str(chunk)
+						if content:
+							context_parts.append(content)
+					
+					context_block = "\n\n".join(context_parts[:20])  # Cap at 20 chunks
+					
+					messages = [
+						SystemMessage(content=(
+							"You are a professional AI assistant. The user is continuing a conversation. "
+							"Use the following context from earlier in this session to answer their new question. "
+							"If the context doesn't fully answer the question, say so honestly."
+						)),
+						SystemMessage(content=f"CACHED CONTEXT FROM THIS SESSION:\n{context_block}"),
+						SystemMessage(content=f"PREVIOUS RESPONSE ON THIS TOPIC:\n{cached_response[:2000]}"),
+						HumanMessage(content=request.query),
+					]
+					
+					tracker.end_stage("session_cache_prompt", metadata={"cached_chunks": len(cached_tools)})
+					
+					# Go directly to LLM phase (skip Phase 1 entirely)
+					llm_result = await self.llm_phase.execute(messages, None, tracker)
+					
+					# Lightweight memory append: persist this turn to session memory
+					# so subsequent queries (cache hit or miss) have continuity.
+					# This is NOT the full Post-LLM persistence (no compression, no summary,
+					# no MongoDB write). Just a Redis append so the conversation history
+					# includes this turn. Full persistence catches up on next pipeline run.
+					try:
+						import asyncio as _aio
+						from context_engine.models.session import ChatMessage as CEChatMessage
+						from context_engine.di.container_manager import ContainerManager as _CM
+						_store = _CM.get_container().session_memory_store()
+						await _aio.to_thread(
+							_store.append_messages,
+							business_id=request.business_id,
+							session_id=request.session_id,
+							user_id=request.user_id,
+							msgs=[
+								CEChatMessage(role="user", content=request.query),
+								CEChatMessage(role="assistant", content=llm_result.response_text,
+											  meta={"source": "session_cache_hit"}),
+							],
+						)
+					except Exception as e:
+						logger.warning(f"Lightweight memory append failed (non-fatal): {e}")
+					
+					tracker.complete(response=llm_result.response_text, status="success",
+									 metadata={"session_cache_hit": True})
+					
+					return {
+						"response": llm_result.response_text,
+						"response_mode": session_payload.get("response_mode", "auto"),
+						"debug_logs": ["Session cache hit — Phase 1 skipped"] if request.debug else [],
+						"execution_warnings": [w.model_dump() for w in tracker.warnings],
+					}
+				
+				# ───────────────────────────────────────────────────────────────
+				# FULL PIPELINE (no session cache hit)
+				# ───────────────────────────────────────────────────────────────
+				
+				# PRE-LLM PHASE
 				pre_llm_result=await self.pre_llm_phase.execute(request, tracker)
 				
 				# ───────────────────────────────────────────────────────────────
@@ -136,7 +215,8 @@ class ContextEngineService:
 				
 				return {"response": llm_result.response_text, "response_mode": response_mode,
 						"debug_logs": pre_llm_result.debug_logs if request.debug else [],
-						"execution_warnings": [w.model_dump() for w in tracker.warnings]}
+						"execution_warnings": [w.model_dump() for w in tracker.warnings],
+						"_internal_tool_results": self._extract_tool_messages(pre_llm_result.final_messages)}
 			
 			except ContextEngineException:
 				# Re-raise domain exceptions (already have context)
@@ -148,3 +228,11 @@ class ContextEngineService:
 				tracker.complete(status="error")
 				raise ContextEngineException(message=f"Request processing failed: {str(e)}", stage="request_processing",
 											 component="ContextEngineService", cause=e)
+
+	@staticmethod
+	def _extract_tool_messages(messages) -> list:
+		"""Extract ToolMessage objects from the final message sequence for cache storage."""
+		from langchain_core.messages import ToolMessage
+		if not messages:
+			return []
+		return [m for m in messages if isinstance(m, ToolMessage)]

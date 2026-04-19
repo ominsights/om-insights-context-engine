@@ -211,3 +211,45 @@ class PostProcessorProtocol(Protocol):
 	def process_tool_messages(self, messages: List[BaseMessage]) -> List[BaseMessage]:
 		"""Process and transform tool result messages."""
 		...
+
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# CACHE EVALUATION PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class SimilarityEvaluatorProtocol(Protocol):
+	"""
+	Reusable semantic similarity evaluation for any cache layer.
+
+	Used by Layer 1 (tool result cache), Tier 2 (session cache), and any
+	future cache layer that needs semantic matching.
+
+	Implementations must be stateless and thread-safe (DI singleton).
+	"""
+
+	def embed(self, text: str) -> List[float]:
+		"""Compute normalized embedding for a text."""
+		...
+
+	def similarity(self, embedding_a: List[float], embedding_b: List[float]) -> float:
+		"""Cosine similarity between two normalized embeddings."""
+		...
+
+	def is_match(self, query_embedding: List[float], candidate_embedding: List[float],
+				 threshold: Optional[float] = None) -> Tuple[bool, float]:
+		"""Evaluate if two embeddings match above threshold. Returns (match, score)."""
+		...
+
+	def find_best_match(self, query_embedding: List[float],
+						candidates: List[List[float]],
+						threshold: Optional[float] = None) -> Optional[Any]:
+		"""Find the best matching candidate above threshold."""
+		...
+
+	def find_all_matches(self, query_embedding: List[float],
+						 candidates: List[List[float]],
+						 threshold: Optional[float] = None) -> List[Any]:
+		"""Find all matching candidates above threshold, sorted by score descending."""
+		...
