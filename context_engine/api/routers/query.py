@@ -69,7 +69,7 @@ async def context_engine_options(request: FastAPIRequest):
 	)
 
 
-@router.delete("/v1/context-engine/cache/{business_id}")
+@router.delete("/v1/context-engine/cache/{business_id}", dependencies=[Depends(_verify_api_key)])
 async def invalidate_business_cache(business_id: str):
 	"""
 	Invalidate all cached responses for a business (both tiers).
@@ -83,7 +83,7 @@ async def invalidate_business_cache(business_id: str):
 	return MCPResponse(success=success, data={"business_id": business_id, "cache_cleared": success})
 
 
-@router.get("/v1/context-engine/cache/stats")
+@router.get("/v1/context-engine/cache/stats", dependencies=[Depends(_verify_api_key)])
 async def get_cache_stats():
 	"""Get tiered cache statistics (Tier 1 exact + Tier 2 semantic)."""
 	container=ContainerManager.get_container()
@@ -92,7 +92,7 @@ async def get_cache_stats():
 	return MCPResponse(success=True, data=stats)
 
 
-@router.post("/v1/context-engine/extract-style")
+@router.post("/v1/context-engine/extract-style", dependencies=[Depends(_verify_api_key)])
 async def extract_style(body: StyleExtractionRequest):
 	"""
 	Extract reusable style rules from a document via StyleExtractor.

@@ -29,6 +29,7 @@ logger=StructuredLogger.get_logger("context-engine.kb-loader")
 # Default Business Service base URL (overridden via config)
 _DEFAULT_BUSINESS_SERVICE_URL="http://localhost:8005"
 _AUTO_APPLY_AMBIENT_ENTRY_TYPES=["policy", "style_guide", "terminology"]
+_INTERNAL_SERVICE_KEY_HEADER="X-Internal-Service-Key"
 
 
 class KBContextLoader(KBUsageTrackerProtocol):
@@ -44,7 +45,8 @@ class KBContextLoader(KBUsageTrackerProtocol):
 		  └── _load_kb_entries()          ← this loader
 	"""
 	
-	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL, timeout: float = 2.0,
+	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL,
+				 internal_service_api_key: str = "", timeout: float = 2.0,
 				 default_token_budget: int = 2000, auto_apply_token_budget: int = 900,
 				 auto_apply_max_entries: int = 3, ):
 		"""
@@ -52,12 +54,14 @@ class KBContextLoader(KBUsageTrackerProtocol):
 
 		Args:
 			business_service_url: Base URL of the Business Service API
+			internal_service_api_key: Shared key for Business Service internal KB routes
 			timeout: HTTP request timeout in seconds
 			default_token_budget: Default max tokens for KB context
 			auto_apply_token_budget: Token budget for detector-triggered ambient KB
 			auto_apply_max_entries: Max auto-apply ambient entries to load
 		"""
 		self.business_service_url=business_service_url.rstrip("/")
+		self.internal_service_api_key=(internal_service_api_key or "").strip()
 		self.timeout=timeout
 		self.default_token_budget=default_token_budget
 		self.auto_apply_token_budget=auto_apply_token_budget
@@ -107,9 +111,8 @@ class KBContextLoader(KBUsageTrackerProtocol):
 
 		# Propagate trace_id for cross-service log correlation
 		from shared_layer.logging.context import LogContext as _LogCtx
-		from shared_layer.logging.middleware import TRACE_ID_HEADER
 		trace_id = _LogCtx.get_dict().get("trace_id")
-		outbound_headers = {TRACE_ID_HEADER: trace_id} if trace_id else {}
+		outbound_headers = self._outbound_headers(trace_id=trace_id)
 
 		for attempt in range(max_retries):
 			try:
@@ -215,12 +218,20 @@ class KBContextLoader(KBUsageTrackerProtocol):
 		
 		try:
 			from shared_layer.logging.context import LogContext as _LogCtx
-			from shared_layer.logging.middleware import TRACE_ID_HEADER
 			trace_id = _LogCtx.get_dict().get("trace_id")
-			headers = {TRACE_ID_HEADER: trace_id} if trace_id else {}
 			async with httpx.AsyncClient(timeout=self.timeout) as client:
-				response=await client.post(track_url, json=payload, headers=headers)
+				response=await client.post(track_url, json=payload, headers=self._outbound_headers(trace_id=trace_id))
 				if response.status_code!=200:
 					logger.warning(f"KB track usage failed with status {response.status_code}", business_id=business_id)
 		except Exception as e:
 			logger.warning(f"KB track usage failed: {e}", business_id=business_id, error=str(e))
+
+	def _outbound_headers(self, *, trace_id: Optional[str] = None) -> Dict[str, str]:
+		"""Build outbound headers for CE -> Business Service internal KB calls."""
+		headers: Dict[str, str]={}
+		if trace_id:
+			from shared_layer.logging.middleware import TRACE_ID_HEADER
+			headers[TRACE_ID_HEADER]=trace_id
+		if self.internal_service_api_key:
+			headers[_INTERNAL_SERVICE_KEY_HEADER]=self.internal_service_api_key
+		return headers

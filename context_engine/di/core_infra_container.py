@@ -208,6 +208,12 @@ def load_runtime_overrides() -> Dict[str, Any]:
 		overrides.setdefault("mongo", {})["db_name"]=os.getenv("MONGODB_DATABASE")
 	if os.getenv("BUSINESS_SERVICE_URL"):
 		overrides.setdefault("kb", {})["business_service_url"]=os.getenv("BUSINESS_SERVICE_URL")
+	if os.getenv("INTERNAL_SERVICE_API_KEY"):
+		overrides.setdefault("kb", {})["internal_service_api_key"]=os.getenv("INTERNAL_SERVICE_API_KEY")
+	elif os.getenv("CE_API_KEY"):
+		# CE_API_KEY is already provisioned for the public CE edge; reuse it for
+		# CE -> Business Service internal KB calls so both services share one secret.
+		overrides.setdefault("kb", {})["internal_service_api_key"]=os.getenv("CE_API_KEY")
 	if os.getenv("MCP_SERVER_URL"):
 		mcp_url=os.getenv("MCP_SERVER_URL")
 		overrides["mcp_server_url"]=mcp_url

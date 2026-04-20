@@ -251,6 +251,7 @@ class ContextEngineContainer(CoreInfraContainer):
 	
 	kb_context_loader=providers.Singleton(KBContextLoader,
 										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
+										  internal_service_api_key=CoreInfraContainer.config.kb.internal_service_api_key,
 										  timeout=CoreInfraContainer.config.kb.resolve_timeout,
 										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget,
 										  auto_apply_token_budget=CoreInfraContainer.config.kb.auto_apply_token_budget,

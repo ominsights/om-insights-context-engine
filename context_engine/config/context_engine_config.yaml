@@ -117,7 +117,7 @@ memory:
   # Number of raw messages to save to MongoDB for session restoration.
   # 16 messages = 8 full turns. When Redis expires and we restore from MongoDB,
   # these messages give the LLM specific recall ("you found clause 4.2 has a $500K cap")
-  # instead of just vague summary context ("you discussed contract clauses").
+  # instead of just vague summary context ("you discussed earlier items").
   # Bumped from 12 — more raw messages = better restoration quality.
   mongo_keep_messages: 16
   # Track KB entries applied in session metadata for summary enrichment.
@@ -131,6 +131,9 @@ kb:
   enabled: true
   # Business Service URL for /resolve endpoint
   business_service_url: "http://localhost:8005"
+  # Shared service-to-service key for Business Service internal KB routes.
+  # Production injects this from the CE_API_KEY secret via runtime env.
+  internal_service_api_key: ""
   # Timeout for KB resolution HTTP call (seconds)
   resolve_timeout: 2.0
   # Default max tokens for KB context per request
@@ -161,7 +164,8 @@ context_plan_refinement:
   # Refiner gets only recent context to avoid turning into a hidden planner.
   max_history_messages: 4
   # Refinement must stay fast because it is on the pre-tool critical path.
-  timeout_seconds: 10
+  # Keep this well below API Gateway's 30s ceiling; fail-open on timeout.
+  timeout_seconds: 2
   # Prevent runaway rewrites from changing user intent or polluting retrieval.
   max_effective_query_chars: 600
 
@@ -225,7 +229,7 @@ query_rewriter:
   # Temperature 0 for deterministic refinement.
   temperature: 0
   # Timeout in seconds — refinement should be fast.
-  timeout_seconds: 10
+  timeout_seconds: 2
   # Minimum confidence threshold to use the effective query.
   # Below this, the original query passes through unchanged.
   min_confidence: 0.6
