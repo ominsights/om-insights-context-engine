@@ -1,6 +1,6 @@
 from typing import List, Optional, Dict, Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, Field
 
 from context_engine.models.execution_policy import ExecutionPolicy
@@ -28,7 +28,7 @@ class MCPContext(BaseModel):
 		request: The original incoming request containing query and metadata
 		session_id: Unique identifier for the conversation session
 		conversation_id: Optional identifier for the specific conversation thread
-		history: List of previous messages in the conversation (LangChain HumanMessage format)
+		history: Provider-safe previous conversational messages for tool selection
 		memory: Dictionary containing long-term memory (cross-session context, business summaries)
 		summary_memory: Rolling conversation summary for efficient prompt construction
 		resources: List of domain-specific resources and context data
@@ -49,8 +49,8 @@ class MCPContext(BaseModel):
 										 description="Optional identifier for the specific conversation thread within a session")
 	
 	# Memory and Prompt History
-	history: List[HumanMessage]=Field(default_factory=list,
-									  description="List of previous messages in the conversation (LangChain HumanMessage format)")
+	history: List[BaseMessage]=Field(default_factory=list,
+									 description="Provider-safe previous conversational messages for tool selection")
 	memory: Dict[str, Any]=Field(default_factory=dict,
 								 description="Dictionary containing long-term memory such as AI-generated summaries and business context")
 	summary_memory: str=Field(default="",
