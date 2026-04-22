@@ -38,7 +38,9 @@ class MCPClientContainer(containers.DeclarativeContainer):
 	tool_cache=providers.Dependency()
 	
 	# --- Tool loader ---
-	tool_loader=providers.Singleton(MCPToolLoader, transport=transport)
+	tool_loader=providers.Singleton(MCPToolLoader, transport=transport,
+									discovery_cache_ttl_seconds=config.tool_discovery.cache_ttl_seconds.as_float(),
+									discovery_cache_max_entries=config.tool_discovery.cache_max_entries.as_int())
 	
 	# --- Tool selector (LLM-based) ---
 	tool_selector=providers.Singleton(LLMToolSelector, language_model=shared_llm,
@@ -46,7 +48,8 @@ class MCPClientContainer(containers.DeclarativeContainer):
 									  include_summary=config.tool_selection.get('include_summary', True))
 	
 	# --- Tool invoker ---
-	tool_invoker=providers.Singleton(ToolInvoker, tool_cache=tool_cache)
+	tool_invoker=providers.Singleton(ToolInvoker, tool_cache=tool_cache,
+									 timeout=config.tool_execution.timeout_seconds.as_float())
 	
 	# --- Post-processors ---
 	postprocessors=providers.List(
@@ -59,4 +62,12 @@ class MCPClientContainer(containers.DeclarativeContainer):
 	# --- MCP Client ---
 	mcp_client=providers.Singleton(MCPClient, transport=transport, language_model_client=shared_llm,
 								   tool_loader=tool_loader, tool_selector=tool_selector, tool_executor=tool_invoker,
-								   postprocessors=postprocessors, tracer=tracer, timeout=config.timeout.as_int(), )
+								   postprocessors=postprocessors, tracer=tracer, timeout=config.timeout.as_int(),
+								   request_deadline_seconds=config.request_deadline_seconds.as_float(),
+								   tool_discovery_timeout_seconds=config.tool_discovery.timeout_seconds.as_float(),
+								   tool_selection_timeout_seconds=config.tool_selection.timeout_seconds.as_float(),
+								   tool_execution_timeout_seconds=config.tool_execution.timeout_seconds.as_float(),
+								   recovery_generation_timeout_seconds=config.retrieval_recovery.generation_timeout_seconds.as_float(),
+								   min_recovery_budget_seconds=config.retrieval_recovery.min_budget_seconds.as_float(),
+								   retrieval_tool_categories=config.retrieval_recovery.tool_categories,
+								   retrieval_tool_fallbacks=config.retrieval_recovery.fallback_tools, )

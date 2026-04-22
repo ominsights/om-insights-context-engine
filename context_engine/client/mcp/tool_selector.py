@@ -37,6 +37,7 @@ _SYSTEM_PROMPT=("You are a tool selection assistant for a professional intellige
 				"- You MUST call at least one tool. Never respond with just text.\n"
 				"- NEVER call the same tool twice with the same arguments.\n"
 				"- NEVER ask the user for more information. Pick the best tool.\n"
+				"- Context hints and preferred categories are advisory; tool metadata is the source of truth.\n"
 				"- You do NOT need to provide document_id — the system auto-resolves it.\n"
 				"- For follow-up questions ('tell me more', 'explain that'), use conversation "
 				"history to determine which tool was used before and call it again.\n")
@@ -61,7 +62,8 @@ class LLMToolSelector(ToolSelector):
 	
 	def _build_messages(self, user_query: str, conversation_history: Optional[List[BaseMessage]] = None,
 						conversation_summary: Optional[str] = None, business_id: Optional[str] = None,
-						domain: str = "all", document_filenames: Optional[List[str]] = None) -> List[BaseMessage]:
+						domain: str = "all", document_filenames: Optional[List[str]] = None,
+						tool_selection_hint: Optional[Dict[str, Any]] = None) -> List[BaseMessage]:
 		"""Build message sequence for tool selection LLM call."""
 		messages=[]
 		system_content=_SYSTEM_PROMPT
@@ -73,6 +75,16 @@ class LLMToolSelector(ToolSelector):
 		if document_filenames:
 			doc_list=", ".join(document_filenames[:15])
 			context_parts.append(f"User's uploaded documents: {doc_list}")
+		if tool_selection_hint:
+			query_type=tool_selection_hint.get("query_type")
+			layout_hint=tool_selection_hint.get("layout_hint")
+			preferred_categories=tool_selection_hint.get("preferred_categories") or []
+			if query_type:
+				context_parts.append(f"Detected query type: {query_type}")
+			if layout_hint:
+				context_parts.append(f"Context layout hint: {layout_hint}")
+			if preferred_categories:
+				context_parts.append("Preferred generic tool categories: " + ", ".join(preferred_categories))
 		if context_parts:
 			system_content+="\nCONTEXT:\n" + "\n".join(f"- {p}" for p in context_parts)
 		messages.append(SystemMessage(content=system_content))
@@ -96,6 +108,7 @@ class LLMToolSelector(ToolSelector):
 		conversation_id=kwargs.pop("conversation_id", None)
 		domain=kwargs.pop("domain", "all")
 		document_filenames=kwargs.pop("document_filenames", [])
+		tool_selection_hint=kwargs.pop("tool_selection_hint", None)
 
 		# Propagate trace_id from LogContext so MCP server logs correlate with CE logs
 		from shared_layer.logging.context import LogContext as _LogContext
@@ -112,7 +125,8 @@ class LLMToolSelector(ToolSelector):
 		try:
 			messages=self._build_messages(user_query, conversation_history, conversation_summary,
 										  business_id=business_id, domain=domain,
-										  document_filenames=document_filenames, )
+										  document_filenames=document_filenames,
+										  tool_selection_hint=tool_selection_hint, )
 			tool_call_info: BaseMessage=await asyncio.wait_for(
 				language_model_with_tools.ainvoke(messages, config=merged_config), timeout=TOOL_SELECTION_TIMEOUT, )
 			tool_calls=getattr(tool_call_info, "tool_calls", []) or []

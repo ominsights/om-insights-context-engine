@@ -210,14 +210,11 @@ def load_runtime_overrides() -> Dict[str, Any]:
 		overrides.setdefault("kb", {})["business_service_url"]=os.getenv("BUSINESS_SERVICE_URL")
 	if os.getenv("INTERNAL_SERVICE_API_KEY"):
 		overrides.setdefault("kb", {})["internal_service_api_key"]=os.getenv("INTERNAL_SERVICE_API_KEY")
-	elif os.getenv("CE_API_KEY"):
-		# CE_API_KEY is already provisioned for the public CE edge; reuse it for
-		# CE -> Business Service internal KB calls so both services share one secret.
-		overrides.setdefault("kb", {})["internal_service_api_key"]=os.getenv("CE_API_KEY")
 	if os.getenv("MCP_SERVER_URL"):
 		mcp_url=os.getenv("MCP_SERVER_URL")
-		overrides["mcp_server_url"]=mcp_url
 		overrides.setdefault("mcp", {}).setdefault("servers", {}).setdefault("default", {})["url"]=mcp_url
+	if os.getenv("MCP_TRANSPORT"):
+		overrides.setdefault("mcp", {}).setdefault("servers", {}).setdefault("default", {})["transport"]=os.getenv("MCP_TRANSPORT")
 	return overrides
 
 

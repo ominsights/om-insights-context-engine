@@ -98,12 +98,9 @@ def _get_config_value(config, path: str, default=None):
 
 def provide_context_plan_refiner(config, fast_llm):
 	"""Create the optional LLM context-plan refiner using the fast decision-model role."""
-	min_confidence = float(_get_config_value(config, "context_plan_refinement.min_confidence",
-											 _get_config_value(config, "query_rewriter.min_confidence", 0.6)) or 0.6)
-	max_history_messages = int(_get_config_value(config, "context_plan_refinement.max_history_messages",
-												 _get_config_value(config, "query_rewriter.max_history_messages", 4)) or 4)
-	timeout_seconds = float(_get_config_value(config, "context_plan_refinement.timeout_seconds",
-											  _get_config_value(config, "query_rewriter.timeout_seconds", 10)) or 10)
+	min_confidence = float(_get_config_value(config, "context_plan_refinement.min_confidence", 0.6) or 0.6)
+	max_history_messages = int(_get_config_value(config, "context_plan_refinement.max_history_messages", 4) or 4)
+	timeout_seconds = float(_get_config_value(config, "context_plan_refinement.timeout_seconds", 2) or 2)
 	max_effective_query_chars = int(_get_config_value(config,
 		"context_plan_refinement.max_effective_query_chars", 600) or 600)
 

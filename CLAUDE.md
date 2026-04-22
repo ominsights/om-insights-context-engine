@@ -67,7 +67,7 @@ uvicorn context_engine.app:app --host 0.0.0.0 --port 8000 --reload
 
 Operational assumptions:
 
-- The upstream MCP server is expected at `http://localhost:8001/sse`.
+- The upstream MCP server is expected at `http://localhost:8001/mcp` over Streamable HTTP.
 - The main API endpoint is `POST /v1/context-engine`.
 - Cache endpoints live under `/v1/context-engine/cache/...`.
 

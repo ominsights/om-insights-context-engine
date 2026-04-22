@@ -2,9 +2,6 @@
 # This file contains the main configuration for the Context Engine service.
 # Environment variables can override these values.
 
-# Legacy MCP server URL (deprecated, use mcp.servers instead)
-mcp_server_url: "http://127.0.0.1:8001/sse"
-
 # LLM Configuration
 # `llm.*` remains the synthesis/default role for backward compatibility.
 # `llm.roles.fast.*` is used for tool selection and quick decision paths.
@@ -132,7 +129,7 @@ kb:
   # Business Service URL for /resolve endpoint
   business_service_url: "http://localhost:8005"
   # Shared service-to-service key for Business Service internal KB routes.
-  # Production injects this from the CE_API_KEY secret via runtime env.
+  # Production injects this from the distinct internal-service secret via runtime env.
   internal_service_api_key: ""
   # Timeout for KB resolution HTTP call (seconds)
   resolve_timeout: 2.0
@@ -196,19 +193,36 @@ mongo:
 
 # MCP (Model Context Protocol) Configuration
 mcp:
-  # Timeout for MCP operations in seconds (default: 600)
-  timeout: 600
+  # Overall Step 8 budget. Keep below API Gateway's 30s ceiling so tool
+  # discovery/selection/execution/recovery cannot consume the whole request.
+  timeout: 24
+  request_deadline_seconds: 24
   
   # MCP Server Configuration (required)
   servers:
     default:
-      # Server URL (required) - MCP Server runs on port 8001
-      url: "http://localhost:8001/sse"
-      # Transport protocol (default: sse)
-      transport: "sse"
+      # Server URL (required) - MCP Server runs as a local ECS sidecar on port 8001.
+      # Streamable HTTP uses one MCP endpoint.
+      url: "http://127.0.0.1:8001/mcp"
+      # Transport protocol. Supported: http/streamable_http/streamable-http.
+      transport: "http"
+      # Network-operation timeout for MCP SDK calls.
+      timeout_seconds: 30
+      # Keep the server-to-client read open for streamed responses/progress.
+      read_timeout_seconds: 300
+
+  # Tool Discovery Configuration
+  tool_discovery:
+    # get_available_tools should be fast and cacheable. Cache raw MCP
+    # definitions only; CE rebuilds LangChain wrappers per request so wrappers
+    # never hold a stale MCP session after reconnect.
+    timeout_seconds: 3.0
+    cache_ttl_seconds: 300
+    cache_max_entries: 256
   
   # Tool Selection Configuration
   tool_selection:
+    timeout_seconds: 8.0
     # Maximum conversation history messages for tool selection context
     # 8 messages = 4 turns. Gives the LLM enough context to understand
     # follow-up questions ("tell me more about that clause") and pick
@@ -216,27 +230,29 @@ mcp:
     max_history_messages: 8
     # Include conversation summary in tool selection context
     include_summary: true
+
+  # Tool Execution Configuration
+  tool_execution:
+    # Per-tool cap. The MCP client also bounds this by the remaining request
+    # deadline before each execution/recovery attempt.
+    timeout_seconds: 18.0
+
+  # Retrieval Recovery Configuration
+  retrieval_recovery:
+    # Recovery is only attempted when the first tool set returned empty and
+    # the user did not explicitly choose tools. Tool choice is metadata-first:
+    # category "search" wins, fallback names are only compatibility data.
+    generation_timeout_seconds: 2.0
+    min_budget_seconds: 5.0
+    tool_categories:
+      - search
+    fallback_tools:
+      - document_search
   
   # Post-processing Configuration
   postprocessing:
     # AOSS (Amazon OpenSearch Serverless) threshold (default: 80.0, range: 0-100)
     aoss_threshold: 80.0
-
-# Deprecated compatibility: ContextPlanRefiner reads these as fallbacks when
-# context_plan_refinement.* is not set.
-query_rewriter:
-  # Uses the fast LLM role from `llm.roles.fast` for model/provider selection.
-  # Temperature 0 for deterministic refinement.
-  temperature: 0
-  # Timeout in seconds — refinement should be fast.
-  timeout_seconds: 2
-  # Minimum confidence threshold to use the effective query.
-  # Below this, the original query passes through unchanged.
-  min_confidence: 0.6
-  # Maximum recent messages to include as context for refinement.
-  # 4 messages = 2 full turns — enough context without adding latency.
-  max_history_messages: 4
-
 
 # Caching Configuration
 # Three-layer architecture:

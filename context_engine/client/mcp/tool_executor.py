@@ -39,18 +39,21 @@ class ToolInvoker(ToolExecutor):
 		"""
 		tool_map={tool.name: tool for tool in tools}
 		business_id=kwargs.get("business_id")
+		timeout_override=kwargs.get("timeout_override")
 		
 		if not tool_calls:
 			return []
 		
 		# Execute all tools concurrently
-		tasks=[self._execute_single_tool(tc, tool_map, config, business_id) for tc in tool_calls]
+		tasks=[self._execute_single_tool(tc, tool_map, config, business_id, timeout_override=timeout_override)
+			   for tc in tool_calls]
 		results=await asyncio.gather(*tasks, return_exceptions=False)
 		
 		return list(results)
 	
 	async def _execute_single_tool(self, tool_call: Dict[str, Any], tool_map: Dict[str, BaseTool],
-								   config: Dict[str, Any] | None, business_id: Optional[str], ) -> ToolMessage:
+								   config: Dict[str, Any] | None, business_id: Optional[str],
+								   timeout_override: Optional[float] = None, ) -> ToolMessage:
 		"""
 		Execute a single tool call with caching and timeout.
 		
@@ -59,6 +62,7 @@ class ToolInvoker(ToolExecutor):
 		"""
 		tool_name=tool_call["name"]
 		tool_function=tool_map.get(tool_name)
+		timeout=float(timeout_override) if timeout_override is not None else self.timeout
 		
 		if not tool_function:
 			logger.error(f"Tool not found: {tool_name}", extra={"business_id": business_id, "tool_name": tool_name})
@@ -98,7 +102,7 @@ class ToolInvoker(ToolExecutor):
 			invoke_kwargs["config"] = config
 		
 		try:
-			result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=self.timeout, )
+			result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=timeout, )
 			content=result if isinstance(result, str) else str(result)
 			
 			# Cache successful result
@@ -111,9 +115,9 @@ class ToolInvoker(ToolExecutor):
 			return ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name)
 		
 		except asyncio.TimeoutError:
-			logger.error(f"Tool execution timed out for {tool_name} after {self.timeout}s",
+			logger.error(f"Tool execution timed out for {tool_name} after {timeout}s",
 						 extra={"business_id": business_id, "tool_name": tool_name})
-			return ToolMessage(content=f"Tool '{tool_name}' timed out after {self.timeout}s",
+			return ToolMessage(content=f"Tool '{tool_name}' timed out after {timeout}s",
 							   tool_call_id=tool_call["id"], name=tool_name, )
 		except Exception as e:
 			logger.error(f"Tool execution failed for {tool_name}: {e}",
