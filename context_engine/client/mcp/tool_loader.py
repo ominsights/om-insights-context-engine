@@ -12,7 +12,7 @@ import asyncio
 import copy
 import time
 from collections import OrderedDict
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import anyio
 import httpx
@@ -187,7 +187,9 @@ class MCPToolLoader(ToolLoader):
 	def _tool_metadata(self, tool_def: Dict[str, Any]) -> Dict[str, Any]:
 		metadata={}
 		for key in ("category", "tier", "vertical", "tags", "selection_hint", "usage_examples",
-					"similar_tools_note", "output_format_hint", "success_criteria"):
+					"similar_tools_note", "output_format_hint", "success_criteria", "input_schema",
+					"output_schema", "input_contract", "provides", "requires", "output_artifacts",
+					"timeout_class", "side_effect"):
 			if key in tool_def:
 				metadata[key]=copy.deepcopy(tool_def[key])
 		metadata["name"]=tool_def.get("name", "")
@@ -204,9 +206,11 @@ class MCPToolLoader(ToolLoader):
 
 		async def execute_via_gateway(**kwargs) -> str:
 			try:
+				trace_id=kwargs.pop("_mcp_trace_id", None)
 				result=await session.call_tool("execute_tool",
 											   {"tool_name": tool_name, "arguments": kwargs, "domain": ctx.domain,
-												"tier": ctx.tier, "business_id": ctx.business_id})
+												"tier": ctx.tier, "business_id": ctx.business_id,
+												"trace_id": trace_id})
 			except Exception as e:
 				await self._reset_transport_after_mcp_transport_error(server_name, e)
 				raise

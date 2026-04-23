@@ -70,9 +70,10 @@ class ToolInvoker(ToolExecutor):
 							   name=tool_name, )
 		
 		arguments: Dict[str, Any]=dict(tool_call.get("args") or {})
+		has_runtime_artifacts=bool(arguments.get("_artifact_context_meta"))
 		
 		# Check cache
-		if self.tool_cache:
+		if self.tool_cache and not has_runtime_artifacts:
 			try:
 				cached_result=await self.tool_cache.get_tool_result(tool_name, arguments, business_id=business_id)
 				if cached_result is not None:
@@ -102,11 +103,22 @@ class ToolInvoker(ToolExecutor):
 			invoke_kwargs["config"] = config
 		
 		try:
-			result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=timeout, )
+			if has_runtime_artifacts:
+				coroutine=getattr(tool_function, "coroutine", None)
+				if coroutine is None:
+					raise RuntimeError(f"Tool '{tool_name}' cannot receive runtime artifacts without a raw coroutine")
+				if trace_id:
+					arguments.setdefault("_mcp_trace_id", trace_id)
+				# Runtime artifacts are private CE-injected inputs. Calling the
+				# StructuredTool coroutine directly preserves them while keeping
+				# normal LLM/user-selected calls on LangChain schema validation.
+				result=await asyncio.wait_for(coroutine(**arguments), timeout=timeout)
+			else:
+				result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=timeout, )
 			content=result if isinstance(result, str) else str(result)
 			
 			# Cache successful result
-			if self.tool_cache:
+			if self.tool_cache and not has_runtime_artifacts:
 				try:
 					await self.tool_cache.set_tool_result(tool_name, arguments, result, business_id=business_id)
 				except Exception as e:

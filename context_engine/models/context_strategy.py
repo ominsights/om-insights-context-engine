@@ -68,6 +68,14 @@ class ContextStrategyActual(BaseModel):
 	tools_skipped: bool=False
 	tool_calls_count: int=0
 	tool_result_count: int=0
+	artifact_count: int=0
+	artifact_types: List[str]=Field(default_factory=list)
+	artifact_admission_count: int=0
+	artifact_truncation_count: int=0
+	tool_graph_phases: int=0
+	tool_artifacts: List[Dict[str, Any]]=Field(default_factory=list)
+	artifact_admissions: List[Dict[str, Any]]=Field(default_factory=list)
+	auto_inserted_tools: List[str]=Field(default_factory=list)
 
 
 class ContextStrategyTrace(BaseModel):

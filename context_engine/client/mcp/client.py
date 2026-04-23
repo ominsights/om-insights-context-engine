@@ -25,6 +25,13 @@ from context_engine.client.mcp.interfaces.interfaces import (ToolLoader, ToolSel
 from context_engine.core.interfaces import ToolExecutorProtocol
 from context_engine.models.business_context import BusinessContext
 from shared_layer.logging import log_operation, StructuredLogger
+from .artifacts import (
+	ArtifactBoard,
+	accepted_context_contract,
+	build_artifacts_from_result,
+	provided_artifacts,
+	required_artifacts,
+)
 from .models import ToolStageResult
 
 logger=StructuredLogger.get_logger("mcp-client")
@@ -49,7 +56,10 @@ class MCPClient(ToolExecutorProtocol):
 				 tool_execution_timeout_seconds: float = 18.0, recovery_generation_timeout_seconds: float = 2.0,
 				 min_recovery_budget_seconds: float = 5.0,
 				 retrieval_tool_categories: Optional[list[str]] = None,
-				 retrieval_tool_fallbacks: Optional[list[str]] = None, ) -> None:
+				 retrieval_tool_fallbacks: Optional[list[str]] = None,
+				 auto_materialization_enabled: bool = True,
+				 auto_materialization_max_insertions: int = 1,
+				 auto_materialization_allowed_side_effects: Optional[list[str]] = None, ) -> None:
 		self.transport=transport
 		self.language_model_client=language_model_client
 		self.tool_loader=tool_loader
@@ -70,6 +80,11 @@ class MCPClient(ToolExecutorProtocol):
 		self.retrieval_tool_fallbacks=[
 			name for name in self._normalize_list(retrieval_tool_fallbacks, default=[]) if name
 		]
+		self.auto_materialization_enabled=bool(auto_materialization_enabled)
+		self.auto_materialization_max_insertions=max(0, int(auto_materialization_max_insertions or 1))
+		self.auto_materialization_allowed_side_effects={
+			s.lower() for s in self._normalize_list(auto_materialization_allowed_side_effects, default=["none", "read"]) if s
+		}
 
 	def run_tools(self, mcp_context) -> ToolStageResult:
 		"""
@@ -309,6 +324,7 @@ class MCPClient(ToolExecutorProtocol):
 						if tc.get("args") is None:
 							tc["args"]={}
 						tc["args"].update(request_filters)
+				self._apply_result_budget_hints(tool_calls, tools, mcp_context)
 
 				# ─────────────────────────────────────────────────────────────
 				# STEP 3: Execute selected tools
@@ -321,10 +337,11 @@ class MCPClient(ToolExecutorProtocol):
 						"stage": "tool_execution", "severity": "warning"})
 					tool_result_messages=[]
 				else:
-					tool_result_messages=await self.tool_executor.execute(
-						tool_calls, tools, config=getattr(mcp_context, "langchain_config", None),
-						business_id=business_id, session_id=mcp_context.session_id,
-						conversation_id=mcp_context.conversation_id, timeout_override=execution_timeout)
+					tool_result_messages, artifact_warnings, executed_tool_calls=await self._execute_with_artifact_board(
+						tool_calls=tool_calls, tools=tools, mcp_context=mcp_context,
+						business_id=business_id, deadline=deadline, timeout_override=execution_timeout)
+					tool_calls=executed_tool_calls
+					_warnings.extend(artifact_warnings)
 
 				# ─── RETRIEVAL RECOVERY: Smart query reformulation on empty results ───
 				# Instead of blindly retrying the same search, use a cheap LLM call to
@@ -399,6 +416,361 @@ class MCPClient(ToolExecutorProtocol):
 	@staticmethod
 	def _tool_category(tool) -> str:
 		return str(MCPClient._tool_metadata(tool).get("category", "") or "").lower()
+
+	async def _execute_with_artifact_board(self, *, tool_calls: list[dict], tools: list, mcp_context,
+										   business_id: str, deadline: float,
+										   timeout_override: float) -> tuple[list, list[dict], list[dict]]:
+		"""
+		Execute selected tools while respecting declared artifact dependencies.
+
+		Tools without `requires`/`provides` metadata keep the old one-batch
+		parallel execution path. When metadata exists, CE only schedules and
+		budgets typed artifacts; MCP still owns tool semantics and execution.
+		"""
+		warnings: list[dict]=[]
+		if not tool_calls:
+			return [], warnings, tool_calls
+
+		tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
+		has_artifact_metadata=any(
+			required_artifacts(self._tool_metadata(tool_by_name.get(call.get("name"))))
+			or provided_artifacts(self._tool_metadata(tool_by_name.get(call.get("name"))))
+			for call in tool_calls
+		)
+		if not has_artifact_metadata:
+			results=await self.tool_executor.execute(
+				tool_calls, tools, config=getattr(mcp_context, "langchain_config", None),
+				business_id=business_id, session_id=mcp_context.session_id,
+				conversation_id=mcp_context.conversation_id, timeout_override=timeout_override)
+			return results, warnings, tool_calls
+
+		# ── Auto-materialization: insert missing provider tools ──────────
+		tool_calls, auto_inserted, mat_warnings = self._auto_materialize_missing_providers(
+			tool_calls, tools, tool_by_name, mcp_context)
+		warnings.extend(mat_warnings)
+		if auto_inserted:
+			# Refresh lookup after insertion
+			tool_by_name = {getattr(tool, "name", ""): tool for tool in tools}
+
+		# Record auto-inserted tools in context strategy trace
+		strategy = getattr(mcp_context, "context_strategy", None)
+		if strategy and auto_inserted:
+			strategy.mark_actual(auto_inserted_tools=list(auto_inserted))
+
+		# Apply result budget hints to auto-inserted calls (main calls already have them)
+		if auto_inserted:
+			auto_calls = [c for c in tool_calls if c.get("name") in set(auto_inserted)]
+			self._apply_result_budget_hints(auto_calls, tools, mcp_context)
+
+		board=ArtifactBoard()
+		pending=[]
+		for call in tool_calls:
+			cloned=dict(call)
+			cloned["args"]=dict(call.get("args") or {})
+			pending.append(cloned)
+		original_order=[call.get("id") for call in pending]
+		results_by_id={}
+		admissions=[]
+		phase_count=0
+
+		while pending:
+			ready, deferred=self._partition_ready_tool_calls(pending, tool_by_name, board)
+			if not ready:
+				warnings.append({"code": "TOOL_ARTIFACT_GRAPH_CYCLE",
+					"message": "Tool artifact dependencies could not be ordered; executing remaining tools without artifact ordering",
+					"stage": "tool_execution", "severity": "warning"})
+				ready, deferred=pending, []
+
+			for call in ready:
+				admissions.extend(self._admit_artifacts_into_call(call, tool_by_name.get(call.get("name")), board))
+
+			phase_timeout=self._bounded_timeout(deadline, self.tool_execution_timeout_seconds, min_required=1.0)
+			if phase_timeout is None:
+				warnings.append({"code": "TOOL_EXECUTION_SKIPPED",
+					"message": "A later artifact execution phase was skipped because the request deadline was nearly exhausted",
+					"stage": "tool_execution", "severity": "warning"})
+				break
+
+			phase_count += 1
+			batch_results=await self.tool_executor.execute(
+				ready, tools, config=getattr(mcp_context, "langchain_config", None),
+				business_id=business_id, session_id=mcp_context.session_id,
+				conversation_id=mcp_context.conversation_id, timeout_override=min(timeout_override, phase_timeout))
+
+			for call, message in zip(ready, batch_results):
+				call_id=call.get("id")
+				if call_id:
+					results_by_id[call_id]=message
+				tool=tool_by_name.get(call.get("name"))
+				metadata=self._tool_metadata(tool)
+				for artifact in build_artifacts_from_result(
+					tool_name=call.get("name", ""), tool_metadata=metadata,
+					result_content=getattr(message, "content", None)):
+					board.add(artifact)
+
+			pending=deferred
+
+		self._mark_artifact_trace(mcp_context, board, admissions, phase_count)
+		ordered_results=[results_by_id[call_id] for call_id in original_order if call_id in results_by_id]
+		return ordered_results, warnings, tool_calls
+
+	def _partition_ready_tool_calls(self, pending: list[dict], tool_by_name: dict, board: ArtifactBoard) -> tuple[
+		list[dict], list[dict]]:
+		ready=[]
+		deferred=[]
+		provides_by_call={
+			id(call): set(provided_artifacts(self._tool_metadata(tool_by_name.get(call.get("name")))))
+			for call in pending
+		}
+		for call in pending:
+			metadata=self._tool_metadata(tool_by_name.get(call.get("name")))
+			missing=[artifact_type for artifact_type in required_artifacts(metadata) if not board.has(artifact_type)]
+			if not missing:
+				ready.append(call)
+				continue
+			other_pending_can_provide=any(
+				artifact_type in provided
+				for artifact_type in missing
+				for other_id, provided in provides_by_call.items()
+				if other_id != id(call)
+			)
+			if other_pending_can_provide:
+				deferred.append(call)
+			else:
+				# Backward-compatible fallback: if the LLM chose a dependent tool
+				# without its provider, let MCP resolvers attempt normal execution.
+				ready.append(call)
+		return ready, deferred
+
+	def _admit_artifacts_into_call(self, call: dict, tool, board: ArtifactBoard) -> list:
+		if not tool:
+			return []
+		metadata=self._tool_metadata(tool)
+		admissions=[]
+		for artifact_type in required_artifacts(metadata):
+			artifact=board.best(artifact_type)
+			if not artifact:
+				continue
+			contract=accepted_context_contract(metadata, artifact_type)
+			admitted, admission=artifact.admit_for(
+				consumer_tool=getattr(tool, "name", call.get("name", "")),
+				artifact_type=artifact_type,
+				contract=contract)
+			call.setdefault("args", {})
+			call["args"][admission.target_arg]=admitted.payload
+			call["args"].setdefault("_artifact_context_meta", {})[artifact_type]={
+				"artifact_id": admitted.artifact_id,
+				"schema_version": admitted.schema_version,
+				"producer_tool": admitted.producer_tool,
+				"token_estimate": admitted.token_estimate,
+				"truncated": admission.truncated,
+			}
+			admissions.append(admission)
+		return admissions
+
+	def _mark_artifact_trace(self, mcp_context, board: ArtifactBoard, admissions: list, phase_count: int) -> None:
+		strategy=getattr(mcp_context, "context_strategy", None)
+		if not strategy:
+			return
+		strategy.mark_actual(
+			artifact_count=board.count(),
+			artifact_types=board.types(),
+			artifact_admission_count=len(admissions),
+			artifact_truncation_count=sum(1 for admission in admissions if getattr(admission, "truncated", False)),
+			tool_graph_phases=phase_count,
+		)
+		strategy.actual.tool_artifacts=board.to_trace()[:10]
+		strategy.actual.artifact_admissions=[admission.to_trace() for admission in admissions[:10]]
+
+	def _auto_materialize_missing_providers(
+		self, tool_calls: list[dict], tools: list, tool_by_name: dict, mcp_context,
+	) -> tuple[list[dict], list[str], list[dict]]:
+		"""
+		Auto-insert safe provider tools when the LLM selects a consumer
+		without its required provider.
+
+		Returns (updated_tool_calls, auto_inserted_tool_names, warnings).
+		"""
+		import uuid
+
+		warnings: list[dict] = []
+		auto_inserted: list[str] = []
+
+		if not self.auto_materialization_enabled or self.auto_materialization_max_insertions < 1:
+			return tool_calls, auto_inserted, warnings
+
+		max_insertions=self.auto_materialization_max_insertions
+		policy=getattr(mcp_context, "policy", None)
+		max_tool_calls=getattr(policy, "max_tool_calls", None) if policy else None
+		if max_tool_calls:
+			remaining_policy_slots=max(0, int(max_tool_calls) - len(tool_calls))
+			if remaining_policy_slots <= 0:
+				warnings.append({
+					"code": "AUTO_MATERIALIZATION_POLICY_CAP",
+					"message": "Auto-materialization skipped because max_tool_calls policy has no remaining slots",
+					"stage": "tool_execution", "severity": "warning",
+				})
+				return tool_calls, auto_inserted, warnings
+			max_insertions=min(max_insertions, remaining_policy_slots)
+
+		selected_names = {call.get("name") for call in tool_calls}
+
+		# Collect all artifact types already provided by selected tools
+		provided_types: set[str] = set()
+		for call in tool_calls:
+			tool = tool_by_name.get(call.get("name"))
+			if tool:
+				for art_type in provided_artifacts(self._tool_metadata(tool)):
+					provided_types.add(art_type)
+
+		# Collect all artifact types required by selected tools but not provided
+		missing_types: set[str] = set()
+		for call in tool_calls:
+			tool = tool_by_name.get(call.get("name"))
+			if tool:
+				for art_type in required_artifacts(self._tool_metadata(tool)):
+					if art_type not in provided_types:
+						missing_types.add(art_type)
+
+		if not missing_types:
+			return tool_calls, auto_inserted, warnings
+
+		# Find provider tools from the full available set (not just selected)
+		insertions = 0
+		for missing_type in sorted(missing_types):
+			if insertions >= max_insertions:
+				break
+
+			provider = self._find_provider_tool(
+				missing_type, tools, exclude_names=selected_names,
+				available_artifact_types=provided_types,
+			)
+			if not provider:
+				warnings.append({
+					"code": "AUTO_MATERIALIZATION_NO_PROVIDER",
+					"message": f"No eligible provider found for required artifact '{missing_type}'",
+					"stage": "tool_execution", "severity": "warning",
+				})
+				continue
+
+			provider_name = getattr(provider, "name", "")
+			base_args = self._auto_materialization_base_args(mcp_context, tool_calls)
+
+			auto_call = {
+				"name": provider_name,
+				"args": dict(base_args),
+				"id": str(uuid.uuid4()),
+			}
+			# Prepend so providers run in the first DAG phase
+			tool_calls = [auto_call] + tool_calls
+			selected_names.add(provider_name)
+			for art_type in provided_artifacts(self._tool_metadata(provider)):
+				provided_types.add(art_type)
+			auto_inserted.append(provider_name)
+			insertions += 1
+
+			logger.info(
+				f"Auto-materialized provider tool '{provider_name}' for artifact '{missing_type}'",
+				extra={"provider_tool": provider_name, "missing_artifact": missing_type},
+			)
+
+		if auto_inserted:
+			warnings.append({
+				"code": "AUTO_MATERIALIZATION_APPLIED",
+				"message": f"Auto-inserted provider tool(s): {auto_inserted}",
+				"stage": "tool_execution", "severity": "info",
+			})
+
+		return tool_calls, auto_inserted, warnings
+
+	def _auto_materialization_base_args(self, mcp_context, tool_calls: list[dict]) -> dict:
+		"""
+		Build generic provider args from request context.
+
+		CE should not know which scope fields matter to a provider. It passes the
+		effective query and request filters that already belong to this request;
+		MCP tool input resolvers remain responsible for tool-specific fields.
+		"""
+		request=getattr(mcp_context, "request", None)
+		base_args={}
+		query=getattr(request, "query", None)
+		if query:
+			base_args["query"]=query
+		else:
+			for call in tool_calls:
+				query_arg=(call.get("args") or {}).get("query")
+				if query_arg:
+					base_args["query"]=query_arg
+					break
+		request_filters=getattr(request, "filters", None) or {}
+		if isinstance(request_filters, dict):
+			for key, value in request_filters.items():
+				if key and value is not None:
+					base_args.setdefault(key, value)
+		return base_args
+
+	def _find_provider_tool(
+		self, artifact_type: str, tools: list,
+		*, exclude_names: set[str], available_artifact_types: set[str],
+	):
+		"""
+		Find the best available tool that provides the given artifact type.
+
+		Only considers tools with declared allowed side_effect values.
+		Skips custom tools and already-selected tools.
+		"""
+		candidates = []
+		for tool in tools:
+			name = getattr(tool, "name", "")
+			if not name or name in exclude_names:
+				continue
+			if name.startswith("custom_"):
+				continue
+			metadata = self._tool_metadata(tool)
+			if artifact_type not in provided_artifacts(metadata):
+				continue
+			provider_requirements=set(required_artifacts(metadata))
+			if not provider_requirements.issubset(available_artifact_types):
+				continue
+			side_effect = str(metadata.get("side_effect", "") or "").lower()
+			if not side_effect or side_effect not in self.auto_materialization_allowed_side_effects:
+				continue
+			candidates.append(tool)
+
+		if not candidates:
+			return None
+		# Prefer tools with fewer requirements themselves (simpler = better provider)
+		candidates.sort(key=lambda t: len(required_artifacts(self._tool_metadata(t))))
+		return candidates[0]
+
+	def _apply_result_budget_hints(self, tool_calls: list[dict], tools: list, mcp_context) -> None:
+		"""Push context-plan evidence budgets down to retrieval-style tools when supported."""
+		if not tool_calls:
+			return
+		tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
+		strategy=getattr(mcp_context, "context_strategy", None)
+		planned=getattr(strategy, "planned", {}) if strategy else {}
+		evidence_budget_pct=float(planned.get("evidence_budget_pct", 0.60) or 0.60)
+		estimated_evidence_tokens=max(1000, int(48000 * evidence_budget_pct))
+		estimated_items=max(1, min(30, estimated_evidence_tokens // 500))
+
+		for call in tool_calls:
+			tool=tool_by_name.get(call.get("name"))
+			if self._tool_category(tool) not in self.retrieval_tool_categories:
+				continue
+			args=call.setdefault("args", {})
+			metadata=self._tool_metadata(tool)
+			input_properties=(metadata.get("input_schema") or {}).get("properties", {})
+			if "limit" in input_properties and args.get("limit"):
+				try:
+					args["limit"]=min(int(args["limit"]), estimated_items)
+				except (TypeError, ValueError):
+					pass
+			elif "max_results" in input_properties and args.get("max_results"):
+				try:
+					args["max_results"]=min(int(args["max_results"]), estimated_items)
+				except (TypeError, ValueError):
+					pass
 
 	def _preferred_categories_for_strategy(self, context_strategy) -> list[str]:
 		query_type=getattr(context_strategy, "query_type", "unknown") if context_strategy else "unknown"
@@ -486,6 +858,7 @@ class MCPClient(ToolExecutorProtocol):
 
 			original_call = [{"name": retrieval_tool_name, "args": {"query": original_query, **request_filters},
 							  "id": str(uuid.uuid4())}]
+			self._apply_result_budget_hints(original_call, tools, mcp_context)
 			original_results = await self.tool_executor.execute(
 				original_call, tools, config=getattr(mcp_context, "langchain_config", None),
 				business_id=business_id, session_id=mcp_context.session_id,
@@ -543,6 +916,7 @@ class MCPClient(ToolExecutorProtocol):
 			 "id": str(uuid.uuid4())}
 			for alt in alternatives
 		]
+		self._apply_result_budget_hints(recovery_calls, tools, mcp_context)
 
 		recovery_results = await self.tool_executor.execute(
 			recovery_calls, tools, config=getattr(mcp_context, "langchain_config", None),

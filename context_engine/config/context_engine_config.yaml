@@ -254,6 +254,19 @@ mcp:
     # AOSS (Amazon OpenSearch Serverless) threshold (default: 80.0, range: 0-100)
     aoss_threshold: 80.0
 
+  # Auto-materialization: when the LLM selects a tool that requires an artifact
+  # but no selected tool provides it, CE auto-inserts the best safe provider.
+  auto_materialization:
+    enabled: true
+    # Maximum number of tools CE may auto-insert per request.
+    max_insertions: 1
+    # Only auto-insert tools with these side_effect values. Missing metadata is
+    # treated as unsafe, which protects fresh integrations until they declare
+    # their operational behavior.
+    allowed_side_effects:
+      - none
+      - read
+
 # Caching Configuration
 # Three-layer architecture:
 #   Layer 0: Provider prefix cache (automatic — OpenAI/Anthropic handle it via message ordering)

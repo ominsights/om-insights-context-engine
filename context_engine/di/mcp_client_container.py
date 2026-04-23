@@ -70,4 +70,7 @@ class MCPClientContainer(containers.DeclarativeContainer):
 								   recovery_generation_timeout_seconds=config.retrieval_recovery.generation_timeout_seconds.as_float(),
 								   min_recovery_budget_seconds=config.retrieval_recovery.min_budget_seconds.as_float(),
 								   retrieval_tool_categories=config.retrieval_recovery.tool_categories,
-								   retrieval_tool_fallbacks=config.retrieval_recovery.fallback_tools, )
+								   retrieval_tool_fallbacks=config.retrieval_recovery.fallback_tools,
+								   auto_materialization_enabled=config.auto_materialization.enabled,
+								   auto_materialization_max_insertions=config.auto_materialization.max_insertions,
+								   auto_materialization_allowed_side_effects=config.auto_materialization.allowed_side_effects, )
