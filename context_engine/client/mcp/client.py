@@ -384,8 +384,15 @@ class MCPClient(ToolExecutorProtocol):
 				if trace_span:
 					self.tracer.update(output={"tool_calls": tool_calls, "tool_count": len(tools)})
 
+				tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
+				tool_metadata_by_name={
+					name: self._tool_metadata(tool)
+					for name, tool in tool_by_name.items()
+					if name
+				}
 				return ToolStageResult(selection_message=selection_message, tool_calls=tool_calls,
 									   tool_result_messages=tool_result_messages,
+									   tool_metadata_by_name=tool_metadata_by_name,
 									   execution_warnings=_warnings, )
 
 		except Exception as error:

@@ -230,7 +230,14 @@ class ContextEngineContainer(CoreInfraContainer):
 	
 	prompt_composer=providers.Singleton(PromptComposer.from_yaml)
 	
-	message_builder=providers.Singleton(DefaultMessageBuilder, prompt_composer=prompt_composer)
+	message_builder=providers.Singleton(
+		DefaultMessageBuilder,
+		prompt_composer=prompt_composer,
+		use_domain_overlays=providers.Callable(
+			lambda value: _as_bool(value, False),
+			CoreInfraContainer.config.prompt.domain_overlays.enabled,
+		),
+	)
 	
 	smart_context_manager=providers.Singleton(SmartContextManager, reranker=None,
 											  # Can inject a reranker implementation later
@@ -297,8 +304,17 @@ class ContextEngineContainer(CoreInfraContainer):
 	llm_phase=providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
 								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
 	
-	kb_refinement_phase=providers.Singleton(KBRefinementPhase, llm_model=CoreInfraContainer.llm,
-											timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
+	kb_refinement_phase=providers.Singleton(
+		KBRefinementPhase,
+		llm_model=CoreInfraContainer.refinement_llm,
+		timeout_seconds=CoreInfraContainer.config.kb_refinement.timeout_seconds,
+		min_response_chars=CoreInfraContainer.config.kb_refinement.min_response_chars,
+		template_max_tokens=CoreInfraContainer.config.kb_refinement.template_max_tokens,
+		evidence_max_tokens=CoreInfraContainer.config.kb_refinement.evidence_max_tokens,
+		max_templates=CoreInfraContainer.config.kb_refinement.max_templates,
+		max_exemplars=CoreInfraContainer.config.kb_refinement.max_exemplars,
+		max_checklists=CoreInfraContainer.config.kb_refinement.max_checklists,
+	)
 	
 	style_extractor=providers.Singleton(StyleExtractor, llm_model=CoreInfraContainer.llm, )
 	

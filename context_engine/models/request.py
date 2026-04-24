@@ -42,13 +42,13 @@ class Request(BaseModel):
 	It validates all required fields and ensures data integrity before processing.
 	
 	Key fields for tool filtering:
-	- domain: Business domain (legal, ca, consulting) - determines which tools are available
+	- domain: Optional business domain metadata used for tool availability and opt-in prompt overlays
 	- tier: Subscription tier (free, pro, enterprise) - determines tool access level
 	
 	Attributes:
 		request_id: Unique identifier for this specific request
 		business_id: Identifier for the business/tenant making the request
-		domain: Business domain for tool filtering (legal, ca, consulting, healthcare, all)
+		domain: Optional business domain metadata for tool filtering / prompt overlays
 		tier: Subscription tier for tool access (free, pro, enterprise)
 		user_id: Optional identifier for the user making the request
 		session_id: Optional identifier for the conversation session
@@ -67,9 +67,9 @@ class Request(BaseModel):
 	business_id: constr(strip_whitespace=True, min_length=3, max_length=100)=Field(...,
 																				   description="Identifier for the business/tenant making the request")
 	domain: Optional[constr(strip_whitespace=True, max_length=50)]=Field("all",
-																		description="Business domain for tool filtering (e.g., legal, ca, consulting). "
-																					"New verticals are added without code changes — the value flows "
-																					"through to MCP Server for data-driven tool filtering.")
+																description="Optional business domain metadata for tool filtering and explicit prompt overlays. "
+																			"Neutral prompting remains the default path; the value also flows "
+																			"through to MCP Server for data-driven tool filtering.")
 	tier: Optional[Literal["free", "pro", "enterprise"]]=Field("free",
 															   description="Subscription tier for tool access control")
 	user_id: Optional[constr(strip_whitespace=True, max_length=100)]=Field(None,

@@ -55,6 +55,7 @@ class ContextStrategyActual(BaseModel):
 	cross_session_loaded: bool=False
 	kb_entries_loaded: int=0
 	evidence_tokens_used: int=0
+	evidence_brief_tokens_used: int=0
 	history_tokens_used: int=0
 	kb_tokens_used: int=0
 	summary_tokens_used: int=0
@@ -76,6 +77,14 @@ class ContextStrategyActual(BaseModel):
 	tool_artifacts: List[Dict[str, Any]]=Field(default_factory=list)
 	artifact_admissions: List[Dict[str, Any]]=Field(default_factory=list)
 	auto_inserted_tools: List[str]=Field(default_factory=list)
+	# KB Refinement (Pass 2) metrics
+	kb_refinement_triggered: bool=False
+	kb_refinement_accepted: bool=False
+	kb_refinement_rejection_reason: Optional[str]=None
+	kb_refinement_confidence: Optional[float]=None
+	kb_refinement_template_coverage_pct: Optional[float]=None
+	kb_refinement_missing_fields: List[str]=Field(default_factory=list)
+	kb_refinement_pass2_tokens: int=0
 
 
 class ContextStrategyTrace(BaseModel):

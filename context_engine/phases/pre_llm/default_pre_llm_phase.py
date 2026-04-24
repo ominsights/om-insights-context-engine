@@ -320,7 +320,8 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 															chat_history=langchain_memory.chat_memory.messages,
 															selection_message=tool_result.selection_message,
 															tool_result_messages=tool_result.tool_result_messages,
-															summary_memory=langchain_memory.moving_summary_buffer)
+															summary_memory=langchain_memory.moving_summary_buffer,
+															tool_metadata_by_name=getattr(tool_result, "tool_metadata_by_name", None))
 		
 		# Forward optimization warnings from SmartContextManager to the tracker
 		# Warnings are stored on the per-request MCPContext (not the singleton PromptBuilder)

@@ -84,9 +84,9 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 		kb_entries_raw=getattr(business_resources, "kb_entries", [])
 		kb_context=map_raw_kb_to_resolved_context(kb_entries_raw)
 		
-		# Inject cross-session business memory into MCPContext.memory
-		# MessageBuilder.build_system_prefix already iterates mcp_context.memory
-		# and injects it into the prompt as REFERENCE MATERIALS.
+		# Inject cross-session business memory into MCPContext.memory.
+		# Step 9 treats memory as variable per-request context and routes it
+		# through SmartContextManager budgeting before prompt assembly.
 		memory={}
 		business_summary=getattr(business_resources, "business_summary", None)
 		if business_summary and isinstance(business_summary, dict):

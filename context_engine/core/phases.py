@@ -10,7 +10,7 @@ These define contracts for the three main processing phases:
 Each phase is injectable, allowing for easy extension and testing.
 """
 
-from typing import Protocol, List, Any, runtime_checkable
+from typing import Protocol, List, Any, Optional, runtime_checkable
 
 from langchain_core.messages import BaseMessage
 
@@ -115,11 +115,13 @@ class KBRefinementPhaseProtocol(Protocol):
 	Implementations can swap refinement strategies without changing the orchestrator.
 	"""
 	
-	def should_refine(self, kb_context: Any, response_text: str) -> bool:
+	def should_refine(self, kb_context: Any, response_text: str, response_mode: str = "auto") -> bool:
 		"""Check if KB refinement should run."""
 		...
 	
-	async def execute(self, original_response: str, kb_context: Any, tracker: Any) -> "LLMResult":
+	async def execute(self, original_response: str, kb_context: Any, tracker: Any,
+					  response_mode: str = "auto", evidence_messages: Optional[List[Any]] = None,
+					  prior_token_usage: Optional[dict] = None) -> "LLMResult":
 		"""
 		Execute KB refinement (Pass 2).
 		
@@ -127,6 +129,9 @@ class KBRefinementPhaseProtocol(Protocol):
 			original_response: Pass 1 LLM output
 			kb_context: ResolvedKBContext with templates/exemplars
 			tracker: Telemetry tracker
+			response_mode: Requested response mode contract from the original request
+			evidence_messages: Optional bounded tool evidence carried forward from Pass 1
+			prior_token_usage: Pass 1 token usage for combined accounting
 			
 		Returns:
 			LLMResult with refined response (or original on failure)

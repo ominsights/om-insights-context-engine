@@ -18,32 +18,28 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 	"""
 	Message builder powered by PromptComposer.
 
-	Composes a rich, domain-aware system prompt from YAML templates,
+	Composes a layered system prompt from YAML templates,
 	then assembles the full message sequence for LLM invocation.
 	"""
 	
-	def __init__(self, prompt_composer: PromptComposer) -> None:
+	def __init__(self, prompt_composer: PromptComposer, use_domain_overlays: bool = False) -> None:
 		self._composer=prompt_composer
+		self._use_domain_overlays=use_domain_overlays
 	
 	def build_system_prefix(self, mcp_context) -> List[BaseMessage]:
-		domain=getattr(mcp_context.request, "domain", "all") or "all"
+		domain=(getattr(mcp_context.request, "domain", "all") or "all") if self._use_domain_overlays else "all"
 		response_mode=getattr(mcp_context.request, "response_mode", "auto") or "auto"
 		
-		# Extract business description from resources
+		# Extract business description from resources.
+		# Only truly stable business-scoped context belongs in the cached prefix.
+		# Per-request/session memory and ad hoc resources are routed through the
+		# variable context block after SmartContextManager budgeting.
 		business_description=""
-		resource_chunks: list[str]=[]
-		
 		for resource in mcp_context.resources or []:
 			name=resource.get("name", "resource")
 			content=resource.get("content", "")
 			if name=="business_description" and content:
 				business_description=content
-			elif content:
-				resource_chunks.append(f"[{name}]: {content}")
-		
-		for key, value in (mcp_context.memory or {}).items():
-			if value:
-				resource_chunks.append(f"[{key.replace('_', ' ').title()}]: {value}")
 		
 		# Format Knowledge Base entries from the typed ResolvedKBContext
 		# KB templates/exemplars are NOT injected into Pass 1 prompt.
@@ -88,23 +84,20 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 							"this document', give an overview of the key topics, parties, dates, and "
 							"important details found in the retrieved content.")
 		
-		# Append resource chunks if any
-		if resource_chunks:
-			system_prompt+="\n\nREFERENCE MATERIALS:\n" + "\n".join(resource_chunks)
-		
 		return [SystemMessage(content=system_prompt)]
 	
 	def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
 					   current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-					   tool_result_messages: List[BaseMessage], summary_memory: str, ) -> List[BaseMessage]:
+					   tool_result_messages: List[BaseMessage], summary_memory: str,
+					   variable_context_blocks: Optional[List[str]] = None, ) -> List[BaseMessage]:
 		"""
 		Assemble the final message sequence for LLM invocation.
 
 		Message order (optimized for provider prefix caching):
 		  [SystemMessage]     — STABLE system prompt (Layers 1-7, cached by OpenAI/Anthropic)
-		  [SystemMessage]     — VARIABLE context (summary + tool frame, changes per turn)
+		  [SystemMessage]     — VARIABLE context (summary + session context + tool frame, changes per turn)
 		  [chat history]
-		  [HumanMessage]      — current user turn
+		  [HumanMessage]      — current user turn (+ evidence brief suffix when available)
 		  [AIMessage]         — tool_selection_message (has tool_calls)
 		  [ToolMessage(s)]    — must IMMEDIATELY follow AIMessage (OpenAI contract)
 
@@ -131,8 +124,10 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 			if isinstance(msg, SystemMessage) and msg.content:
 				stable_parts.append(str(msg.content))
 
-		# Variable context: summary changes every turn, tool frame is conditional
+		# Variable context: summary/session context change every turn, tool frame is conditional
 		variable_parts: list[str] = []
+		if variable_context_blocks:
+			variable_parts.append("REFERENCE MATERIALS:\n" + "\n\n".join(variable_context_blocks))
 		if summary_memory:
 			variable_parts.append(f"Conversation Summary: {summary_memory}")
 		if tool_result_messages:

@@ -197,10 +197,53 @@ class ContextEngineService:
 				# Takes Pass 1 output and reformats it using the KB template.
 				# ───────────────────────────────────────────────────────────────
 				kb_context=getattr(pre_llm_result.mcp_context, "kb_context", None)
-				if (self.kb_refinement_phase and kb_context and self.kb_refinement_phase.should_refine(kb_context,
-																									   llm_result.response_text)):
-					llm_result=await self.kb_refinement_phase.execute(original_response=llm_result.response_text,
-																	  kb_context=kb_context, tracker=tracker, )
+				response_mode=getattr(pre_llm_result.mcp_context, "response_mode", None) or "auto"
+				evidence_messages=self._extract_tool_messages(pre_llm_result.final_messages)
+				context_strategy = getattr(pre_llm_result.mcp_context, "context_strategy", None)
+				
+				kb_refinement_triggered = (
+					self.kb_refinement_phase
+					and kb_context
+					and self.kb_refinement_phase.should_refine(
+						kb_context,
+						llm_result.response_text,
+						response_mode=response_mode,
+					)
+				)
+				
+				if kb_refinement_triggered:
+					original_response = llm_result.response_text
+					llm_result=await self.kb_refinement_phase.execute(
+						original_response=original_response,
+						kb_context=kb_context,
+						tracker=tracker,
+						response_mode=response_mode,
+						evidence_messages=evidence_messages,
+						prior_token_usage=llm_result.token_usage,
+					)
+					tracker.record_metric("token_usage", llm_result.token_usage)
+					
+					# Populate KB refinement metrics in context_strategy trace
+					if context_strategy and hasattr(context_strategy, "mark_actual"):
+						# Check if refinement was accepted (response changed)
+						refinement_accepted = llm_result.response_text != original_response
+						
+						# Extract metrics from tracker's last stage metadata
+						kb_stage_meta = {}
+						for stage in getattr(tracker, "_stages", []):
+							if stage.get("name") == "kb_refinement":
+								kb_stage_meta = stage.get("metadata", {})
+								break
+						
+						context_strategy.mark_actual(
+							kb_refinement_triggered=True,
+							kb_refinement_accepted=refinement_accepted,
+							kb_refinement_rejection_reason=kb_stage_meta.get("error"),
+							kb_refinement_confidence=kb_stage_meta.get("validation", {}).get("confidence"),
+							kb_refinement_template_coverage_pct=kb_stage_meta.get("template_coverage_pct"),
+							kb_refinement_missing_fields=kb_stage_meta.get("missing_template_fields", []),
+							kb_refinement_pass2_tokens=kb_stage_meta.get("pass2_token_usage", {}).get("total", 0),
+						)
 				
 				# ───────────────────────────────────────────────────────────────
 				# POST-LLM PHASE (async, non-blocking)
@@ -210,8 +253,6 @@ class ContextEngineService:
 				# ───────────────────────────────────────────────────────────────
 				# RETURN RESPONSE
 				# ───────────────────────────────────────────────────────────────
-				response_mode=getattr(pre_llm_result.mcp_context, "response_mode", None)
-				
 				tracker.complete(response=llm_result.response_text, status="success",
 								 metadata={"response_mode": response_mode})
 				

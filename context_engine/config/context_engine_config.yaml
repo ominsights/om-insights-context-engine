@@ -6,16 +6,17 @@
 # `llm.*` remains the synthesis/default role for backward compatibility.
 # `llm.roles.fast.*` is used for tool selection and quick decision paths.
 llm:
-  # Primary model for response generation, KB refinement, and memory compression.
+  # Primary model for Pass 1 response generation and memory compression.
   model: "gpt-4.1"
   # Slight temperature for richer analysis. 0.0 is deterministic but conservative —
   # the model picks the safest token every time, which can miss connections between
   # document sections. 0.1 adds just enough exploration for better synthesis.
   temperature: 0.1
-  # Timeout for LLM invocation in seconds.
-  # gpt-4.1 with 48K context needs more headroom than mini.
-  # 120s covers worst-case document-heavy queries without premature timeouts.
-  timeout_seconds: 120
+  # Timeout for Pass 1 synthesis in seconds.
+  # The live browser path goes through the Business Service REST/Lambda proxy.
+  # Keep Pass 1 under that ingress SLA so CE cannot continue working after the
+  # caller has already timed out.
+  timeout_seconds: 20
   # OpenAI API key (required for openai provider)
   api_key: ""
   # LLM Provider: "openai" (default for dev) or "bedrock" (for prod)
@@ -33,6 +34,12 @@ llm:
       # Override via FAST_LLM_MODEL / FAST_LLM_PROVIDER for runtime changes.
       provider: "openai"
       model: "gpt-4o"
+      temperature: 0.0
+    refinement:
+      # Pass 2 formatting/refinement should be cheaper and faster than Pass 1.
+      # It is a constrained transformation pass, not the primary reasoning pass.
+      provider: "openai"
+      model: "gpt-4o-mini"
       temperature: 0.0
 
 # Session Memory Configuration
@@ -142,6 +149,24 @@ kb:
   auto_apply_token_budget: 900
   auto_apply_max_entries: 3
 
+# Step 11 KB refinement configuration.
+kb_refinement:
+  # Pass 2 is conditional and presentation-focused. Keep it small so the
+  # end-to-end proxy SLA still has room for retrieval + Pass 1.
+  timeout_seconds: 6
+  min_response_chars: 300
+  template_max_tokens: 6000
+  evidence_max_tokens: 2000
+  max_templates: 1
+  max_exemplars: 2
+  max_checklists: 1
+
+# Prompt assembly defaults to a neutral, horizontal prompt. Domain-specific
+# personas remain available as explicit overlays when intentionally enabled.
+prompt:
+  domain_overlays:
+    enabled: false
+
 # Pre-load context needs detection.
 # This runs before Step 5 loaders so optional context sources do not stall the
 # common query path.
@@ -193,10 +218,11 @@ mongo:
 
 # MCP (Model Context Protocol) Configuration
 mcp:
-  # Overall Step 8 budget. Keep below API Gateway's 30s ceiling so tool
-  # discovery/selection/execution/recovery cannot consume the whole request.
-  timeout: 24
-  request_deadline_seconds: 24
+  # Overall Step 8 budget under the live Business Service proxy path.
+  # Retrieval must leave room for Pass 1 synthesis and optional Pass 2
+  # refinement inside the shared proxy SLA.
+  timeout: 20
+  request_deadline_seconds: 20
   
   # MCP Server Configuration (required)
   servers:

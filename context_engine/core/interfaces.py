@@ -111,7 +111,8 @@ class MessageBuilderProtocol(Protocol):
 	
 	def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
 					   current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-					   tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
+					   tool_result_messages: List[BaseMessage], summary_memory: str,
+					   variable_context_blocks: Optional[List[str]] = None) -> List[BaseMessage]:
 		"""Assemble final message sequence for LLM invocation."""
 		...
 
@@ -122,7 +123,8 @@ class PromptBuilderProtocol(Protocol):
 	
 	async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
 						 selection_message: Optional[Any] = None, tool_result_messages: List[BaseMessage],
-						 summary_memory: str, ) -> List[BaseMessage]:
+						 summary_memory: str, tool_metadata_by_name: Optional[Dict[str, Dict[str, Any]]] = None,
+						 ) -> List[BaseMessage]:
 		"""Build final prompt messages."""
 		...
 
