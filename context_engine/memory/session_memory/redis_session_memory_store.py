@@ -19,7 +19,11 @@ import json
 import time
 from typing import List, Optional, Dict, Any
 
-from glide import GlideClusterClient
+try:
+	from glide import GlideClusterClient, ClusterBatch
+except ImportError:  # pragma: no cover - defensive for older local environments
+	from glide import GlideClusterClient
+	ClusterBatch=None
 
 from context_engine.models.session import SessionContext, ChatMessage
 from shared_layer.logging.structured_logger import StructuredLogger
@@ -150,17 +154,9 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 		try:
 			hk=self._history_key(context.business_id, context.session_id, context.user_id)
 			mk=self._meta_key(context.business_id, context.session_id, context.user_id)
-			
-			# Pipeline for same-slot keys (history + meta share hash tag)
-			pipe=self.r.pipeline()
-			pipe.delete(hk)
-			if context.history:
-				pipe.rpush(hk, *[self._serialize_msg(m) for m in context.history[-self.max_messages:]])
 			now=int(time.time())
-			pipe.hset(mk, mapping={"last_access_ts": now, "created_ts": now})
-			pipe.expire(hk, self.ttl)
-			pipe.expire(mk, self.ttl)
-			pipe.execute()
+			serialized=[self._serialize_msg(m) for m in context.history[-self.max_messages:]] if context.history else []
+			self._save_context_atomic(history_key=hk, meta_key=mk, serialized_messages=serialized, now=now)
 			
 			# Track user sessions separately (different hash slot)
 			if context.user_id:
@@ -265,11 +261,46 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 	@staticmethod
 	def _serialize_msg(msg: ChatMessage) -> str:
 		return json.dumps(
-			{"role": msg.role.value if hasattr(msg.role, "value") else str(msg.role), "content": msg.content})
-	
+			{
+				"role": msg.role.value if hasattr(msg.role, "value") else str(msg.role),
+				"content": msg.content,
+				"meta": msg.meta or {},
+			}
+		)
+
 	@staticmethod
 	def _deserialize_msg(raw: bytes | str) -> ChatMessage:
 		if isinstance(raw, bytes):
 			raw=raw.decode("utf-8")
 		d=json.loads(raw)
-		return ChatMessage(role=d["role"], content=d["content"])
+		return ChatMessage(role=d["role"], content=d["content"], meta=d.get("meta") or {})
+
+	def _save_context_atomic(self, *, history_key: str, meta_key: str, serialized_messages: List[str], now: int) -> None:
+		"""Persist session history + meta in one atomic batch when GLIDE supports it."""
+		if ClusterBatch is not None and hasattr(self.r, "exec"):
+			try:
+				batch=ClusterBatch(is_atomic=True)
+				batch.delete(history_key)
+				if serialized_messages:
+					batch.rpush(history_key, serialized_messages)
+				batch.hset(meta_key, {"last_access_ts": now, "created_ts": now})
+				batch.expire(history_key, self.ttl)
+				batch.expire(meta_key, self.ttl)
+				self.r.exec(batch, False)
+				return
+			except Exception as exc:
+				logger.warning(
+					f"Atomic batch save failed, falling back to pipeline: {exc}",
+					component="RedisSessionMemoryStore",
+					redis_atomic_supported=False,
+				)
+		
+		# Fallback: best-effort non-atomic pipeline for older clients.
+		pipe=self.r.pipeline()
+		pipe.delete(history_key)
+		if serialized_messages:
+			pipe.rpush(history_key, *serialized_messages)
+		pipe.hset(meta_key, mapping={"last_access_ts": now, "created_ts": now})
+		pipe.expire(history_key, self.ttl)
+		pipe.expire(meta_key, self.ttl)
+		pipe.execute()

@@ -10,13 +10,21 @@ This service coordinates the three-phase pipeline:
 All phases are injectable via protocols, enabling easy extension and testing.
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional, Sequence
 
 from context_engine.core.interfaces import TelemetryProtocol
 from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
 										KBRefinementPhaseProtocol, )
 from context_engine.exceptions.base import ContextEngineException
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.mcp_response import (
+	CEResponseData,
+	InternalResponseBundle,
+	TokenUsageSummary,
+	build_structured_data,
+	extract_source_refs,
+	extract_tools_used,
+)
 from context_engine.models.request import Request
 from shared_layer.logging import log_operation, StructuredLogger
 
@@ -81,7 +89,7 @@ class ContextEngineService:
 		self.kb_refinement_phase=kb_refinement_phase
 	
 	@log_operation(component="ContextEngineService")
-	async def process_request(self, request: Request, trace_id: str = None) -> Dict[str, Any]:
+	async def process_request(self, request: Request, trace_id: str = None) -> InternalResponseBundle:
 		"""
 		Process an incoming request through the Context Engine pipeline.
 		
@@ -167,16 +175,21 @@ class ContextEngineService:
 					except Exception as e:
 						logger.warning(f"Lightweight memory append failed (non-fatal): {e}")
 					
+					tracker.record_metric("token_usage", llm_result.token_usage)
 					tracker.complete(response=llm_result.response_text, status="success",
 									 metadata={"session_cache_hit": True})
 					
-					return {
-						"response": llm_result.response_text,
-						"response_mode": session_payload.get("response_mode", "auto"),
-						"context_strategy": self._cache_context_strategy(cache_tier="semantic", cache_hit=True),
-						"debug_logs": ["Session cache hit — Phase 1 skipped"] if request.debug else [],
-						"execution_warnings": [w.model_dump() for w in tracker.warnings],
-					}
+					public=self._build_public_response(
+						request=request,
+						tracker=tracker,
+						response_text=llm_result.response_text,
+						response_mode=session_payload.get("response_mode", "auto"),
+						context_strategy=self._cache_context_strategy(cache_tier="semantic", cache_hit=True),
+						debug_logs=["Session cache hit - Phase 1 skipped"] if request.debug else [],
+						tool_results=cached_tools,
+						combined_token_usage=llm_result.token_usage,
+					)
+					return InternalResponseBundle(public=public, tool_messages=[])
 				
 				# ───────────────────────────────────────────────────────────────
 				# FULL PIPELINE (no session cache hit)
@@ -256,12 +269,23 @@ class ContextEngineService:
 				tracker.complete(response=llm_result.response_text, status="success",
 								 metadata={"response_mode": response_mode})
 				
-				return {"response": llm_result.response_text, "response_mode": response_mode,
-						"context_strategy": self._strategy_to_dict(
-							getattr(pre_llm_result.mcp_context, "context_strategy", None)),
-						"debug_logs": pre_llm_result.debug_logs if request.debug else [],
-						"execution_warnings": [w.model_dump() for w in tracker.warnings],
-						"_internal_tool_results": self._extract_tool_messages(pre_llm_result.final_messages)}
+				tool_messages=self._extract_tool_messages(pre_llm_result.final_messages)
+				public=self._build_public_response(
+					request=request,
+					tracker=tracker,
+					response_text=llm_result.response_text,
+					response_mode=response_mode,
+					context_strategy=self._strategy_to_dict(
+						getattr(pre_llm_result.mcp_context, "context_strategy", None)
+					),
+					debug_logs=pre_llm_result.debug_logs if request.debug else [],
+					tool_results=tool_messages,
+					combined_token_usage=llm_result.token_usage,
+					preferred_tools=(getattr(pre_llm_result.mcp_context, "_tool_stage_summary", {}) or {}).get(
+						"selected_tools", []
+					),
+				)
+				return InternalResponseBundle(public=public, tool_messages=tool_messages)
 			
 			except ContextEngineException:
 				# Re-raise domain exceptions (already have context)
@@ -297,3 +321,30 @@ class ContextEngineService:
 		trace=ContextStrategyTrace()
 		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
 		return trace.to_response_dict()
+
+	@staticmethod
+	def _build_public_response(*, request: Request, tracker: Any, response_text: str,
+							   response_mode: str, context_strategy: Dict[str, Any],
+							   debug_logs: Sequence[str], tool_results: Sequence[Any],
+							   combined_token_usage: Optional[Dict[str, Any]],
+							   preferred_tools: Optional[Sequence[str]] = None) -> CEResponseData:
+		stage_metadata=getattr(getattr(tracker, "context", None), "stage_metadata", {}) or {}
+		kb_stage_metadata=stage_metadata.get("kb_refinement", {}) or {}
+		pass2_usage=kb_stage_metadata.get("pass2_token_usage")
+		trace_id=getattr(getattr(tracker, "context", None), "trace_id", None)
+		return CEResponseData(
+			request_id=getattr(request, "request_id", None),
+			trace_id=trace_id,
+			response=response_text,
+			response_mode=response_mode or "auto",
+			structured_data=build_structured_data(response_text, response_mode),
+			tools_used=extract_tools_used(tool_results, preferred_tools=preferred_tools),
+			sources=extract_source_refs(tool_results),
+			token_usage=TokenUsageSummary.from_usage(
+				combined_usage=combined_token_usage,
+				pass2_usage=pass2_usage,
+			),
+			context_strategy=context_strategy or ContextStrategyTrace().to_response_dict(),
+			execution_warnings=[w.model_dump() for w in getattr(tracker, "warnings", [])],
+			debug_logs=list(debug_logs or []),
+		)

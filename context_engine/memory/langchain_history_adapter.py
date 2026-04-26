@@ -77,13 +77,14 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
 	def _to_langchain_message(message: CEChatMessage) -> BaseMessage:
 		role=(message.role or "").lower()
 		content=message.content or ""
+		additional_kwargs={"ce_meta": dict(message.meta or {})} if (message.meta or {}) else {}
 		if role in ("human", "user"):
-			return HumanMessage(content=content)
+			return HumanMessage(content=content, additional_kwargs=additional_kwargs)
 		if role in ("ai", "assistant"):
-			return AIMessage(content=content)
+			return AIMessage(content=content, additional_kwargs=additional_kwargs)
 		if role=="system":
-			return SystemMessage(content=content)
-		return AIMessage(content=content)
+			return SystemMessage(content=content, additional_kwargs=additional_kwargs)
+		return AIMessage(content=content, additional_kwargs=additional_kwargs)
 	
 	# Efficient batch add (called by ConversationSummaryBufferMemory)
 	def add_messages(self, messages: List[BaseMessage]) -> None:
@@ -99,14 +100,15 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
 		"""
 		context=self._load_or_empty()
 		for message in messages:
+			meta=dict(getattr(message, "additional_kwargs", {}) or {}).get("ce_meta") or {}
 			if isinstance(message, HumanMessage):
-				context.history.append(CEChatMessage(role="human", content=message.content or "", meta={}))
+				context.history.append(CEChatMessage(role="human", content=message.content or "", meta=meta))
 			elif isinstance(message, AIMessage):
-				context.history.append(CEChatMessage(role="ai", content=message.content or "", meta={}))
+				context.history.append(CEChatMessage(role="ai", content=message.content or "", meta=meta))
 			elif isinstance(message, SystemMessage):
-				context.history.append(CEChatMessage(role="system", content=message.content or "", meta={}))
+				context.history.append(CEChatMessage(role="system", content=message.content or "", meta=meta))
 			else:
-				context.history.append(CEChatMessage(role="ai", content=getattr(message, "content", "") or "", meta={}))
+				context.history.append(CEChatMessage(role="ai", content=getattr(message, "content", "") or "", meta=meta))
 		
 		self.store.save_context(context)
 		

@@ -4,12 +4,11 @@ Cache-specific data models for the Context Engine.
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field
 
 
 class ToolCacheEntry(BaseModel):
 	"""Entry in MCP tool result cache."""
-	model_config=ConfigDict(json_encoders={datetime: lambda v: v.isoformat()})
 	
 	tool_name: str
 	tool_args: Dict[str, Any]

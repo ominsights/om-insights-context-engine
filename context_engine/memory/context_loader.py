@@ -15,7 +15,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Tuple, Optional
 
-from langchain.memory import ConversationSummaryBufferMemory
+from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 
 from context_engine.core.interfaces import ContextLoaderProtocol

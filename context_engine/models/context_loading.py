@@ -4,7 +4,7 @@ Models for context loading operations.
 """
 from typing import Optional, Dict, List, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class ParallelLoadResult(BaseModel):
@@ -21,5 +21,4 @@ class ParallelLoadResult(BaseModel):
 	load_times: Dict[str, float]=Field(default_factory=dict, description="Load time in seconds for each source")
 	errors: List[str]=Field(default_factory=list, description="Errors encountered during loading")
 	
-	class Config:
-		arbitrary_types_allowed=True
+	model_config=ConfigDict(arbitrary_types_allowed=True)

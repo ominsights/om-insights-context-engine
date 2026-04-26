@@ -32,7 +32,7 @@ Architecture:
 └─────────────────────────────────────────────────────────────────────┘
 """
 
-from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable
+from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable, Literal
 
 from langchain_core.messages import BaseMessage
 
@@ -130,16 +130,16 @@ class PromptBuilderProtocol(Protocol):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# KB USAGE TRACKING PROTOCOL
+# TURN SIGNAL TRACKING PROTOCOL
 # ═══════════════════════════════════════════════════════════════════════════
 
 @runtime_checkable
-class KBUsageTrackerProtocol(Protocol):
-	"""Tracks which KB entries were used in an AI query."""
+class TurnSignalTrackerProtocol(Protocol):
+	"""Tracks post-LLM turn signals for analytics and KB usage feedback."""
 
-	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
+	async def track_turn_signals(self, business_id: str, payload: Dict[str, Any]) -> None:
 		"""
-		Record that the given KB entries were applied in a query.
+		Record post-LLM turn signals for the given business.
 
 		Implementations should be fire-and-forget safe — failures must be
 		logged and swallowed, never propagated to the caller.
@@ -157,7 +157,8 @@ class PersistenceCoordinatorProtocol(Protocol):
 	
 	async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
 								 user_query: str, ai_response: str, langchain_memory: Any, mcp_context: Any,
-								 session_context: Optional[Any] = None, ) -> Dict[str, Any]:
+								 session_context: Optional[Any] = None,
+								 mode: Literal["full", "essential"] = "full", ) -> Dict[str, Any]:
 		"""Persist turn data to storage."""
 		...
 

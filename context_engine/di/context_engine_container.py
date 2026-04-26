@@ -275,7 +275,7 @@ class ContextEngineContainer(CoreInfraContainer):
 	persistence_coordinator=providers.Singleton(PersistenceCoordinator,
 												session_memory_store=CoreInfraContainer.session_memory_store,
 												summary_store=CoreInfraContainer.summary_store,
-												language_model=CoreInfraContainer.fast_llm,
+												language_model=CoreInfraContainer.summarization_llm,
 												max_token_limit=CoreInfraContainer.config.memory.max_token_limit,
 												rollup_every_n_turns=CoreInfraContainer.config.memory.rollup_every_n_turns,
 												keep_last_messages=CoreInfraContainer.config.memory.keep_last_messages,
@@ -287,7 +287,12 @@ class ContextEngineContainer(CoreInfraContainer):
 												summary_update_every_n_turns=CoreInfraContainer.config.memory.summary_update_every_n_turns,
 												mongo_persist_every_n_turns=CoreInfraContainer.config.memory.mongo_persist_every_n_turns,
 												mongo_keep_messages=CoreInfraContainer.config.memory.mongo_keep_messages,
-												track_kb_in_summary=CoreInfraContainer.config.memory.track_kb_in_summary, )
+												track_kb_in_summary=CoreInfraContainer.config.memory.track_kb_in_summary,
+												session_timeout_seconds=CoreInfraContainer.config.post_llm.persistence.session_timeout_seconds,
+												business_summary_timeout_seconds=CoreInfraContainer.config.post_llm.persistence.business_summary_timeout_seconds,
+												mongo_retry_attempts=CoreInfraContainer.config.post_llm.persistence.mongo_retry_attempts,
+												mongo_retry_backoff_seconds=CoreInfraContainer.config.post_llm.persistence.mongo_retry_backoff_seconds,
+												max_workers=CoreInfraContainer.config.post_llm.persistence.max_workers, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# PHASES
@@ -319,7 +324,11 @@ class ContextEngineContainer(CoreInfraContainer):
 	style_extractor=providers.Singleton(StyleExtractor, llm_model=CoreInfraContainer.llm, )
 	
 	post_llm_phase=providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
-									   timeout_seconds=30, kb_context_loader=kb_context_loader, )
+									   timeout_seconds=CoreInfraContainer.config.post_llm.timeout_seconds,
+									   turn_signal_tracker=kb_context_loader,
+									   max_inflight_tasks=CoreInfraContainer.config.post_llm.max_inflight_tasks,
+									   turn_signal_timeout_seconds=CoreInfraContainer.config.post_llm.turn_signal_timeout_seconds,
+									   dispatch_mode=CoreInfraContainer.config.post_llm.dispatch_mode, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# SERVICE

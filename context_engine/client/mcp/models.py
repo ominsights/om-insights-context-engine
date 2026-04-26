@@ -4,7 +4,7 @@ from typing import Any
 from typing import Dict, List, Optional
 
 from langchain_core.messages import BaseMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 @dataclass
@@ -24,5 +24,4 @@ class ToolStageResult(BaseModel):
 	execution_warnings: List[dict]=Field(default_factory=list,
 		description="Warnings from tool selection/execution for the tracker")
 
-	class Config:
-		arbitrary_types_allowed=True  # needed because BaseMessage isn't a pydantic model
+	model_config=ConfigDict(arbitrary_types_allowed=True)

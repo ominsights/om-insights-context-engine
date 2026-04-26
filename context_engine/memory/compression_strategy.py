@@ -9,7 +9,7 @@ Implements MemoryCompressionProtocol from core/interfaces.py.
 from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
 
-from langchain.memory import ConversationSummaryBufferMemory
+from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 

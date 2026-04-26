@@ -42,6 +42,14 @@ async def startup_event():
 	logger.info("Registering exception handlers")
 	register_exception_handlers(app, debug_mode=False, logger=None)
 
+	# ── Fail-loud if CE_API_KEY is missing in non-dev environments ────────
+	import os as _startup_os
+	_env = _startup_os.getenv("ENVIRONMENT", "local").lower()
+	_ce_key = _startup_os.getenv("CE_API_KEY", "")
+	if _env in ("prod", "production", "staging") and not _ce_key:
+		logger.critical("CE_API_KEY is empty in a non-dev environment — CE is running unauthenticated",
+						environment=_env)
+
 	container = ContainerManager.get_container()
 
 	# ── Eagerly warm up singletons so first user request is fast ──────────

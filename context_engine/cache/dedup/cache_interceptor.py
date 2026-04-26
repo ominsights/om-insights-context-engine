@@ -28,6 +28,15 @@ from typing import Any, Dict, Optional
 from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.dedup.tiered_cache import TieredCache
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.mcp_response import (
+	CacheMetadata,
+	CEResponseData,
+	InternalResponseBundle,
+	TokenUsageSummary,
+	build_structured_data,
+	extract_source_refs,
+	extract_tools_used,
+)
 from context_engine.models.request import Request
 from context_engine.service.context_engine_service import ContextEngineService
 from shared_layer.logging import StructuredLogger
@@ -70,7 +79,7 @@ class CacheInterceptor:
 		else:
 			logger.info("Cache enabled (Layer 2: dedup + session semantic)")
 
-	async def process_request(self, request: Request, trace_id: str = None) -> Dict:
+	async def process_request(self, request: Request, trace_id: str = None) -> InternalResponseBundle:
 		"""Process request with dedup guard check."""
 		trace_id = trace_id or "unknown"
 		interceptor_warnings = []
@@ -80,12 +89,14 @@ class CacheInterceptor:
 			service_start = time.time()
 			result = await self.service.process_request(request, trace_id)
 			service_time = time.time() - service_start
-			result["cache_hit"] = False
-			result["cache_tier"] = None
-			result["cache_check_time"] = 0.0
-			result["service_time"] = service_time
-			self._merge_cache_strategy(result, cache_hit=False, cache_tier=None)
-			result.setdefault("execution_warnings", [])
+			result.public.cache = CacheMetadata(
+				hit=False,
+				tier=None,
+				check_time_ms=0.0,
+				service_time_ms=service_time * 1000,
+			)
+			self._merge_cache_strategy(result.public, cache_hit=False, cache_tier=None)
+			result.public.execution_warnings = list(result.public.execution_warnings or [])
 			return result
 
 		# ── CACHE-ENABLED MODE ───────────────────────────────────
@@ -128,16 +139,31 @@ class CacheInterceptor:
 					)
 					
 					if tier == "exact":
-						return {
-							"response": cached.get("response", ""),
-							"response_mode": cached.get("response_mode"),
-							"context_strategy": self._cache_context_strategy(cache_tier=tier, cache_hit=True),
-							"debug_logs": [],
-							"execution_warnings": [],
-							"cache_hit": True,
-							"cache_tier": tier,
-							"cache_check_time": cache_check_time,
-						}
+						return InternalResponseBundle(
+							public=CEResponseData(
+								request_id=getattr(request, "request_id", None),
+								trace_id=trace_id,
+								response=cached.get("response", ""),
+								response_mode=cached.get("response_mode") or "auto",
+								structured_data=build_structured_data(
+									cached.get("response", ""),
+									cached.get("response_mode"),
+								),
+								tools_used=extract_tools_used(cached.get("tool_results", [])),
+								sources=extract_source_refs(cached.get("tool_results", [])),
+								token_usage=TokenUsageSummary(),
+								context_strategy=self._cache_context_strategy(cache_tier=tier, cache_hit=True),
+								execution_warnings=[],
+								debug_logs=["Exact cache hit - full pipeline skipped"] if request.debug else [],
+								cache=CacheMetadata(
+									hit=True,
+									tier=tier,
+									check_time_ms=cache_check_time * 1000,
+									service_time_ms=0.0,
+								),
+							),
+							tool_messages=[],
+						)
 					elif tier == "semantic":
 						# Pass through to service with payload attached so it bypasses Phase 1
 						if getattr(request, "metadata", None) is None:
@@ -181,9 +207,9 @@ class CacheInterceptor:
 			if not cache_write_allowed:
 				logger.info(f"[{trace_id}] Cache write skipped via execution policy")
 			else:
-				raw_tool_results = result.get("_internal_tool_results")
-				ai_response = result.get("response", "")
-				response_mode = result.get("response_mode")
+				raw_tool_results = result.tool_messages
+				ai_response = result.public.response
+				response_mode = result.public.response_mode
 
 				async def _write_cache():
 					try:
@@ -208,17 +234,18 @@ class CacheInterceptor:
 				asyncio.create_task(_write_cache())
 
 		# Add cache metadata to result
-		result["cache_hit"] = cache_hit
-		result["cache_tier"] = cache_tier
-		result["cache_check_time"] = cache_check_time
-		result["service_time"] = service_time
-		self._merge_cache_strategy(result, cache_hit=cache_hit, cache_tier=cache_tier)
-		result.pop("_internal_tool_results", None)  # Clean up just in case
+		result.public.cache = CacheMetadata(
+			hit=cache_hit,
+			tier=cache_tier,
+			check_time_ms=cache_check_time * 1000,
+			service_time_ms=service_time * 1000,
+		)
+		self._merge_cache_strategy(result.public, cache_hit=cache_hit, cache_tier=cache_tier)
 
 		# Merge interceptor warnings into service warnings
 		if interceptor_warnings:
-			existing = result.get("execution_warnings", [])
-			result["execution_warnings"] = interceptor_warnings + existing
+			existing = list(result.public.execution_warnings or [])
+			result.public.execution_warnings = interceptor_warnings + existing
 
 		return result
 
@@ -229,9 +256,9 @@ class CacheInterceptor:
 		return trace.to_response_dict()
 
 	@staticmethod
-	def _merge_cache_strategy(result: Dict, *, cache_hit: bool, cache_tier: Optional[str]) -> None:
+	def _merge_cache_strategy(result: CEResponseData, *, cache_hit: bool, cache_tier: Optional[str]) -> None:
 		"""Attach cache facts to an existing response-safe context strategy."""
-		raw=result.get("context_strategy")
+		raw=result.context_strategy
 		if isinstance(raw, dict):
 			trace=ContextStrategyTrace(**raw)
 		else:
@@ -239,7 +266,7 @@ class CacheInterceptor:
 		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier)
 		if cache_hit:
 			trace.mark_actual(tools_skipped=True)
-		result["context_strategy"]=trace.to_response_dict()
+		result.context_strategy=trace.to_response_dict()
 
 	async def _inject_recent_messages(self, request: Request) -> None:
 		"""
@@ -274,7 +301,7 @@ class CacheInterceptor:
 			logger.debug(f"Could not inject recent messages for session cache: {e}")
 
 	@staticmethod
-	def _should_cache(result: Dict) -> bool:
+	def _should_cache(result: InternalResponseBundle) -> bool:
 		"""
 		Determine if a response should be cached in the dedup guard.
 
@@ -283,12 +310,13 @@ class CacheInterceptor:
 		- Tool execution failures
 		- Fallback responses that ask user to upload/provide documents
 		"""
-		if not result or "response" not in result:
+		if not result or not getattr(result, "public", None):
 			return False
-		if result.get("tool_error", False):
+		public=result.public
+		if getattr(public, "tool_error", False):
 			return False
 
-		response_lower = result.get("response", "").lower()
+		response_lower = (public.response or "").lower()
 		for phrase in _FALLBACK_PHRASES:
 			if phrase in response_lower:
 				logger.debug(f"Cache interceptor: skip caching — fallback phrase: {phrase}")

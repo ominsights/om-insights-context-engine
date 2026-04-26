@@ -198,18 +198,26 @@ def load_runtime_overrides() -> Dict[str, Any]:
 		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("fast", {})["provider"]=os.getenv("FAST_LLM_PROVIDER")
 	if os.getenv("REFINEMENT_LLM_PROVIDER"):
 		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("refinement", {})["provider"]=os.getenv("REFINEMENT_LLM_PROVIDER")
+	if os.getenv("SUMMARIZATION_LLM_MODEL"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("summarization", {})["model"]=os.getenv("SUMMARIZATION_LLM_MODEL")
+	if os.getenv("SUMMARIZATION_LLM_PROVIDER"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("summarization", {})["provider"]=os.getenv("SUMMARIZATION_LLM_PROVIDER")
 	if os.getenv("BEDROCK_MODEL_ID"):
 		overrides.setdefault("llm", {})["bedrock_model_id"]=os.getenv("BEDROCK_MODEL_ID")
 	if os.getenv("FAST_BEDROCK_MODEL_ID"):
 		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("fast", {})["bedrock_model_id"]=os.getenv("FAST_BEDROCK_MODEL_ID")
 	if os.getenv("REFINEMENT_BEDROCK_MODEL_ID"):
 		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("refinement", {})["bedrock_model_id"]=os.getenv("REFINEMENT_BEDROCK_MODEL_ID")
+	if os.getenv("SUMMARIZATION_BEDROCK_MODEL_ID"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("summarization", {})["bedrock_model_id"]=os.getenv("SUMMARIZATION_BEDROCK_MODEL_ID")
 	if os.getenv("BEDROCK_REGION"):
 		overrides.setdefault("llm", {})["bedrock_region"]=os.getenv("BEDROCK_REGION")
 	if os.getenv("FAST_BEDROCK_REGION"):
 		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("fast", {})["bedrock_region"]=os.getenv("FAST_BEDROCK_REGION")
 	if os.getenv("REFINEMENT_BEDROCK_REGION"):
 		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("refinement", {})["bedrock_region"]=os.getenv("REFINEMENT_BEDROCK_REGION")
+	if os.getenv("SUMMARIZATION_BEDROCK_REGION"):
+		overrides.setdefault("llm", {}).setdefault("roles", {}).setdefault("summarization", {})["bedrock_region"]=os.getenv("SUMMARIZATION_BEDROCK_REGION")
 	if os.getenv("MONGODB_URI"):
 		overrides.setdefault("mongo", {})["uri"]=os.getenv("MONGODB_URI")
 	if os.getenv("MONGODB_DATABASE"):
@@ -335,9 +343,11 @@ class CoreInfraContainer(containers.DeclarativeContainer):
 	# - `llm`: synthesis/final answer generation
 	# - `fast_llm`: tool selection and other quick decision paths
 	# - `refinement_llm`: constrained Pass 2 formatting/refinement
+	# - `summarization_llm`: post-LLM memory compression / rolling summaries
 	llm=providers.Singleton(_create_llm_from_config, config=config, role="synthesis")
 	fast_llm=providers.Singleton(_create_llm_from_config, config=config, role="fast")
 	refinement_llm=providers.Singleton(_create_llm_from_config, config=config, role="refinement")
+	summarization_llm=providers.Singleton(_create_llm_from_config, config=config, role="summarization")
 	
 	# ───────────────────────────────────────────────────────────────────────
 	# OBSERVABILITY

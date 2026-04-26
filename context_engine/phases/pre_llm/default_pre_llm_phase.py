@@ -11,6 +11,7 @@ Orchestrates the pre-LLM processing pipeline with injectable sub-components:
 """
 
 import asyncio
+import json
 from typing import Any, Optional, Tuple
 
 from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoaderProtocol, ToolExecutorProtocol,
@@ -139,6 +140,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 				tool_result_count=len(tool_result.tool_result_messages) if tool_result.tool_result_messages else 0,
 				tools_skipped=not bool(tool_result.tool_calls or tool_result.tool_result_messages),
 			)
+		mcp_context._tool_stage_summary=self._build_tool_stage_summary(request, mcp_context, tool_result)
 		
 		# Step 4: Build Prompt
 		final_messages=await self._build_prompt(mcp_context, langchain_memory, tool_result, tracker)
@@ -156,6 +158,68 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		
 		return PreLLMResult(final_messages=final_messages, mcp_context=mcp_context, langchain_memory=langchain_memory,
 							session_context=session_context, debug_logs=debug_logs)
+
+	@staticmethod
+	def _build_tool_stage_summary(request: Request, mcp_context: Any, tool_result: Any) -> dict:
+		"""Capture stable tool-stage facts for post-LLM analytics."""
+		tool_calls=list(getattr(tool_result, "tool_calls", None) or [])
+		selected_tools=[
+			str(call.get("name", "")).strip()
+			for call in tool_calls
+			if str(call.get("name", "")).strip()
+		]
+		warnings=list(getattr(tool_result, "execution_warnings", None) or [])
+		strategy=getattr(mcp_context, "context_strategy", None)
+		auto_inserted=list(getattr(getattr(strategy, "actual", None), "auto_inserted_tools", []) or [])
+		retrieval_recovery_used=any(
+			str(w.get("code", "")).strip() == "RETRIEVAL_RECOVERY_USED"
+			for w in warnings
+		)
+		empty_tools=[]
+		for call, message in zip(tool_calls, getattr(tool_result, "tool_result_messages", None) or []):
+			if DefaultPreLLMPhase._tool_result_is_empty(message):
+				name=str(call.get("name", "")).strip()
+				if name:
+					empty_tools.append(name)
+		return {
+			"selected_tools": list(dict.fromkeys(selected_tools)),
+			"tool_selection_source": (
+				"user" if bool(getattr(request, "active_tools", None))
+				else ("llm" if selected_tools else "none")
+			),
+			"auto_inserted_tools": list(dict.fromkeys(auto_inserted)),
+			"tools_empty_result": list(dict.fromkeys(empty_tools)),
+			"retrieval_recovery_used": retrieval_recovery_used,
+		}
+
+	@staticmethod
+	def _tool_result_is_empty(message: Any) -> bool:
+		"""Return True when a tool result contains no meaningful evidence."""
+		content=getattr(message, "content", None)
+		if not content or not str(content).strip():
+			return True
+
+		stripped=str(content).strip()
+		if stripped in {"", "{}", "null", "None", "No results found", "[]"}:
+			return True
+
+		try:
+			parsed=json.loads(stripped)
+		except (json.JSONDecodeError, TypeError):
+			return len(stripped) <= 20
+
+		if isinstance(parsed, dict):
+			if parsed.get("success") is False:
+				return True
+			if "raw_chunks" in parsed and not parsed["raw_chunks"]:
+				return True
+			data=parsed.get("data")
+			if data is not None:
+				if isinstance(data, dict) and "raw_chunks" in data and not data["raw_chunks"]:
+					return True
+				if not data:
+					return True
+		return False
 	
 	def _detect_context_needs(self, request: Request, tracker: Any) -> Any:
 		"""Detect optional context needs before Step 5 loaders run."""
@@ -245,7 +309,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 	
 	async def _create_fallback_memory(self, request: Request) -> Any:
 		"""Create fallback memory when session loading fails."""
-		from langchain.memory import ConversationSummaryBufferMemory
+		from langchain_classic.memory import ConversationSummaryBufferMemory
 		from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
 		
 		history_adapter=LCMessageHistoryAdapter(store=self.context_loader.store, business_id=request.business_id,

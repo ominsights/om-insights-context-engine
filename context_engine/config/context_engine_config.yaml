@@ -6,17 +6,17 @@
 # `llm.*` remains the synthesis/default role for backward compatibility.
 # `llm.roles.fast.*` is used for tool selection and quick decision paths.
 llm:
-  # Primary model for Pass 1 response generation and memory compression.
+  # Primary model for Pass 1 response generation.
   model: "gpt-4.1"
   # Slight temperature for richer analysis. 0.0 is deterministic but conservative —
   # the model picks the safest token every time, which can miss connections between
   # document sections. 0.1 adds just enough exploration for better synthesis.
   temperature: 0.1
   # Timeout for Pass 1 synthesis in seconds.
-  # The live browser path goes through the Business Service REST/Lambda proxy.
-  # Keep Pass 1 under that ingress SLA so CE cannot continue working after the
-  # caller has already timed out.
-  timeout_seconds: 20
+  # gpt-4.1 with 48K context needs headroom for complex multi-document queries.
+  # 45s covers worst-case document-heavy queries without premature timeouts.
+  # The BS proxy timeout (55s) and Lambda ceiling (60s) sit above this.
+  timeout_seconds: 45
   # OpenAI API key (required for openai provider)
   api_key: ""
   # LLM Provider: "openai" (default for dev) or "bedrock" (for prod)
@@ -38,6 +38,13 @@ llm:
     refinement:
       # Pass 2 formatting/refinement should be cheaper and faster than Pass 1.
       # It is a constrained transformation pass, not the primary reasoning pass.
+      provider: "openai"
+      model: "gpt-4o-mini"
+      temperature: 0.0
+    summarization:
+      # Post-LLM memory maintenance should be materially cheaper than live
+      # synthesis. Summaries need consistency and entity retention, not premium
+      # reasoning depth.
       provider: "openai"
       model: "gpt-4o-mini"
       temperature: 0.0
@@ -129,6 +136,21 @@ memory:
   # which KB entries were used in previous turns.
   track_kb_in_summary: true
 
+# Step 12 / Post-LLM persistence configuration.
+# This remains in-process for P0A. The shape is intentionally future-ready so a
+# queue-backed dispatcher (SQS + DLQ) can replace only the dispatch boundary.
+post_llm:
+  dispatch_mode: "inprocess"
+  timeout_seconds: 30
+  max_inflight_tasks: 24
+  turn_signal_timeout_seconds: 8.0
+  persistence:
+    max_workers: 8
+    session_timeout_seconds: 20
+    business_summary_timeout_seconds: 5
+    mongo_retry_attempts: 2
+    mongo_retry_backoff_seconds: 1.0
+
 # Knowledge Base Configuration
 kb:
   # Enable KB context loading during pre-LLM phase
@@ -151,9 +173,11 @@ kb:
 
 # Step 11 KB refinement configuration.
 kb_refinement:
-  # Pass 2 is conditional and presentation-focused. Keep it small so the
-  # end-to-end proxy SLA still has room for retrieval + Pass 1.
-  timeout_seconds: 6
+  # Pass 2 is conditional and presentation-focused. gpt-4o-mini is fast but
+  # can take 10-15s on large template blocks with evidence. 30s gives generous
+  # headroom without risking the overall proxy SLA. Fail-open on timeout means
+  # the user still gets the Pass 1 answer.
+  timeout_seconds: 30
   min_response_chars: 300
   template_max_tokens: 6000
   evidence_max_tokens: 2000

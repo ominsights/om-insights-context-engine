@@ -21,7 +21,7 @@ from typing import Optional, List, Dict, Any
 
 import httpx
 
-from context_engine.core.interfaces import KBUsageTrackerProtocol
+from context_engine.core.interfaces import TurnSignalTrackerProtocol
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.kb-loader")
@@ -32,7 +32,7 @@ _AUTO_APPLY_AMBIENT_ENTRY_TYPES=["policy", "style_guide", "terminology"]
 _INTERNAL_SERVICE_KEY_HEADER="X-Internal-Service-Key"
 
 
-class KBContextLoader(KBUsageTrackerProtocol):
+class KBContextLoader(TurnSignalTrackerProtocol):
 	"""
 	Loads resolved Knowledge Base entries for the current request context.
 
@@ -200,31 +200,30 @@ class KBContextLoader(KBUsageTrackerProtocol):
 
 		return filtered
 	
-	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
-		"""
-		Track usage of KB entries.
-		
-		Args:
-			business_id: Business identifier
-			entry_ids: List of KB entry IDs used
-		"""
-		if not entry_ids:
+	async def track_turn_signals(self, business_id: str, payload: Dict[str, Any]) -> None:
+		"""Track post-LLM turn signals via Business Service internal analytics route."""
+		if not payload:
 			return
-		
-		track_url=(f"{self.business_service_url}/v1/business/{business_id}"
-				   f"/knowledge-base/track-usage")
-		
-		payload={"entry_ids": entry_ids}
-		
+
+		track_url=f"{self.business_service_url}/v1/business/{business_id}/turn-signals"
+
 		try:
 			from shared_layer.logging.context import LogContext as _LogCtx
 			trace_id = _LogCtx.get_dict().get("trace_id")
 			async with httpx.AsyncClient(timeout=self.timeout) as client:
 				response=await client.post(track_url, json=payload, headers=self._outbound_headers(trace_id=trace_id))
 				if response.status_code!=200:
-					logger.warning(f"KB track usage failed with status {response.status_code}", business_id=business_id)
+					logger.warning(
+						f"Turn signal tracking failed with status {response.status_code}",
+						business_id=business_id,
+					)
 		except Exception as e:
-			logger.warning(f"KB track usage failed: {e}", business_id=business_id, error=str(e))
+			logger.warning(
+				f"Turn signal tracking failed ({type(e).__name__}): {e!r}",
+				business_id=business_id,
+				error_type=type(e).__name__,
+				error=repr(e),
+			)
 
 	def _outbound_headers(self, *, trace_id: Optional[str] = None) -> Dict[str, str]:
 		"""Build outbound headers for CE -> Business Service internal KB calls."""

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request as FastAP
 from context_engine.config.cors import build_preflight_headers
 from context_engine.di.container_manager import ContainerManager
 from context_engine.handler import process_request
-from context_engine.models.mcp_response import MCPResponse
+from context_engine.models.mcp_response import ContextEngineQueryResponse, MCPResponse
 from context_engine.models.request import Request
 from context_engine.models.style_extraction import StyleExtractionRequest
 from shared_layer.exceptions import api_handler
@@ -35,7 +35,7 @@ async def _verify_api_key(x_api_key: str = Header(default="", alias="X-API-Key")
 		raise HTTPException(status_code=401, detail="Unauthorized — missing or invalid X-API-Key header")
 
 
-@router.post("/v1/context-engine", response_model=MCPResponse, dependencies=[Depends(_verify_api_key)])
+@router.post("/v1/context-engine", response_model=ContextEngineQueryResponse, dependencies=[Depends(_verify_api_key)])
 @api_handler(debug=False)
 async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	"""
@@ -47,9 +47,9 @@ async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	trace_id=request.state.trace_id
 	logger.info(f"[{trace_id}] Incoming request received")
 	
-	response=await process_request(mcp_request, trace_id)
+	response_bundle=await process_request(mcp_request, trace_id)
 	
-	return MCPResponse(success=True, data=response)
+	return ContextEngineQueryResponse(success=True, data=response_bundle.public)
 
 
 @router.options("/v1/context-engine")

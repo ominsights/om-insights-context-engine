@@ -1,7 +1,7 @@
 from typing import List, Optional, Dict, Any
 
 from langchain_core.messages import BaseMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.context_strategy import ContextStrategyTrace
@@ -79,5 +79,4 @@ class MCPContext(BaseModel):
 	debug_logs: List[str]=Field(default_factory=list,
 								description="List of debug messages collected during request processing for troubleshooting")
 	
-	class Config:
-		arbitrary_types_allowed=True
+	model_config=ConfigDict(arbitrary_types_allowed=True)

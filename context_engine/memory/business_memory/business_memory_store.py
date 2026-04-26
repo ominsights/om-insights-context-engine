@@ -122,7 +122,7 @@ class BusinessSummaryStore:
 				extra={"degraded_mode": True, "component": "business_memory"})
 			return []
 	
-	def update_summaries(self, mcp_context: Any) -> None:
+	def update_summaries(self, mcp_context: Any) -> bool:
 		"""
 		Write/merge user intent summaries per session after processing.
 		
@@ -141,7 +141,7 @@ class BusinessSummaryStore:
 			if not isinstance(new_memory, dict):
 				logger.debug(f"[AI Summaries] Skipping summary update for {business_id}/{data_type}/{session_id}: "
 							 f"response is not a dict (type: {type(new_memory).__name__})")
-				return
+				return False
 			
 			# Add session_id to the summary document for per-session tracking
 			summary_doc={"business_id": business_id, "data_type": data_type, "session_id": session_id, **new_memory
@@ -154,8 +154,11 @@ class BusinessSummaryStore:
 				logger.info(f"[AI Summaries] Upserted user intent summary for {business_id}/{data_type}/{session_id}",
 							extra={"turn_count": new_memory.get("turn_count"),
 								   "summary_length": len(new_memory.get("user_intent_summary", ""))})
+				return True
 			else:
 				logger.error(f"[AI Summaries] Failed to upsert summaries for {business_id}/{data_type}/{session_id}")
+				return False
 		except Exception as e:
 			logger.warning(f"[AI Summaries] MongoDB unavailable, skipping summary update: {e}",
 						   extra={"degraded_mode": True, "component": "business_memory"})
+			return False
