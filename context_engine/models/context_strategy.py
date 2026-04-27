@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
-QueryType = Literal["factual", "analytical", "comparative", "generative", "follow_up", "unknown"]
+QueryType = Literal["factual", "analytical", "comparative", "generative", "follow_up", "conversational", "unknown"]
 LayoutHint = Literal["standard", "evidence_first", "brief_plus_evidence", "minimal"]
 
 

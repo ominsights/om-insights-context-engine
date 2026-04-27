@@ -14,6 +14,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
+_INTRINSIC_CONTEXT_ARTIFACTS = {"request_context"}
+
 
 def estimate_tokens(value: Any) -> int:
 	"""Cheap, dependency-free token estimate for budgeting decisions."""
@@ -238,7 +240,7 @@ def accepted_context_contract(tool_metadata: Dict[str, Any], artifact_type: str)
 
 
 def required_artifacts(tool_metadata: Dict[str, Any]) -> List[str]:
-	return _as_list(tool_metadata.get("requires"))
+	return [artifact for artifact in _as_list(tool_metadata.get("requires")) if artifact not in _INTRINSIC_CONTEXT_ARTIFACTS]
 
 
 def provided_artifacts(tool_metadata: Dict[str, Any]) -> List[str]:

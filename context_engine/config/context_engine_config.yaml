@@ -141,12 +141,12 @@ memory:
 # queue-backed dispatcher (SQS + DLQ) can replace only the dispatch boundary.
 post_llm:
   dispatch_mode: "inprocess"
-  timeout_seconds: 30
+  timeout_seconds: 50
   max_inflight_tasks: 24
   turn_signal_timeout_seconds: 8.0
   persistence:
     max_workers: 8
-    session_timeout_seconds: 20
+    session_timeout_seconds: 40
     business_summary_timeout_seconds: 5
     mongo_retry_attempts: 2
     mongo_retry_backoff_seconds: 1.0
@@ -173,11 +173,10 @@ kb:
 
 # Step 11 KB refinement configuration.
 kb_refinement:
-  # Pass 2 is conditional and presentation-focused. gpt-4o-mini is fast but
-  # can take 10-15s on large template blocks with evidence. 30s gives generous
-  # headroom without risking the overall proxy SLA. Fail-open on timeout means
-  # the user still gets the Pass 1 answer.
-  timeout_seconds: 30
+  # Pass 2 is a formatting/refinement pass, not the primary reasoning step.
+  # Keep it short so the proxy-era SLA is protected even when Pass 1 already
+  # did the heavy lifting. On timeout we fail open to the Pass 1 answer.
+  timeout_seconds: 8
   min_response_chars: 300
   template_max_tokens: 6000
   evidence_max_tokens: 2000
@@ -207,8 +206,9 @@ context_needs:
 context_plan_refinement:
   # Below this, the deterministic query is used unchanged.
   min_confidence: 0.6
-  # Refiner gets only recent context to avoid turning into a hidden planner.
-  max_history_messages: 4
+  # Refiner gets a bounded recent window, but it still needs enough turns to
+  # recover multi-step workflows before rolling summaries kick in.
+  max_history_messages: 8
   # Refinement must stay fast because it is on the pre-tool critical path.
   # Keep this well below API Gateway's 30s ceiling; fail-open on timeout.
   timeout_seconds: 2
@@ -346,7 +346,7 @@ caching:
       m: 16
       ef_construction: 200
       ef_runtime: 50
-      
+
   # Tier 2: Session Semantic Cache
   # Caches conversational context directly to skip tool execution
   session_cache:

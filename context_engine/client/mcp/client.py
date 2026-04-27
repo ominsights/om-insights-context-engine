@@ -18,6 +18,7 @@ Flow:
 import asyncio
 import json
 import time
+import uuid
 from typing import Optional
 
 from context_engine.client.mcp.interfaces.interfaces import (ToolLoader, ToolSelector, ToolExecutor, PostProcessor,
@@ -186,6 +187,7 @@ class MCPClient(ToolExecutorProtocol):
 				logger.info("Tools loaded for business",
 							extra={"business_id": business_id, "domain": domain, "tier": tier, "tool_count": len(tools),
 								   "tool_names": [getattr(t, 'name', 'unknown') for t in tools]})
+				tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
 
 				if not tools:
 					_warnings.append({"code": "NO_TOOLS_AVAILABLE",
@@ -199,7 +201,23 @@ class MCPClient(ToolExecutorProtocol):
 				# If active_tools provided by frontend, skip LLM selection
 				# Otherwise, LLM selects tools based on query
 				# ─────────────────────────────────────────────────────────────
-				if active_tools:
+				context_strategy=getattr(mcp_context, "context_strategy", None)
+				query_lower=(query or "").strip().lower()
+				generic_help_query=not active_tools and self._is_capability_help_query(query_lower)
+				if generic_help_query:
+					selection_message=None
+					tool_calls=[]
+					_warnings.append({
+						"code": "CAPABILITY_HELP_NO_TOOLS",
+						"message": "Skipped tool selection for a generic capability-help query",
+						"stage": "tool_selection",
+						"severity": "info",
+					})
+					logger.info(
+						"Skipping tool selection for generic help query",
+						extra={"business_id": business_id, "query": query},
+					)
+				elif active_tools:
 					# Frontend specified tools - skip LLM selection (~500ms saved)
 					# Validate that requested tools exist in available tools
 					available_tool_names={getattr(t, 'name', '') for t in tools}
@@ -212,9 +230,6 @@ class MCPClient(ToolExecutorProtocol):
 						_warnings.append({"code": "INVALID_ACTIVE_TOOLS",
 							"message": "Some explicitly selected tools were not available for this request",
 							"stage": "tool_selection", "severity": "warning"})
-
-					# Generate unique IDs for tool calls (required by ToolMessage)
-					import uuid
 
 					# Inject query into tool args so explicitly selected tools have context
 					base_args={"query": query} if query else {}
@@ -230,7 +245,6 @@ class MCPClient(ToolExecutorProtocol):
 					# Custom tools (slug starts with "custom_") only run when
 					# explicitly selected by the user via active_tools.
 					system_tools=[t for t in tools if not getattr(t, 'name', '').startswith('custom_')]
-					context_strategy=getattr(mcp_context, "context_strategy", None)
 					preferred_categories=self._preferred_categories_for_strategy(context_strategy)
 					system_tools=self._rank_tools_for_strategy(system_tools, preferred_categories)
 					if not system_tools:
@@ -285,6 +299,18 @@ class MCPClient(ToolExecutorProtocol):
 						selection_message=selection.get("selection_message")
 						tool_calls=selection.get("tool_calls", [])
 
+				tool_calls, selection_fallback_warnings=self._apply_selection_safety_net(
+					query=query,
+					tool_calls=tool_calls,
+					tools=tools,
+					tool_by_name=tool_by_name,
+					active_tools=active_tools,
+					context_strategy=context_strategy,
+				)
+				_warnings.extend(selection_fallback_warnings)
+				self._ensure_tool_call_ids(tool_calls)
+				self._hydrate_tool_call_args(query, tool_calls, tool_by_name)
+
 				# ─── DEDUP: Collapse identical tool calls ────────────────
 				# LLM sometimes returns the same tool 5x with identical args.
 				# No sane scenario needs that — collapse to 1 call per unique (name, args).
@@ -302,6 +328,37 @@ class MCPClient(ToolExecutorProtocol):
 										   "original": [tc.get("name") for tc in tool_calls],
 										   "deduped": [tc.get("name") for tc in deduped]})
 						tool_calls=deduped
+
+				# ─── DEDUP: Collapse same read-only capability selected multiple times ──
+				# The selector can return the same read-only tool several times with
+				# slightly different args. That consumes the max_tool_calls budget and
+				# can block provider auto-materialization without adding real coverage.
+				if len(tool_calls) > 1:
+					seen_names=set()
+					deduped_by_name=[]
+					collapsed=False
+					for tc in tool_calls:
+						name=tc.get("name")
+						tool=tool_by_name.get(name)
+						metadata=self._tool_metadata(tool)
+						side_effect=str(metadata.get("side_effect", "") or "read").lower()
+						allow_multi_select=bool(metadata.get("allow_multi_select", False))
+						if not active_tools and side_effect == "read" and not allow_multi_select:
+							if name in seen_names:
+								collapsed=True
+								continue
+							seen_names.add(name)
+						deduped_by_name.append(tc)
+					if collapsed:
+						logger.info(
+							f"Collapsed duplicate read-only tool selections: {len(tool_calls)} → {len(deduped_by_name)}",
+							extra={
+								"business_id": business_id,
+								"original": [tc.get("name") for tc in tool_calls],
+								"deduped": [tc.get("name") for tc in deduped_by_name],
+							},
+						)
+						tool_calls=deduped_by_name
 
 				logger.info("Tools selected", extra={"business_id": business_id, "selected_count": len(tool_calls),
 													 "selected_tools": [tc.get("name") for tc in
@@ -353,7 +410,7 @@ class MCPClient(ToolExecutorProtocol):
 				called_tool_names={tc.get("name") for tc in tool_calls}
 				all_empty=self._are_all_results_empty(tool_result_messages)
 
-				if all_empty and not active_tools:
+				if all_empty and not active_tools and not generic_help_query:
 					retrieval_tool_name=self._resolve_retrieval_tool_name(tools)
 					remaining=self._remaining_seconds(deadline)
 					if not retrieval_tool_name:
@@ -423,6 +480,13 @@ class MCPClient(ToolExecutorProtocol):
 	@staticmethod
 	def _tool_category(tool) -> str:
 		return str(MCPClient._tool_metadata(tool).get("category", "") or "").lower()
+
+	@staticmethod
+	def _tool_input_properties(tool) -> set[str]:
+		metadata=MCPClient._tool_metadata(tool)
+		schema=metadata.get("input_schema") or {}
+		properties=schema.get("properties") or {}
+		return set(properties.keys())
 
 	async def _execute_with_artifact_board(self, *, tool_calls: list[dict], tools: list, mcp_context,
 										   business_id: str, deadline: float,
@@ -781,6 +845,8 @@ class MCPClient(ToolExecutorProtocol):
 
 	def _preferred_categories_for_strategy(self, context_strategy) -> list[str]:
 		query_type=getattr(context_strategy, "query_type", "unknown") if context_strategy else "unknown"
+		if query_type == "conversational":
+			return []
 		if query_type in {"factual", "follow_up"}:
 			return ["search", "lookup"]
 		if query_type in {"analytical", "comparative"}:
@@ -825,6 +891,160 @@ class MCPClient(ToolExecutorProtocol):
 			if name in available_by_name and not name.startswith("custom_"):
 				return name
 		return None
+
+	def _apply_selection_safety_net(
+		self,
+		*,
+		query: str,
+		tool_calls: list[dict],
+		tools: list,
+		tool_by_name: dict,
+		active_tools: list,
+		context_strategy,
+	) -> tuple[list[dict], list[dict]]:
+		"""
+		Add conservative deterministic fallbacks when the LLM selector misses an
+		obviously necessary capability.
+		"""
+		if active_tools:
+			return tool_calls, []
+
+		warnings: list[dict]=[]
+		query_type=getattr(context_strategy, "query_type", "unknown") if context_strategy else "unknown"
+		query_lower=(query or "").lower()
+		selected_names={call.get("name") for call in tool_calls if call.get("name")}
+
+		retrieval_name=self._resolve_retrieval_tool_name(tools)
+		if not tool_calls and retrieval_name and self._looks_document_grounded_query(query_lower, query_type):
+			tool_calls=[{
+				"id": f"fallback_{uuid.uuid4().hex[:10]}",
+				"name": retrieval_name,
+				"args": {"query": query},
+			}]
+			warnings.append({
+				"code": "TOOL_SELECTION_FALLBACK",
+				"message": f"Inserted {retrieval_name} after empty tool selection for a document-grounded query",
+				"stage": "tool_selection",
+				"severity": "info",
+			})
+			selected_names={retrieval_name}
+
+		draft_tool_name="draft_generator" if "draft_generator" in tool_by_name else None
+		has_generation_tool=any(
+			self._tool_category(tool_by_name.get(name)) == "generation"
+			for name in selected_names
+			if name in tool_by_name
+		)
+		if (
+			draft_tool_name
+			and query_type == "generative"
+			and not has_generation_tool
+			and self._looks_draft_request(query_lower)
+		):
+			tool_calls.append({
+				"id": f"fallback_{uuid.uuid4().hex[:10]}",
+				"name": draft_tool_name,
+				"args": self._infer_draft_tool_args(query),
+			})
+			warnings.append({
+				"code": "TOOL_SELECTION_FALLBACK",
+				"message": f"Inserted {draft_tool_name} for a clear drafting request",
+				"stage": "tool_selection",
+				"severity": "info",
+			})
+
+		return tool_calls, warnings
+
+	def _hydrate_tool_call_args(self, query: str, tool_calls: list[dict], tool_by_name: dict) -> None:
+		"""
+		Fill in high-confidence missing args for sparse tool selections.
+
+		The selector frequently chooses the right tool while leaving the args
+		blank. Hydrating the obvious query/context fields here keeps template
+		tools usable without requiring perfect selector JSON every time.
+		"""
+		for call in tool_calls:
+			name=call.get("name")
+			if not name:
+				continue
+			tool=tool_by_name.get(name)
+			properties=self._tool_input_properties(tool)
+			if not properties:
+				continue
+			args=dict(call.get("args") or {})
+			if "query" in properties and not args.get("query"):
+				args["query"]=query
+			if name == "draft_generator":
+				inferred=self._infer_draft_tool_args(query)
+				for key, value in inferred.items():
+					if key in properties and not args.get(key):
+						args[key]=value
+				if "context" in properties and not args.get("context"):
+					args["context"]=query
+			call["args"]=args
+
+	@staticmethod
+	def _looks_document_grounded_query(query_lower: str, query_type: str) -> bool:
+		if query_type == "conversational":
+			return False
+		if query_type in {"comparative", "follow_up"}:
+			return True
+		document_markers=(
+			"document", "documents", "file", "files", "case file", "case files",
+			"agreement", "contract", "minutes", "email", "emails", "policy",
+			"policies", "statement", "statements", "judgment", "judgments",
+			"report", "reports",
+		)
+		return any(marker in query_lower for marker in document_markers)
+
+	@staticmethod
+	def _looks_draft_request(query_lower: str) -> bool:
+		draft_markers=("draft", "write", "generate", "prepare", "create", "notice", "letter", "reply", "memo")
+		return any(marker in query_lower for marker in draft_markers)
+
+	@staticmethod
+	def _is_capability_help_query(query_lower: str) -> bool:
+		query_normalized=" ".join((query_lower or "").split())
+		if not query_normalized:
+			return False
+		generic_queries={
+			"help",
+			"hello",
+			"hi",
+			"hey",
+			"help me",
+			"can you help",
+			"what can you do",
+			"how can you help",
+			"show me what you can do",
+		}
+		return query_normalized in generic_queries
+
+	@staticmethod
+	def _infer_draft_tool_args(query: str) -> dict:
+		query_lower=(query or "").lower()
+		document_type="draft"
+		if "notice" in query_lower:
+			document_type="legal_notice"
+		elif "letter" in query_lower:
+			document_type="letter"
+		elif "reply" in query_lower:
+			document_type="reply_notice"
+		elif "memo" in query_lower:
+			document_type="memo"
+		elif "agreement" in query_lower:
+			document_type="agreement"
+		return {
+			"document_type": document_type,
+			"context": query,
+			"tone": "formal",
+		}
+
+	@staticmethod
+	def _ensure_tool_call_ids(tool_calls: list[dict]) -> None:
+		for tool_call in tool_calls:
+			if not tool_call.get("id"):
+				tool_call["id"]=f"call_{uuid.uuid4().hex[:12]}"
 
 	async def _attempt_retrieval_recovery(self, *, original_query: str, tools, mcp_context,
 										   called_tool_names: set, business_id: str,

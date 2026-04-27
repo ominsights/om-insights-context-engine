@@ -129,7 +129,7 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
 			self._meta.setdefault(k, {"created_ts": now, "last_access_ts": now})
 			self._meta[k]["last_access_ts"]=now
 			base=self._ctx_meta.get(k) or {}
-			base.update(meta_patch or {})
+			base=self._merge_meta_patch(base, meta_patch or {})
 			self._ctx_meta[k]=base
 	
 	def trim_history_keep_last(self, business_id: str, session_id: str, keep_last: int,
@@ -200,3 +200,41 @@ class InMemorySessionMemoryStore(SessionMemoryStore):
 		if now - meta.get("last_access_ts", 0) > self.idle_ttl:
 			self._buf.pop(k, None)
 			meta["last_access_ts"]=now
+
+	@staticmethod
+	def _coerce_int(value: Any) -> Optional[int]:
+		try:
+			if value is None or value=="":
+				return None
+			return int(value)
+		except (TypeError, ValueError):
+			return None
+
+	def _merge_meta_patch(self, current_meta: Dict[str, Any], meta_patch: Dict[str, Any]) -> Dict[str, Any]:
+		merged=dict(current_meta or {})
+		patch=dict(meta_patch or {})
+		current_total=self._coerce_int(current_meta.get("total_turns"))
+		incoming_total=self._coerce_int(patch.get("total_turns"))
+		current_summary_turn=self._coerce_int(current_meta.get("rolling_summary_turn")) or 0
+		incoming_summary_turn=self._coerce_int(patch.get("rolling_summary_turn"))
+
+		merged.update(patch)
+
+		if current_total is not None and incoming_total is not None and incoming_total < current_total:
+			merged["total_turns"]=current_total
+			if "turn_count" in current_meta:
+				merged["turn_count"]=current_meta["turn_count"]
+
+		if incoming_total is None and current_total is not None:
+			merged["total_turns"]=current_total
+
+		if incoming_summary_turn is None:
+			if "rolling_summary" in current_meta:
+				merged["rolling_summary"]=current_meta["rolling_summary"]
+			if "rolling_summary_turn" in current_meta:
+				merged["rolling_summary_turn"]=current_meta["rolling_summary_turn"]
+		elif incoming_summary_turn < current_summary_turn:
+			merged["rolling_summary"]=current_meta.get("rolling_summary", "")
+			merged["rolling_summary_turn"]=current_meta.get("rolling_summary_turn", current_summary_turn)
+
+		return merged

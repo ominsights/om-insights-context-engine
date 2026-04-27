@@ -91,7 +91,13 @@ class TieredCache:
 		
 		if self.tier2_enabled:
 			from context_engine.cache.session.eligibility import is_cacheable as _is_cacheable
-			cacheable = _is_cacheable(request, session_has_history=True)
+			if not getattr(request, "session_id", None):
+				logger.debug("Tier 2 skipped — no concrete session_id on request",
+							business_id=scope.business_id, session_id=scope.session_id,
+							query=request.query[:80])
+				cacheable = False
+			else:
+				cacheable = _is_cacheable(request, session_has_history=True)
 			logger.debug("Tier 2 eligibility check",
 						business_id=scope.business_id, session_id=scope.session_id,
 						query=request.query[:80], is_cacheable=cacheable)
@@ -127,8 +133,9 @@ class TieredCache:
 		return None
 	
 	async def set(self, request: Any, scope: CacheScope, response: str, response_mode: str = None,
-				  metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None, 
-				  tool_results: Optional[Any] = None) -> None:
+				  metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None,
+				  tool_results: Optional[Any] = None,
+				  context_strategy: Optional[Dict[str, Any]] = None) -> None:
 		"""
 		Write response to both tiers.
 
@@ -149,11 +156,16 @@ class TieredCache:
 		await self.exact.set(request.query, scope, cache_data, ttl=ttl)
 		
 		# Write to Tier 2 (semantic) — only if feature flag is on and it's eligible
-		if self.tier2_enabled and is_cacheable(request, session_has_history=True):
+		if (
+			self.tier2_enabled
+			and getattr(request, "session_id", None)
+			and is_cacheable(request, session_has_history=True)
+		):
 			payload = {
 				"response": response,
 				"response_mode": response_mode,
-				"tool_results": tool_results
+				"tool_results": tool_results,
+				"context_strategy": context_strategy,
 			}
 			await self.semantic.set_payload(request, scope, payload)
 	

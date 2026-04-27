@@ -28,7 +28,7 @@ logger=StructuredLogger.get_logger("context-engine.kb-loader")
 
 # Default Business Service base URL (overridden via config)
 _DEFAULT_BUSINESS_SERVICE_URL="http://localhost:8005"
-_AUTO_APPLY_AMBIENT_ENTRY_TYPES=["policy", "style_guide", "terminology"]
+_AUTO_APPLY_AMBIENT_ENTRY_TYPES=["policy", "style_guide", "terminology", "template_schema"]
 _INTERNAL_SERVICE_KEY_HEADER="X-Internal-Service-Key"
 
 
@@ -163,11 +163,13 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 											 token_budget: Optional[int] = None,
 											 max_entries: Optional[int] = None, ) -> List[Dict[str, Any]]:
 		"""
-		Load only safe ambient KB entries when the ContextPlan says KB may help.
+		Load ambient KB entries when the ContextPlan says KB may help.
 
-		This is intentionally narrower than semantic KB selection. It never guesses
-		templates, checklists, exemplars, or boilerplate; those remain explicit UI
-		selections until a dedicated semantic selector is built.
+		The default path stays conservative and only loads auto-apply entries.
+		However, structural `template_schema` entries are allowed here when the
+		detector has already identified a format/precedent-style query. This keeps
+		auto-apply behavior targeted instead of making template injection globally
+		ambient.
 		"""
 		return await self.load_kb_entries(business_id=business_id, domain=domain, subdomain=subdomain,
 										  project_id=project_id, document_id=document_id,

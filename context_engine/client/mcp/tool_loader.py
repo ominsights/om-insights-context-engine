@@ -187,7 +187,7 @@ class MCPToolLoader(ToolLoader):
 	def _tool_metadata(self, tool_def: Dict[str, Any]) -> Dict[str, Any]:
 		metadata={}
 		for key in ("category", "tier", "vertical", "tags", "selection_hint", "usage_examples",
-					"similar_tools_note", "output_format_hint", "success_criteria", "input_schema",
+					"similar_tools_note", "output_format_hint", "success_criteria", "implementation_type", "input_schema",
 					"output_schema", "input_contract", "provides", "requires", "output_artifacts",
 					"timeout_class", "side_effect"):
 			if key in tool_def:
@@ -206,10 +206,16 @@ class MCPToolLoader(ToolLoader):
 
 		async def execute_via_gateway(**kwargs) -> str:
 			try:
-				trace_id=kwargs.pop("_mcp_trace_id", None)
+				from shared_layer.logging.context import LogContext as _LogContext
+
+				log_context=_LogContext.get_dict()
+				trace_id=kwargs.pop("_mcp_trace_id", None) or log_context.get("trace_id")
+				session_id=log_context.get("session_id")
+				query_id=log_context.get("request_id")
 				result=await session.call_tool("execute_tool",
 											   {"tool_name": tool_name, "arguments": kwargs, "domain": ctx.domain,
 												"tier": ctx.tier, "business_id": ctx.business_id,
+												"session_id": session_id, "query_id": query_id,
 												"trace_id": trace_id})
 			except Exception as e:
 				await self._reset_transport_after_mcp_transport_error(server_name, e)

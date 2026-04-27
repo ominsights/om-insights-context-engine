@@ -34,6 +34,7 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		re.compile(r"\b(what|that|this)\s+(we|i)\s+(reviewed|analysed|analyzed|discussed|looked at)\b.{0,80}\b(last time|previously|earlier|before)\b"),
 		re.compile(r"\b(as per|as discussed in|as mentioned in)\s+(the\s+)?(last|previous|prior|earlier)\b"),
 		re.compile(r"\b(as per|based on|according to|following)\s+(our\s+)?(previous|prior|last|earlier)\s+(discussion|chat|conversation|message|one)\b"),
+		re.compile(r"\b(in|from)\s+(our\s+)?(previous|prior|last|earlier)\s+(discussion|chat|conversation)\b"),
 		re.compile(r"\b(refer|reference|look back)\s+(to\s+)?(the\s+)?(previous|prior|last|earlier)\s+(discussion|chat|conversation|message|one)\b"),
 		re.compile(r"\b(continue|proceed)\b.{0,60}\b(from|with)\s+(the\s+)?(last|previous|prior|earlier)\b"),
 	)
@@ -41,6 +42,7 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 	_KB_CANDIDATE_PATTERNS: tuple[Pattern[str], ...]=(
 		re.compile(r"\b(template|checklist|style guide|format|formatting|playbook|policy)\b"),
 		re.compile(r"\b(sop|standard operating procedure)\b"),
+		re.compile(r"\b(precedent|precedents|case brief|briefing note|briefing)\b"),
 		re.compile(r"\b(same format|same style|standard format|usual format)\b"),
 		re.compile(r"\b(as per|according to)\s+(the\s+)?(template|checklist|style guide|format|playbook|policy)\b"),
 		re.compile(r"\b(same|usual|standard)\s+(format|style|template)\s+(only|itself)?\b"),
@@ -56,6 +58,8 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		re.compile(r"\b(give|share|provide)\s+(more\s+)?(details?|clarity|context)\b"),
 		re.compile(r"\b(continue|proceed|go ahead)\s+(with|on)?\s*(this|that|the same|same one|same)\b"),
 		re.compile(r"\b(continue|proceed|go ahead)\s+(from\s+)?(there|where we stopped)\b"),
+		re.compile(r"\b(based on|from)\s+(what\s+)?(we(?:'ve)?|you(?:'ve)?|i(?:'ve)?)\s+(discussed|reviewed|covered|shared|said)\b"),
+		re.compile(r"\b(based on|from)\s+(everything|all\s+that|all)\s+(we(?:'ve)?|you(?:'ve)?|i(?:'ve)?)\s+(discussed|reviewed|covered|looked\s+at|went\s+through)\b"),
 		re.compile(r"\b(as discussed|as mentioned|as said|as told|as shared)\s+(earlier|before|above|previously)\b"),
 		re.compile(r"\b(as i said|as we said|as you said)\s+(earlier|before|above|previously)\b"),
 		re.compile(r"\b(what about|how about|and that|same one|same thing)\b"),
@@ -63,6 +67,8 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		re.compile(r"\b(regarding|about)\s+(the\s+)?same\b"),
 		re.compile(r"\b(same only|that only)\b"),
 		re.compile(r"\b(do the needful|please do needful)\b"),
+		re.compile(r"^\s*who\s+are\s+(the\s+)?(parties|people|entities)\s+involved\b"),
+		re.compile(r"\bwhat\s+are\s+(their|the)\s+(claims|positions|roles|issues)\b"),
 		re.compile(r"^(what|why|how|where|when)\s+(about|else)\b"),
 	)
 
@@ -89,6 +95,11 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		re.compile(r"\b(please|kindly)?\s*help\s+(to\s+)?(check|review|verify|confirm|explain|analyse|analyze)\b"),
 		re.compile(r"\b(check|review|verify|confirm|validate)\s+and\s+revert\b"),
 		re.compile(r"\b(please|kindly)\s+(check|verify|confirm|review|validate)\b"),
+	)
+
+	_CONVERSATIONAL_PATTERNS: tuple[Pattern[str], ...]=(
+		re.compile(r"^\s*(hi|hello|hey|help|help me)\s*[!.?]*\s*$"),
+		re.compile(r"^\s*(what can you do|how can you help|show me what you can do)\s*[!.?]*\s*$"),
 	)
 
 	def __init__(self, *, cross_session_enabled: bool=True, kb_candidate_detection_enabled: bool=True) -> None:
@@ -160,6 +171,10 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 
 	def _classify_query(self, query: str, needs_cross_session: bool) -> QueryType:
 		"""Classify query shape using high-precision deterministic signals."""
+		for pattern in self._CONVERSATIONAL_PATTERNS:
+			if pattern.search(query):
+				return "conversational"
+
 		for pattern in self._FOLLOW_UP_PATTERNS:
 			if pattern.search(query):
 				return "follow_up"
@@ -186,12 +201,17 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		"""Gate optional LLM refinement to queries likely to benefit from memory-aware interpretation."""
 		return (
 			query_type in ("follow_up", "comparative")
-			or (query_type == "generative" and candidate_kb_needed)
+			or candidate_kb_needed
 		)
 
 	def _plan_budget(self, *, query_type: QueryType, candidate_kb_needed: bool) -> tuple[LayoutHint, float, float, float]:
 		"""Return a conservative first-pass layout and budget plan."""
-		if query_type == "factual":
+		if query_type == "conversational":
+			layout_hint="minimal"
+			evidence_budget_pct=0.10
+			history_budget_pct=0.05
+			kb_budget_pct=0.05
+		elif query_type == "factual":
 			layout_hint: LayoutHint="evidence_first"
 			evidence_budget_pct=0.70
 			history_budget_pct=0.10

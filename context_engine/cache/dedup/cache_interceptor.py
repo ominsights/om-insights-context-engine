@@ -221,6 +221,7 @@ class CacheInterceptor:
 							response=ai_response,
 							response_mode=response_mode,
 							tool_results=scored_tool_results,
+							context_strategy=result.public.context_strategy,
 							metadata={
 								"business_id": request.business_id,
 								"session_id": request.session_id,

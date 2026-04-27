@@ -21,7 +21,8 @@ from typing import Dict, Tuple, Type
 from context_engine.exceptions.base import ContextEngineException
 from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.exceptions.external import (BedrockError, ExternalServiceError, MongoDBError, RedisError, )
-from context_engine.exceptions.service import (MCPExecutionError, MemoryError, PromptBuildingError, ServiceError, )
+from context_engine.exceptions.service import (LLMInvocationError, MCPExecutionError, MemoryError, PromptBuildingError,
+											  ServiceError, )
 from context_engine.exceptions.validation import ValidationError
 from shared_layer.exceptions import ErrorCodeRegistry
 
@@ -39,6 +40,7 @@ CE_ERROR_CODES: Dict[Type[Exception], Tuple[str, int]]={  # Base Context Engine 
 	# Service layer errors - HTTP 500 Internal Server Error
 	ServiceError: ("CE-SVC-001", 500), MCPExecutionError: ("CE-SVC-002", 500), MemoryError: ("CE-SVC-003", 500),
 	PromptBuildingError: ("CE-SVC-004", 500),
+	LLMInvocationError: ("CE-EXT-005", 503),
 	
 	# External service errors - HTTP 503 Service Unavailable
 	ExternalServiceError: ("CE-EXT-001", 503), MongoDBError: ("CE-EXT-002", 503), RedisError: ("CE-EXT-003", 503),

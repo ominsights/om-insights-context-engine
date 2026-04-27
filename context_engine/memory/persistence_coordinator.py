@@ -299,6 +299,22 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		rollup_applied=False
 		summary_updated=False
 		updated_summary=prior_summary
+
+		# Pre-commit turn counters before any expensive summary generation.
+		# This keeps follow-up turns, Mongo checkpoint cadence, and cache-heavy
+		# rapid-fire sessions truthful even when rolling-summary generation is
+		# slower than ideal.
+		precommit_start=time.time()
+		self.session_memory_store.update_meta(
+			business_id,
+			session_id,
+			{
+				"turn_count": turn_count,
+				"total_turns": total_turns,
+			},
+			user_id,
+		)
+		timings["redis_meta_precommit_ms"]=(time.time() - precommit_start) * 1000
 		
 		# Step 3: Summary/compression is optional maintenance work. Under degraded
 		# mode we still commit the turn but skip expensive summarization so the
@@ -363,9 +379,15 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			
 			timings["summary_generation_ms"]=(time.time() - summary_gen_start) * 1000
 		
-		# Step 4: Update metadata
+		# Step 4: Update metadata with the latest summary state. Counter fields are
+		# written again here so rollup-triggered resets remain authoritative.
 		meta_update_start=time.time()
-		meta_patch={"turn_count": turn_count, "total_turns": total_turns, "rolling_summary": str(updated_summary)}
+		meta_patch={
+			"turn_count": turn_count,
+			"total_turns": total_turns,
+			"rolling_summary": str(updated_summary),
+			"rolling_summary_turn": total_turns,
+		}
 		self.session_memory_store.update_meta(business_id, session_id, meta_patch, user_id)
 		timings["redis_meta_update_ms"]=(time.time() - meta_update_start) * 1000
 		
@@ -409,8 +431,11 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		timings={}
 		summary_persisted=False
 		
-		# Write to MongoDB every N turns (configurable, default 3)
-		should_persist=(total_turns % self.mongo_persist_every_n_turns==0)
+		# Once a session reaches the checkpoint threshold, keep Mongo current on
+		# subsequent turns. This preserves high-fidelity restoration and truthful
+		# long-term summaries for active sessions instead of letting Mongo lag
+		# behind by multiple turns.
+		should_persist=(total_turns >= self.mongo_persist_every_n_turns)
 		
 		if should_persist:
 			mongo_start=time.time()

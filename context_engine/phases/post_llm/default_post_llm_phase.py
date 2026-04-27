@@ -57,6 +57,17 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			tracker: Telemetry tracker for observability
 		"""
 		tracker.start_stage("persistence_scheduled")
+
+		if not request.session_id:
+			logger.info(
+				"Skipping session-bound post-LLM persistence because request has no session_id",
+				event="persistence_skipped_no_session",
+				request_id=request.request_id,
+				business_id=request.business_id,
+				user_id=request.user_id,
+			)
+			tracker.end_stage("persistence_scheduled", metadata={"async": False, "skipped": "no_session_id"})
+			return
 		
 		mode: Literal["full", "essential"]="full"
 		if len(self._inflight_tasks) >= self.max_inflight_tasks:

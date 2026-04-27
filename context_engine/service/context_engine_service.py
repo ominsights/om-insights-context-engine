@@ -10,13 +10,16 @@ This service coordinates the three-phase pipeline:
 All phases are injectable via protocols, enabling easy extension and testing.
 """
 
+from types import SimpleNamespace
 from typing import Dict, Any, Optional, Sequence
 
+from langchain_classic.memory import ConversationSummaryBufferMemory
 from context_engine.core.interfaces import TelemetryProtocol
 from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
 										KBRefinementPhaseProtocol, )
 from context_engine.exceptions.base import ContextEngineException
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.mcp_response import (
 	CEResponseData,
 	InternalResponseBundle,
@@ -26,6 +29,7 @@ from context_engine.models.mcp_response import (
 	extract_tools_used,
 )
 from context_engine.models.request import Request
+from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
 from shared_layer.logging import log_operation, StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")
@@ -150,30 +154,53 @@ class ContextEngineService:
 					
 					# Go directly to LLM phase (skip Phase 1 entirely)
 					llm_result = await self.llm_phase.execute(messages, None, tracker)
-					
-					# Lightweight memory append: persist this turn to session memory
-					# so subsequent queries (cache hit or miss) have continuity.
-					# This is NOT the full Post-LLM persistence (no compression, no summary,
-					# no MongoDB write). Just a Redis append so the conversation history
-					# includes this turn. Full persistence catches up on next pipeline run.
-					try:
-						import asyncio as _aio
-						from context_engine.models.session import ChatMessage as CEChatMessage
-						from context_engine.di.container_manager import ContainerManager as _CM
-						_store = _CM.get_container().session_memory_store()
-						await _aio.to_thread(
-							_store.append_messages,
-							business_id=request.business_id,
-							session_id=request.session_id,
-							user_id=request.user_id,
-							msgs=[
-								CEChatMessage(role="user", content=request.query),
-								CEChatMessage(role="assistant", content=llm_result.response_text,
-											  meta={"source": "session_cache_hit"}),
-							],
-						)
-					except Exception as e:
-						logger.warning(f"Lightweight memory append failed (non-fatal): {e}")
+
+					# Session semantic-cache turns still deserve the normal post-LLM
+					# bookkeeping lane so analytics, turn_signals, and Mongo checkpoints
+					# remain truthful on the highest-reuse paths.
+					if request.session_id:
+						try:
+							from context_engine.di.container_manager import ContainerManager as _CM
+							container=_CM.get_container()
+							history_adapter=LCMessageHistoryAdapter(
+								store=container.session_memory_store(),
+								business_id=request.business_id,
+								session_id=request.session_id,
+								user_id=request.user_id,
+							)
+							cache_memory=ConversationSummaryBufferMemory(
+								llm=container.context_loader().language_model,
+								chat_memory=history_adapter,
+								return_messages=True,
+								max_token_limit=1600,
+							)
+							cache_strategy=self._cache_context_trace(
+								cache_tier="semantic",
+								cache_hit=True,
+								base=session_payload.get("context_strategy"),
+							)
+							cache_strategy.mark_actual(tools_skipped=True)
+							synthetic_mcp_context=SimpleNamespace(
+								request=request,
+								session_id=request.session_id,
+								conversation_id=request.conversation_id,
+								kb_context=None,
+								context_strategy=cache_strategy,
+								response_mode=session_payload.get("response_mode", "auto"),
+								_tool_stage_summary={},
+							)
+							synthetic_pre_llm=PreLLMResult(
+								final_messages=[],
+								mcp_context=synthetic_mcp_context,
+								langchain_memory=cache_memory,
+								session_context=None,
+								debug_logs=["Session cache hit - Phase 1 skipped"],
+							)
+							await self.post_llm_phase.execute(request, llm_result, synthetic_pre_llm, tracker)
+						except Exception as e:
+							logger.warning(f"Session-cache post-LLM dispatch failed (non-fatal): {e}")
+					else:
+						logger.info("Session-cache hit without session_id; skipping session-bound post-LLM persistence")
 					
 					tracker.record_metric("token_usage", llm_result.token_usage)
 					tracker.complete(response=llm_result.response_text, status="success",
@@ -184,7 +211,11 @@ class ContextEngineService:
 						tracker=tracker,
 						response_text=llm_result.response_text,
 						response_mode=session_payload.get("response_mode", "auto"),
-						context_strategy=self._cache_context_strategy(cache_tier="semantic", cache_hit=True),
+						context_strategy=self._cache_context_strategy(
+							cache_tier="semantic",
+							cache_hit=True,
+							base=session_payload.get("context_strategy"),
+						),
 						debug_logs=["Session cache hit - Phase 1 skipped"] if request.debug else [],
 						tool_results=cached_tools,
 						combined_token_usage=llm_result.token_usage,
@@ -316,11 +347,22 @@ class ContextEngineService:
 		return ContextStrategyTrace().to_response_dict()
 
 	@staticmethod
-	def _cache_context_strategy(*, cache_tier: str, cache_hit: bool) -> Dict[str, Any]:
-		"""Build a minimal strategy trace for cache paths that skip planning."""
-		trace=ContextStrategyTrace()
+	def _cache_context_trace(*, cache_tier: str, cache_hit: bool,
+							 base: Optional[Dict[str, Any]] = None) -> ContextStrategyTrace:
+		"""Build a live strategy trace object for cache paths that skip planning."""
+		trace=ContextStrategyTrace(**base) if isinstance(base, dict) else ContextStrategyTrace()
 		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
-		return trace.to_response_dict()
+		return trace
+
+	@classmethod
+	def _cache_context_strategy(cls, *, cache_tier: str, cache_hit: bool,
+								base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+		"""Return the response-safe cache strategy contract."""
+		return cls._cache_context_trace(
+			cache_tier=cache_tier,
+			cache_hit=cache_hit,
+			base=base,
+		).to_response_dict()
 
 	@staticmethod
 	def _build_public_response(*, request: Request, tracker: Any, response_text: str,

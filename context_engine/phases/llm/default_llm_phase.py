@@ -90,8 +90,14 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 		except Exception as e:
 			logger.error(f"LLM invocation failed: {str(e)}", extra={"error_type": type(e).__name__})
 			tracker.end_stage("llm_invocation", metadata={"error": str(e)})
-			raise LLMInvocationError(message=f"LLM invocation failed: {str(e)}", stage="llm_invocation",
-									 component="DefaultLLMPhase", cause=e)
+			error_text=str(e).lower()
+			details={"error_type": type(e).__name__}
+			if "insufficient_quota" in error_text:
+				details["provider_failure_code"]="INSUFFICIENT_QUOTA"
+			elif "rate limit" in error_text or "ratelimit" in error_text or "throttl" in error_text:
+				details["provider_failure_code"]="RATE_LIMITED"
+			raise LLMInvocationError(message=f"LLM invocation failed: {str(e)}", details=details,
+									 stage="llm_invocation", component="DefaultLLMPhase", cause=e)
 		
 		# Extract response text (ensure never None)
 		response_text=getattr(llm_response, "content", str(llm_response)) or ""

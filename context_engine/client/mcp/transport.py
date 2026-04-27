@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import AsyncExitStack
 from typing import Any, Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
@@ -48,7 +49,13 @@ class _ManagedMCPSession:
 		url=self.config.get("url")
 		if not isinstance(url, str) or not url.strip():
 			raise ValueError(f"MCP server '{self.server_name}' is missing required URL")
-		return url.strip()
+		normalized=url.strip()
+		if self.transport == "streamable_http":
+			parts=urlsplit(normalized)
+			path=(parts.path or "").strip()
+			if path in {"", "/"}:
+				normalized=urlunsplit((parts.scheme, parts.netloc, "/mcp", parts.query, parts.fragment))
+		return normalized
 
 	async def connect(self) -> ClientSession:
 		if self.session is not None:

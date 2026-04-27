@@ -190,8 +190,10 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 		try:
 			mk=self._meta_key(business_id, session_id, user_id)
 			now=int(time.time())
+			current_meta=self.r.hgetall(mk) or {}
+			merged_patch=self._merge_meta_patch(current_meta, meta_patch or {})
 			pipe=self.r.pipeline()
-			pipe.hset(mk, mapping=meta_patch)
+			pipe.hset(mk, mapping=merged_patch)
 			pipe.hset(mk, mapping={"last_access_ts": now})
 			pipe.expire(mk, self.ttl)
 			pipe.execute()
@@ -274,6 +276,44 @@ class RedisSessionMemoryStore(SessionMemoryStore):
 			raw=raw.decode("utf-8")
 		d=json.loads(raw)
 		return ChatMessage(role=d["role"], content=d["content"], meta=d.get("meta") or {})
+
+	@staticmethod
+	def _coerce_int(value: Any) -> Optional[int]:
+		try:
+			if value is None or value=="":
+				return None
+			return int(value)
+		except (TypeError, ValueError):
+			return None
+
+	def _merge_meta_patch(self, current_meta: Dict[str, Any], meta_patch: Dict[str, Any]) -> Dict[str, Any]:
+		merged=dict(current_meta or {})
+		patch=dict(meta_patch or {})
+		current_total=self._coerce_int(current_meta.get("total_turns"))
+		incoming_total=self._coerce_int(patch.get("total_turns"))
+		current_summary_turn=self._coerce_int(current_meta.get("rolling_summary_turn")) or 0
+		incoming_summary_turn=self._coerce_int(patch.get("rolling_summary_turn"))
+
+		merged.update(patch)
+
+		if current_total is not None and incoming_total is not None and incoming_total < current_total:
+			merged["total_turns"]=current_meta.get("total_turns", current_total)
+			if "turn_count" in current_meta:
+				merged["turn_count"]=current_meta["turn_count"]
+
+		if incoming_total is None and current_total is not None:
+			merged["total_turns"]=current_meta.get("total_turns", current_total)
+
+		if incoming_summary_turn is None:
+			if "rolling_summary" in current_meta:
+				merged["rolling_summary"]=current_meta["rolling_summary"]
+			if "rolling_summary_turn" in current_meta:
+				merged["rolling_summary_turn"]=current_meta["rolling_summary_turn"]
+		elif incoming_summary_turn < current_summary_turn:
+			merged["rolling_summary"]=current_meta.get("rolling_summary", "")
+			merged["rolling_summary_turn"]=current_meta.get("rolling_summary_turn", current_summary_turn)
+
+		return merged
 
 	def _save_context_atomic(self, *, history_key: str, meta_key: str, serialized_messages: List[str], now: int) -> None:
 		"""Persist session history + meta in one atomic batch when GLIDE supports it."""

@@ -128,6 +128,7 @@ class SmartContextManager:
 	@staticmethod
 	def _planned_message_count(query_type: str, chat_history_length: int, default_count: int) -> int:
 		mapping={
+			"conversational": 2,
 			"follow_up": 16,
 			"comparative": 12,
 			"analytical": 8,

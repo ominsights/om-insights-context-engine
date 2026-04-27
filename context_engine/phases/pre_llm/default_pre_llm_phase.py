@@ -310,8 +310,17 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 	async def _create_fallback_memory(self, request: Request) -> Any:
 		"""Create fallback memory when session loading fails."""
 		from langchain_classic.memory import ConversationSummaryBufferMemory
+		from langchain_core.chat_history import InMemoryChatMessageHistory
 		from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
-		
+
+		if not request.session_id:
+			return ConversationSummaryBufferMemory(
+				llm=self.context_loader.language_model,
+				chat_memory=InMemoryChatMessageHistory(),
+				return_messages=True,
+				max_token_limit=1600,
+			)
+
 		history_adapter=LCMessageHistoryAdapter(store=self.context_loader.store, business_id=request.business_id,
 												session_id=request.session_id, user_id=request.user_id)
 		return ConversationSummaryBufferMemory(llm=self.context_loader.language_model, chat_memory=history_adapter,

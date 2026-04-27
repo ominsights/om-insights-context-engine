@@ -245,6 +245,7 @@ class TelemetryCoordinator(TelemetryProtocol):
 		session_id=getattr(request, "session_id", "unknown")
 		conversation_id=getattr(request, "conversation_id", None)
 		user_id=getattr(request, "user_id", None)
+		request_id=getattr(request, "request_id", None)
 		query=getattr(request, "query", None)
 		
 		# Create request context
@@ -253,7 +254,7 @@ class TelemetryCoordinator(TelemetryProtocol):
 		
 		# Set LogContext for automatic trace correlation in all logs
 		LogContext.set(trace_id=trace_id, business_id=business_id, session_id=session_id, user_id=user_id,
-					   conversation_id=conversation_id)
+					   conversation_id=conversation_id, request_id=request_id)
 		
 		# Log request start
 		logger.info("Request started", query_length=len(query) if query else 0)

@@ -186,7 +186,8 @@ class SessionSemanticCache:
 			merged_payload = {
 				"response": "",
 				"response_mode": None,
-				"tool_results": []
+				"tool_results": [],
+				"context_strategy": None,
 			}
 			
 			merged_responses = []
@@ -242,6 +243,8 @@ class SessionSemanticCache:
 					
 					if merged_payload["response_mode"] is None:
 						merged_payload["response_mode"] = payload.get("response_mode")
+					if merged_payload["context_strategy"] is None:
+						merged_payload["context_strategy"] = payload.get("context_strategy")
 						
 					# Merge tool_results with deduplication and citation score aggregation
 					t_results = payload.get("tool_results")

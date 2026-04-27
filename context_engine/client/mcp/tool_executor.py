@@ -1,5 +1,6 @@
 # context_engine/client/mcp/tool_executor.py
 import asyncio
+import json
 from typing import Any, Dict, List, Optional
 
 from langchain_core.messages import ToolMessage
@@ -117,8 +118,10 @@ class ToolInvoker(ToolExecutor):
 				result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=timeout, )
 			content=result if isinstance(result, str) else str(result)
 			
-			# Cache successful result
-			if self.tool_cache and not has_runtime_artifacts:
+			# Cache only genuinely successful results. MCP gateway errors are
+			# returned as structured payloads, and caching them would poison
+			# future semantic lookups for the same query family.
+			if self.tool_cache and not has_runtime_artifacts and self._is_cacheable_result(result):
 				try:
 					await self.tool_cache.set_tool_result(tool_name, arguments, result, business_id=business_id)
 				except Exception as e:
@@ -136,3 +139,24 @@ class ToolInvoker(ToolExecutor):
 						 extra={"business_id": business_id, "tool_name": tool_name})
 			return ToolMessage(content=f"Tool '{tool_name}' failed: {str(e)}", tool_call_id=tool_call["id"],
 							   name=tool_name, )
+
+	@staticmethod
+	def _is_cacheable_result(result: Any) -> bool:
+		"""Only cache successful MCP payloads or non-empty plain-text results."""
+		if result is None:
+			return False
+		if isinstance(result, str):
+			try:
+				parsed = json.loads(result)
+			except json.JSONDecodeError:
+				return bool(result.strip())
+		else:
+			parsed = result
+
+		if isinstance(parsed, dict):
+			if parsed.get("success") is False:
+				return False
+			error_text = parsed.get("error")
+			if error_text:
+				return False
+		return True

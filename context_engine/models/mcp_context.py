@@ -44,7 +44,7 @@ class MCPContext(BaseModel):
 	
 	# Request and Session Info
 	request: Request=Field(..., description="The original incoming request containing query, filters, and metadata")
-	session_id: str=Field(..., description="Unique identifier for the conversation session")
+	session_id: Optional[str]=Field(None, description="Optional identifier for the conversation session")
 	conversation_id: Optional[str]=Field(None,
 										 description="Optional identifier for the specific conversation thread within a session")
 	

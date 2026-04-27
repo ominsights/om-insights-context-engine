@@ -234,7 +234,7 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 										  new_messages=new_messages_text, )
 		
 		try:
-			return self.language_model.predict(prompt)
+			return self._invoke_text(prompt)
 		except Exception as e:
 			# Fallback to LangChain's default if custom prompt fails
 			logger.warning(f"Custom summary prompt failed, falling back to default: {e}")
@@ -270,7 +270,7 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 					f"re-compressing with LLM")
 		
 		try:
-			condensed=self.language_model.predict(
+			condensed=self._invoke_text(
 				f"Condense the following conversation summary to its most important themes, "
 				f"key facts, and recent context. Preserve names, dates, and specific details "
 				f"that would be needed to continue the conversation naturally. "
@@ -291,3 +291,21 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 				truncated_tokens=tokens[:self.max_summary_tokens]
 				return encoder.decode(truncated_tokens)
 			return summary
+
+	def _invoke_text(self, prompt: str) -> str:
+		"""Invoke the configured LLM across LangChain generations safely."""
+		if hasattr(self.language_model, "invoke"):
+			response=self.language_model.invoke(prompt)
+			content=getattr(response, "content", response)
+			if isinstance(content, list):
+				return "".join(
+					part.get("text", "") if isinstance(part, dict) else str(part)
+					for part in content
+				).strip()
+			return str(content or "").strip()
+
+		predict=getattr(self.language_model, "predict", None)
+		if callable(predict):
+			return str(predict(prompt) or "").strip()
+
+		raise AttributeError("Configured summarization model does not support invoke() or predict().")

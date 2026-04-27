@@ -20,7 +20,7 @@ from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.context-plan-refiner")
 
-_ALLOWED_QUERY_TYPES: set[str]={"factual", "analytical", "comparative", "generative", "follow_up", "unknown"}
+_ALLOWED_QUERY_TYPES: set[str]={"factual", "analytical", "comparative", "generative", "follow_up", "conversational", "unknown"}
 _ALLOWED_LAYOUT_HINTS: set[str]={"standard", "evidence_first", "brief_plus_evidence", "minimal"}
 
 _SYSTEM_PROMPT=("You refine a context plan for a professional intelligence platform.\n\n"
@@ -30,6 +30,8 @@ _SYSTEM_PROMPT=("You refine a context plan for a professional intelligence platf
 				"- Return valid JSON only.\n"
 				"- Preserve the user's intent. Do not add facts, names, dates, files, or entities not present in the provided context.\n"
 				"- If the query is already clear, keep effective_query close to the original.\n"
+				"- When the user refers to prior reviewed material, fold the relevant document names, parties, or entities from context into the effective_query so downstream retrieval can recover the right evidence.\n"
+				"- If the request depends on multiple prior documents, make that multi-document scope explicit instead of collapsing to one record.\n"
 				"- Handle regional/non-native English phrasing conservatively; clarify wording without changing the task.\n"
 				"- Use neutral, vertical-agnostic wording: item, record, document, output, format, prior discussion.\n"
 				"- Do not include chain-of-thought. The reason must be one short operational sentence.\n\n"
@@ -37,7 +39,7 @@ _SYSTEM_PROMPT=("You refine a context plan for a professional intelligence platf
 				"{"
 				'"effective_query": "self-contained query for downstream tool selection and response", '
 				'"confidence": 0.0, '
-				'"intent": "factual|analytical|comparative|generative|follow_up|unknown", '
+				'"intent": "factual|analytical|comparative|generative|follow_up|conversational|unknown", '
 				'"candidate_kb_needed": false, '
 				'"layout_hint": "standard|evidence_first|brief_plus_evidence|minimal", '
 				'"reason": "short operational reason"'
@@ -183,7 +185,8 @@ class ContextPlanRefiner:
 			"comparative": {"comparative", "analytical"},
 			"generative": {"generative"},
 			"follow_up": {"follow_up", "factual", "analytical", "comparative", "generative"},
-			"unknown": {"factual", "analytical", "comparative", "generative", "follow_up", "unknown"},
+			"conversational": {"conversational", "factual"},
+			"unknown": {"factual", "analytical", "comparative", "generative", "follow_up", "conversational", "unknown"},
 		}
 		return refined in allowed.get(original, {original})
 

@@ -105,6 +105,28 @@ def test_context_needs_detector_supports_regional_follow_up_phrases():
 		assert needs.should_refine_with_llm is True, query
 
 
+def test_context_needs_detector_marks_context_dependent_party_claims_as_follow_up():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Who are the parties involved and what are their claims?"))
+
+	assert needs.query_type == "follow_up"
+	assert needs.needs_cross_session is False
+	assert needs.should_refine_with_llm is True
+	assert "query_type:follow_up" in needs.reasons
+
+
+def test_context_needs_detector_marks_based_on_what_we_discussed_as_follow_up():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Based on what we discussed, what legal notice should I draft?"))
+
+	assert needs.query_type == "follow_up"
+	assert needs.needs_cross_session is False
+	assert needs.should_refine_with_llm is True
+	assert "query_type:follow_up" in needs.reasons
+
+
 def test_context_needs_detector_supports_regional_prior_work_references():
 	detector=DeterministicContextNeedsDetector()
 
@@ -146,6 +168,17 @@ def test_context_needs_detector_supports_regional_kb_and_action_phrases():
 		assert needs.query_type == "analytical", query
 		assert needs.needs_cross_session is False, query
 		assert needs.should_refine_with_llm is False, query
+
+
+def test_context_needs_detector_marks_precedent_research_as_kb_candidate():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Research precedents for property partition disputes under Hindu Succession Act"))
+
+	assert needs.candidate_kb_needed is True
+	assert needs.query_type == "factual"
+	assert needs.should_refine_with_llm is True
+	assert "kb_candidate_reference" in needs.reasons
 
 
 def test_context_needs_detector_does_not_treat_this_only_as_follow_up():
@@ -428,10 +461,13 @@ def test_kb_loader_defensively_filters_auto_apply_ambient_entries():
 		entries=entries,
 		entry_ids=[],
 		auto_apply_only=True,
-		entry_types=["policy", "style_guide", "terminology"],
+		entry_types=["policy", "style_guide", "terminology", "template_schema"],
 	)
 
-	assert filtered == [{"entry_id": "kb-policy", "entry_type": "policy", "auto_apply": True}]
+	assert filtered == [
+		{"entry_id": "kb-policy", "entry_type": "policy", "auto_apply": True},
+		{"entry_id": "kb-template", "entry_type": "template_schema", "auto_apply": True},
+	]
 
 
 class _AggregateRepository:
