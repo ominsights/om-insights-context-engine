@@ -15,7 +15,8 @@ from typing import Any, List, Optional
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from context_engine.models.context_strategy import (ContextPlan, ContextPlanRefinement, LayoutHint, QueryType)
+from context_engine.models.context_strategy import (ActiveFocus, ContextPlan, ContextPlanRefinement, LayoutHint,
+													QueryType)
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.context-plan-refiner")
@@ -31,6 +32,7 @@ _SYSTEM_PROMPT=("You refine a context plan for a professional intelligence platf
 				"- Preserve the user's intent. Do not add facts, names, dates, files, or entities not present in the provided context.\n"
 				"- If the query is already clear, keep effective_query close to the original.\n"
 				"- When the user refers to prior reviewed material, fold the relevant document names, parties, or entities from context into the effective_query so downstream retrieval can recover the right evidence.\n"
+				"- When ACTIVE FOCUS is present with high confidence, treat it as the default anchor for referential phrases like this, that, same one, or this case unless other provided context clearly overrides it.\n"
 				"- If the request depends on multiple prior documents, make that multi-document scope explicit instead of collapsing to one record.\n"
 				"- Handle regional/non-native English phrasing conservatively; clarify wording without changing the task.\n"
 				"- Use neutral, vertical-agnostic wording: item, record, document, output, format, prior discussion.\n"
@@ -67,7 +69,8 @@ class ContextPlanRefiner:
 	async def refine(self, *, request: Any, plan: Optional[ContextPlan],
 					 conversation_summary: str = "",
 					 recent_messages: Optional[List[BaseMessage]] = None,
-					 document_filenames: Optional[List[str]] = None, ) -> ContextPlan:
+					 document_filenames: Optional[List[str]] = None,
+					 active_focus: Optional[ActiveFocus] = None, ) -> ContextPlan:
 		"""Return a refined ContextPlan, or the original plan with rejection metadata."""
 		base_plan=plan or ContextPlan()
 		query=getattr(request, "query", "") or ""
@@ -78,7 +81,8 @@ class ContextPlanRefiner:
 		document_filenames=document_filenames or []
 		context_text=self._build_context_text(conversation_summary=conversation_summary,
 											 recent_messages=recent_messages,
-											 document_filenames=document_filenames)
+											 document_filenames=document_filenames,
+											 active_focus=active_focus)
 		if not context_text.strip():
 			return self._reject(base_plan, query, "no_context_for_refinement")
 
@@ -192,8 +196,24 @@ class ContextPlanRefiner:
 
 	def _build_context_text(self, *, conversation_summary: str,
 							recent_messages: List[BaseMessage],
-							document_filenames: List[str]) -> str:
+							document_filenames: List[str],
+							active_focus: Optional[ActiveFocus]) -> str:
 		parts=[]
+		if active_focus:
+			focus_lines=[
+				f"focus_type={active_focus.focus_type}",
+				f"source={active_focus.source}",
+				f"confidence={active_focus.confidence:.2f}",
+			]
+			if active_focus.document_filename:
+				focus_lines.append(f"document_filename={active_focus.document_filename}")
+			if active_focus.document_id:
+				focus_lines.append(f"document_id={active_focus.document_id}")
+			if active_focus.document_filenames:
+				focus_lines.append("document_filenames=" + ", ".join(active_focus.document_filenames[:5]))
+			if active_focus.entity_markers:
+				focus_lines.append("entity_markers=" + ", ".join(active_focus.entity_markers[:8]))
+			parts.append("ACTIVE FOCUS:\n" + "\n".join(focus_lines))
 		if conversation_summary:
 			parts.append(f"SUMMARY:\n{conversation_summary[:2400]}")
 		if recent_messages:

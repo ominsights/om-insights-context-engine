@@ -16,7 +16,7 @@ from typing import Any, Optional, Tuple
 
 from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoaderProtocol, ToolExecutorProtocol,
 											PromptBuilderProtocol, ContextPlanRefinerProtocol,
-											ContextNeedsDetectorProtocol, )
+											ContextNeedsDetectorProtocol, ActiveFocusResolverProtocol, )
 from context_engine.core.phases import PreLLMPhaseProtocol, MCPContextAssemblerProtocol
 from context_engine.models.execution_warning import WARN_SESSION_MEMORY_DEGRADED, WARN_KB_LOAD_FAILED
 from context_engine.models.phase_results import PreLLMResult
@@ -57,7 +57,8 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 				 mcp_assembler: MCPContextAssemblerProtocol, tool_executor: ToolExecutorProtocol,
 				 prompt_builder: PromptBuilderProtocol,
 				 context_plan_refiner: Optional[ContextPlanRefinerProtocol] = None,
-				 context_needs_detector: Optional[ContextNeedsDetectorProtocol] = None, ):
+				 context_needs_detector: Optional[ContextNeedsDetectorProtocol] = None,
+				 active_focus_resolver: Optional[ActiveFocusResolverProtocol] = None, ):
 		"""
 		Initialize pre-LLM phase with injectable components.
 		
@@ -77,6 +78,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		self.prompt_builder=prompt_builder
 		self.context_plan_refiner=context_plan_refiner
 		self.context_needs_detector=context_needs_detector
+		self.active_focus_resolver=active_focus_resolver
 	
 	async def execute(self, request: Request, tracker: Any) -> PreLLMResult:
 		"""
@@ -105,13 +107,15 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		# Step 1: Load Context (Parallel)
 		langchain_memory, session_context, business_resources=await self._load_context(request, tracker, context_needs)
 
+		active_focus=self._resolve_active_focus(request, langchain_memory, tracker)
+
 		# Step 1.5: Optional context-plan refinement + effective query.
 		# Deterministic context_needs governs loading. This LLM call only refines
 		# downstream interpretation and is gated to ambiguous queries.
 		original_query=request.query
 		has_explicit_tools = bool(getattr(request, 'active_tools', None))
 		if not has_explicit_tools:
-			context_needs=await self._refine_context_plan(request, context_needs, langchain_memory, tracker)
+			context_needs=await self._refine_context_plan(request, context_needs, langchain_memory, active_focus, tracker)
 			effective_query=getattr(context_needs, "effective_query", None) if context_needs else None
 			if getattr(context_needs, "refinement_applied", False) and effective_query:
 				request = request.model_copy(update={"query": effective_query})
@@ -119,6 +123,9 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		# Step 2: Assemble MCP Context
 		mcp_context=self.mcp_assembler.assemble(request, langchain_memory, business_resources, tracker)
 		mcp_context.context_strategy=ContextStrategyTrace.from_plan(context_needs)
+		if active_focus:
+			mcp_context.memory["active_focus"]=active_focus.model_dump()
+			mcp_context.context_strategy.set_active_focus(active_focus)
 		mcp_context.context_strategy.mark_actual(
 			cross_session_loaded=bool(mcp_context.memory.get("previous_session_context")),
 			kb_entries_loaded=self._count_kb_entries(getattr(mcp_context, "kb_context", None)),
@@ -154,6 +161,12 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 				f"'{getattr(context_needs, 'effective_query', request.query)}' "
 				f"(intent={getattr(context_needs, 'refinement_intent', context_needs.query_type)}, "
 				f"confidence={getattr(context_needs, 'refinement_confidence', 0.0) or 0.0:.2f})"
+			)
+		if active_focus and request.debug:
+			debug_logs.append(
+				f"Active focus: source={active_focus.source}, type={active_focus.focus_type}, "
+				f"document={active_focus.document_filename or active_focus.document_id or 'n/a'}, "
+				f"confidence={active_focus.confidence:.2f}"
 			)
 		
 		return PreLLMResult(final_messages=final_messages, mcp_context=mcp_context, langchain_memory=langchain_memory,
@@ -295,6 +308,30 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		
 		return langchain_memory, session_context, business_resources
 
+	def _resolve_active_focus(self, request: Request, langchain_memory: Any, tracker: Any) -> Any:
+		"""Resolve working-memory focus from already-loaded request/session context."""
+		if not self.active_focus_resolver:
+			return None
+
+		tracker.start_stage("active_focus_resolution")
+		try:
+			recent_messages=list(getattr(getattr(langchain_memory, "chat_memory", None), "messages", []) or [])
+			conversation_summary=getattr(langchain_memory, "moving_summary_buffer", "") or ""
+			active_focus=self.active_focus_resolver.resolve(
+				request=request,
+				conversation_summary=conversation_summary,
+				recent_messages=recent_messages,
+			)
+			tracker.end_stage(
+				"active_focus_resolution",
+				metadata=active_focus.model_dump() if active_focus else {"resolved": False},
+			)
+			return active_focus
+		except Exception as e:
+			logger.warning(f"Active focus resolution failed, continuing without focus: {e}")
+			tracker.end_stage("active_focus_resolution", metadata={"error": str(e)})
+			return None
+
 	@staticmethod
 	def _count_kb_entries(kb_context: Any) -> int:
 		"""Count resolved KB entries without exposing their content."""
@@ -327,7 +364,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 											   return_messages=True, max_token_limit=1600)
 	
 	async def _refine_context_plan(self, request: Request, context_needs: Any, langchain_memory: Any,
-								   tracker: Any) -> Any:
+								   active_focus: Any, tracker: Any) -> Any:
 		"""
 		Optionally refine ContextPlan after session memory is available.
 
@@ -348,12 +385,14 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 				conversation_summary=langchain_memory.moving_summary_buffer or "",
 				recent_messages=langchain_memory.chat_memory.messages or [],
 				document_filenames=getattr(request, "document_filenames", None) or [],
+				active_focus=active_focus,
 			)
 			tracker.end_stage("context_plan_refinement", metadata={
 				"applied": getattr(refined_plan, "refinement_applied", False),
 				"confidence": getattr(refined_plan, "refinement_confidence", None),
 				"intent": getattr(refined_plan, "refinement_intent", None),
 				"rejected_reason": getattr(refined_plan, "refinement_rejected_reason", None),
+				"focus_source": getattr(active_focus, "source", None) if active_focus else None,
 			})
 			return refined_plan
 

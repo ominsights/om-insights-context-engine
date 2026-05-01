@@ -2,12 +2,14 @@ import asyncio
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from context_engine.fusion.active_focus_resolver import ActiveFocusResolver
 from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.memory.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_needs import ContextNeeds
+from context_engine.models.context_strategy import ActiveFocus
 from context_engine.models.request import Request
 
 
@@ -201,6 +203,17 @@ def test_context_needs_detector_marks_document_scope_without_cross_session_load(
 	assert "document_scoped" in needs.reasons
 
 
+def test_context_needs_detector_marks_explicit_filename_query_as_document_scoped_follow_up():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Explain me the order of events in this case 05_HR_Policy_and_Incident_Review_Packet.docx"))
+
+	assert needs.is_document_scoped is True
+	assert needs.query_type == "follow_up"
+	assert needs.should_refine_with_llm is True
+	assert "document_scoped" in needs.reasons
+
+
 def test_explicit_cross_session_reference_can_override_document_scope():
 	detector=DeterministicContextNeedsDetector()
 
@@ -224,6 +237,17 @@ def test_context_needs_detector_keeps_kb_signal_as_candidate_only():
 	assert needs.needs_cross_session is False
 	assert needs.should_refine_with_llm is True
 	assert "kb_candidate_reference" in needs.reasons
+
+
+def test_context_needs_detector_marks_referential_case_query_as_follow_up():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Explain me the order of events in this case."))
+
+	assert needs.query_type == "follow_up"
+	assert needs.needs_cross_session is False
+	assert needs.should_refine_with_llm is True
+	assert "query_type:follow_up" in needs.reasons
 
 
 class _FakeLLMResponse:
@@ -265,6 +289,66 @@ def test_context_plan_refiner_applies_safe_effective_query():
 	assert refined.query_type == "generative"
 	assert refined.candidate_kb_needed is True
 	assert "llm_refinement_applied" in refined.reasons
+
+
+def test_active_focus_resolver_recovers_single_document_from_recent_turn_meta():
+	resolver=ActiveFocusResolver()
+
+	focus=resolver.resolve(
+		request=_request("Explain me the order of events in this case."),
+		recent_messages=[
+			HumanMessage(content="05_HR_Policy_and_Incident_Review_Packet.docx lets discuss about this"),
+			AIMessage(
+				content="I reviewed 05_HR_Policy_and_Incident_Review_Packet.docx.",
+				additional_kwargs={
+					"ce_meta": {
+						"document_id": "doc-hr-1",
+						"documents_referenced": ["05_HR_Policy_and_Incident_Review_Packet.docx"],
+					}
+				},
+			),
+		],
+	)
+
+	assert focus is not None
+	assert focus.focus_type == "document"
+	assert focus.document_id == "doc-hr-1"
+	assert focus.document_filename == "05_HR_Policy_and_Incident_Review_Packet.docx"
+	assert focus.source == "history_meta"
+	assert focus.last_confirmed_turn == 1
+
+
+def test_context_plan_refiner_includes_active_focus_for_grounded_follow_up_rewrite():
+	detector=DeterministicContextNeedsDetector()
+	plan=detector.detect(_request("Explain me the order of events in this case."))
+	llm=_FakeRefinerLLM(
+		'{"effective_query":"Explain the chronological order of events in 05_HR_Policy_and_Incident_Review_Packet.docx.",'
+		'"confidence":0.94,"intent":"follow_up","candidate_kb_needed":false,'
+		'"layout_hint":"standard","reason":"The prior turn established the focal document."}'
+	)
+	refiner=ContextPlanRefiner(language_model=llm)
+	active_focus=ActiveFocus(
+		focus_type="document",
+		document_id="doc-hr-1",
+		document_filename="05_HR_Policy_and_Incident_Review_Packet.docx",
+		document_filenames=["05_HR_Policy_and_Incident_Review_Packet.docx"],
+		entity_markers=["05_HR_Policy_and_Incident_Review_Packet.docx"],
+		source="history_meta",
+		confidence=0.87,
+		last_confirmed_turn=1,
+	)
+
+	refined=asyncio.run(refiner.refine(
+		request=_request("Explain me the order of events in this case."),
+		plan=plan,
+		recent_messages=[AIMessage(content="I reviewed the HR incident packet.")],
+		active_focus=active_focus,
+	))
+
+	assert refined.refinement_applied is True
+	assert refined.effective_query == "Explain the chronological order of events in 05_HR_Policy_and_Incident_Review_Packet.docx."
+	assert "ACTIVE FOCUS" in llm.calls[0][1].content
+	assert "document_filename=05_HR_Policy_and_Incident_Review_Packet.docx" in llm.calls[0][1].content
 
 
 def test_context_plan_refiner_rejects_entity_drift():

@@ -165,8 +165,13 @@ class MCPClient(ToolExecutorProtocol):
 										   execution_warnings=_warnings)
 
 				try:
-					tools=await asyncio.wait_for(self.tool_loader.load(business_context, use_cache=not bool(active_tools)),
-												 timeout=discovery_timeout)
+					tools=await self._load_tools_with_reconnect(
+						business_context=business_context,
+						use_cache=not bool(active_tools),
+						deadline=deadline,
+						discovery_timeout=discovery_timeout,
+						warnings=_warnings,
+					)
 				except asyncio.TimeoutError:
 					_warnings.append({"code": "TOOL_DISCOVERY_TIMEOUT",
 						"message": f"Tool discovery timed out after {discovery_timeout:.1f}s",
@@ -219,10 +224,22 @@ class MCPClient(ToolExecutorProtocol):
 					)
 				elif active_tools:
 					# Frontend specified tools - skip LLM selection (~500ms saved)
-					# Validate that requested tools exist in available tools
-					available_tool_names={getattr(t, 'name', '') for t in tools}
-					valid_tools=[t for t in active_tools if t in available_tool_names]
-					invalid_tools=[t for t in active_tools if t not in available_tool_names]
+					# Accept either tool name or MCP slug so the UI and API can
+					# remain stable while explicit-selection contracts evolve.
+					available_tools_by_identifier=self._available_tools_by_identifier(tools)
+					valid_tool_objects=[]
+					invalid_tools=[]
+					seen_tool_names=set()
+					for identifier in active_tools:
+						tool=available_tools_by_identifier.get(identifier)
+						if not tool:
+							invalid_tools.append(identifier)
+							continue
+						tool_name=getattr(tool, "name", "")
+						if tool_name in seen_tool_names:
+							continue
+						seen_tool_names.add(tool_name)
+						valid_tool_objects.append(tool)
 
 					if invalid_tools:
 						logger.warning("Some active_tools not found in available tools",
@@ -233,18 +250,19 @@ class MCPClient(ToolExecutorProtocol):
 
 					# Inject query into tool args so explicitly selected tools have context
 					base_args={"query": query} if query else {}
-					tool_calls=[{"name": tool_name, "args": base_args.copy(), "id": str(uuid.uuid4())} for tool_name in
-								valid_tools]
+					tool_calls=[
+						{"name": getattr(tool, "name", ""), "args": base_args.copy(), "id": str(uuid.uuid4())}
+						for tool in valid_tool_objects
+						if getattr(tool, "name", "")
+					]
 					selection_message=None
 
 					logger.info("Using frontend-specified active_tools, skipping LLM selection",
-								extra={"business_id": business_id, "active_tools": valid_tools})
+								extra={"business_id": business_id,
+									   "active_tools": [getattr(tool, "name", "") for tool in valid_tool_objects]})
 				else:
 					# LLM selects tools based on query
-					# IMPORTANT: Exclude custom tools from LLM auto-selection.
-					# Custom tools (slug starts with "custom_") only run when
-					# explicitly selected by the user via active_tools.
-					system_tools=[t for t in tools if not getattr(t, 'name', '').startswith('custom_')]
+					system_tools=[t for t in tools if self._is_auto_selectable_tool(t)]
 					preferred_categories=self._preferred_categories_for_strategy(context_strategy)
 					system_tools=self._rank_tools_for_strategy(system_tools, preferred_categories)
 					if not system_tools:
@@ -487,6 +505,68 @@ class MCPClient(ToolExecutorProtocol):
 		schema=metadata.get("input_schema") or {}
 		properties=schema.get("properties") or {}
 		return set(properties.keys())
+
+	@staticmethod
+	def _tool_identifiers(tool) -> set[str]:
+		metadata=MCPClient._tool_metadata(tool)
+		identifiers={
+			str(getattr(tool, "name", "") or "").strip(),
+			str(metadata.get("slug") or "").strip(),
+		}
+		return {identifier for identifier in identifiers if identifier}
+
+	@classmethod
+	def _available_tools_by_identifier(cls, tools: list) -> dict[str, object]:
+		by_identifier: dict[str, object]={}
+		for tool in tools:
+			for identifier in cls._tool_identifiers(tool):
+				by_identifier.setdefault(identifier, tool)
+		return by_identifier
+
+	@staticmethod
+	def _is_auto_selectable_tool(tool) -> bool:
+		metadata=MCPClient._tool_metadata(tool)
+		visibility=str(metadata.get("selection_visibility") or "auto_selectable").lower()
+		return visibility == "auto_selectable"
+
+	async def _load_tools_with_reconnect(self, *, business_context: BusinessContext, use_cache: bool,
+										 deadline: float, discovery_timeout: float,
+										 warnings: list[dict]) -> list:
+		"""Load tool definitions, resetting a stale persistent MCP session once.
+
+		Streamable HTTP sessions can become stale after an MCP process restart.
+		Without a reset, the first post-restart request may hit the discovery
+		deadline and degrade into a no-tool LLM answer. A single bounded retry
+		preserves the synchronous envelope while making restarts survivable.
+		"""
+		try:
+			return await asyncio.wait_for(
+				self.tool_loader.load(business_context, use_cache=use_cache),
+				timeout=discovery_timeout,
+			)
+		except asyncio.TimeoutError:
+			retry_timeout=self._bounded_timeout(deadline, discovery_timeout, min_required=0.25)
+			if retry_timeout is None:
+				raise
+			warnings.append({
+				"code": "TOOL_DISCOVERY_RETRY",
+				"message": "Tool discovery timed out once; reset MCP transport and retried",
+				"stage": "tool_discovery",
+				"severity": "warning",
+			})
+			try:
+				await self.transport.disconnect()
+			except Exception as reset_error:
+				logger.warning(
+					"MCP transport reset failed before discovery retry",
+					extra={"error": str(reset_error), "business_id": business_context.business_id},
+				)
+				raise
+			await self.transport.connect()
+			return await asyncio.wait_for(
+				self.tool_loader.load(business_context, use_cache=False),
+				timeout=retry_timeout,
+			)
 
 	async def _execute_with_artifact_board(self, *, tool_calls: list[dict], tools: list, mcp_context,
 										   business_id: str, deadline: float,
@@ -788,16 +868,17 @@ class MCPClient(ToolExecutorProtocol):
 		Find the best available tool that provides the given artifact type.
 
 		Only considers tools with declared allowed side_effect values.
-		Skips custom tools and already-selected tools.
+		Skips non-auto-selectable tools and already-selected tools.
 		"""
 		candidates = []
 		for tool in tools:
 			name = getattr(tool, "name", "")
 			if not name or name in exclude_names:
 				continue
-			if name.startswith("custom_"):
-				continue
 			metadata = self._tool_metadata(tool)
+			visibility = str(metadata.get("selection_visibility") or "auto_selectable").lower()
+			if visibility in {"explicit_only", "hidden"}:
+				continue
 			if artifact_type not in provided_artifacts(metadata):
 				continue
 			provider_requirements=set(required_artifacts(metadata))
@@ -883,12 +964,12 @@ class MCPClient(ToolExecutorProtocol):
 		available_by_name={getattr(tool, "name", ""): tool for tool in tools if getattr(tool, "name", "")}
 		for tool in tools:
 			name=getattr(tool, "name", "")
-			if name.startswith("custom_"):
+			if not self._is_auto_selectable_tool(tool):
 				continue
 			if self._tool_category(tool) in self.retrieval_tool_categories:
 				return name
 		for name in self.retrieval_tool_fallbacks:
-			if name in available_by_name and not name.startswith("custom_"):
+			if name in available_by_name and self._is_auto_selectable_tool(available_by_name[name]):
 				return name
 		return None
 

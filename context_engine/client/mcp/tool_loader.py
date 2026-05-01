@@ -189,10 +189,11 @@ class MCPToolLoader(ToolLoader):
 		for key in ("category", "tier", "vertical", "tags", "selection_hint", "usage_examples",
 					"similar_tools_note", "output_format_hint", "success_criteria", "implementation_type", "input_schema",
 					"output_schema", "input_contract", "provides", "requires", "output_artifacts",
-					"timeout_class", "side_effect"):
+					"timeout_class", "side_effect", "contract_role", "selection_visibility"):
 			if key in tool_def:
 				metadata[key]=copy.deepcopy(tool_def[key])
 		metadata["name"]=tool_def.get("name", "")
+		metadata["slug"]=tool_def.get("slug", "")
 		return {"mcp_tool": metadata}
 
 	def _build_tool_wrapper(self, tool_def: Dict[str, Any], session, ctx: BusinessContext,

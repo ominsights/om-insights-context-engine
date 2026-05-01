@@ -7,6 +7,23 @@ from pydantic import BaseModel, Field
 
 QueryType = Literal["factual", "analytical", "comparative", "generative", "follow_up", "conversational", "unknown"]
 LayoutHint = Literal["standard", "evidence_first", "brief_plus_evidence", "minimal"]
+FocusType = Literal["document", "multi_document"]
+
+
+class ActiveFocus(BaseModel):
+	"""Response-safe working-memory focus resolved from already-loaded context."""
+
+	focus_type: FocusType=Field("document", description="Current working-memory focus shape.")
+	document_id: Optional[str]=Field(None, description="Focused document identifier when available.")
+	document_filename: Optional[str]=Field(None, description="Focused document filename when available.")
+	document_filenames: List[str]=Field(default_factory=list, description="Focused filenames for multi-document scope.")
+	entity_markers: List[str]=Field(default_factory=list, description="High-signal markers already present in context.")
+	source: str=Field("unknown", description="How the active focus was derived.")
+	confidence: float=Field(0.0, ge=0.0, le=1.0)
+	last_confirmed_turn: Optional[int]=Field(
+		None,
+		description="0=current request, 1=immediately prior turn, higher=older history turns.",
+	)
 
 
 class ContextPlan(BaseModel):
@@ -107,6 +124,7 @@ class ContextStrategyTrace(BaseModel):
 	actual: ContextStrategyActual=Field(default_factory=ContextStrategyActual)
 	reasons: List[str]=Field(default_factory=list)
 	refinement: Dict[str, Any]=Field(default_factory=dict)
+	active_focus: Optional[ActiveFocus]=Field(default=None, description="Current working-memory focus for this turn.")
 
 	@classmethod
 	def from_plan(cls, plan: Optional[ContextPlan]) -> "ContextStrategyTrace":
@@ -143,6 +161,10 @@ class ContextStrategyTrace(BaseModel):
 		current.update({k: v for k, v in updates.items() if v is not None})
 		self.actual=ContextStrategyActual(**current)
 
+	def set_active_focus(self, focus: Optional[ActiveFocus]) -> None:
+		"""Record the current working-memory focus in a response-safe way."""
+		self.active_focus=focus
+
 	def to_response_dict(self) -> Dict[str, Any]:
 		"""Return the redacted stable response contract."""
 		return {
@@ -157,4 +179,5 @@ class ContextStrategyTrace(BaseModel):
 			"actual": self.actual.model_dump(),
 			"reasons": list(self.reasons or []),
 			"refinement": dict(self.refinement or {}),
+			"active_focus": self.active_focus.model_dump() if self.active_focus else None,
 		}

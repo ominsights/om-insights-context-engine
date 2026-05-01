@@ -49,6 +49,7 @@ from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembl
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
+from context_engine.fusion.active_focus_resolver import ActiveFocusResolver
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.smart_context_manager import SmartContextManager
@@ -252,6 +253,8 @@ class ContextEngineContainer(CoreInfraContainer):
 											 fast_llm=CoreInfraContainer.fast_llm, )
 
 	context_needs_detector=providers.Singleton(provide_context_needs_detector, config=CoreInfraContainer.config, )
+
+	active_focus_resolver=providers.Singleton(ActiveFocusResolver)
 	
 	kb_context_loader=providers.Singleton(KBContextLoader,
 										  business_service_url=CoreInfraContainer.config.kb.business_service_url,
@@ -304,7 +307,8 @@ class ContextEngineContainer(CoreInfraContainer):
 									  parallel_loader=parallel_context_loader, mcp_assembler=mcp_context_assembler,
 									  tool_executor=mcp.mcp_client, prompt_builder=prompt_builder,
 									  context_plan_refiner=context_plan_refiner,
-									  context_needs_detector=context_needs_detector, )
+									  context_needs_detector=context_needs_detector,
+									  active_focus_resolver=active_focus_resolver, )
 	
 	llm_phase=providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
 								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )

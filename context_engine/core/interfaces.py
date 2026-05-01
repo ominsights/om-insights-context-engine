@@ -73,6 +73,16 @@ class ContextNeedsDetectorProtocol(Protocol):
 		...
 
 
+@runtime_checkable
+class ActiveFocusResolverProtocol(Protocol):
+	"""Derives the current working-memory focus from already-loaded request context."""
+
+	def resolve(self, *, request: Any, conversation_summary: str = "",
+				recent_messages: Optional[List[BaseMessage]] = None) -> Any:
+		"""Return a response-safe active focus object when one can be resolved."""
+		...
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # TOOL EXECUTION PROTOCOLS
 # ═══════════════════════════════════════════════════════════════════════════
@@ -83,7 +93,8 @@ class ContextPlanRefinerProtocol(Protocol):
 
 	async def refine(self, *, request: Any, plan: Any, conversation_summary: str = "",
 					 recent_messages: Optional[List[BaseMessage]] = None,
-					 document_filenames: Optional[List[str]] = None) -> Any:
+					 document_filenames: Optional[List[str]] = None,
+					 active_focus: Optional[Any] = None) -> Any:
 		"""Return a refined ContextPlan with effective query metadata."""
 		...
 

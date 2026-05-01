@@ -20,6 +20,8 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 	comparison or recall across earlier work.
 	"""
 
+	_FILENAME_PATTERN=re.compile(r"\b[\w.\-]+\.(?:pdf|docx|doc|txt|csv|xlsx|xls|pptx|md)\b", flags=re.I)
+
 	_CROSS_SESSION_PATTERNS: tuple[Pattern[str], ...]=(
 		re.compile(r"\blast\s+to\s+last\s+(session|chat|conversation|document|record|item|file|one)\b"),
 		re.compile(r"\b(last|previous|prior|earlier)\s+(session|chat|conversation)\b"),
@@ -67,6 +69,9 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		re.compile(r"\b(regarding|about)\s+(the\s+)?same\b"),
 		re.compile(r"\b(same only|that only)\b"),
 		re.compile(r"\b(do the needful|please do needful)\b"),
+		re.compile(r"\b(this|that|the same)\s+(document|file|record|case|matter|packet|one)\b"),
+		re.compile(r"\b(in|for|about)\s+(this|that|the same)\s+(document|file|record|case|matter|packet|one)\b"),
+		re.compile(r"\b(order|timeline|sequence)\s+of\s+events\b.{0,40}\b(this|that|the same)\s+(document|file|record|case|matter|packet|one)\b"),
 		re.compile(r"^\s*who\s+are\s+(the\s+)?(parties|people|entities)\s+involved\b"),
 		re.compile(r"\bwhat\s+are\s+(their|the)\s+(claims|positions|roles|issues)\b"),
 		re.compile(r"^(what|why|how|where|when)\s+(about|else)\b"),
@@ -111,7 +116,7 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		filters=getattr(request, "filters", None) or {}
 		reasons: list[str]=[]
 
-		is_document_scoped=bool(filters.get("document_id"))
+		is_document_scoped=bool(filters.get("document_id")) or bool(self._FILENAME_PATTERN.search(query))
 		if is_document_scoped:
 			reasons.append("document_scoped")
 
@@ -175,12 +180,12 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 			if pattern.search(query):
 				return "conversational"
 
+		if needs_cross_session:
+			return "comparative"
+
 		for pattern in self._FOLLOW_UP_PATTERNS:
 			if pattern.search(query):
 				return "follow_up"
-
-		if needs_cross_session:
-			return "comparative"
 
 		for pattern in self._COMPARATIVE_PATTERNS:
 			if pattern.search(query):
