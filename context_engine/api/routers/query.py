@@ -129,12 +129,22 @@ async def get_session_summary(session_id: str, business_id: str = None):
 	summary_store = container.summary_store()
 
 	try:
+		# Session summaries are uniquely identified by (business_id, session_id).
+		# The data_type field may be None for older sessions, so we query without
+		# it first and fall back to the typed query for forward compatibility.
 		doc = await asyncio.to_thread(
 			summary_store.get_summaries,
 			business_id=business_id or "unknown",
-			data_type="general",
+			data_type=None,
 			session_id=session_id,
 		)
+		if not doc:
+			doc = await asyncio.to_thread(
+				summary_store.get_summaries,
+				business_id=business_id or "unknown",
+				data_type="general",
+				session_id=session_id,
+			)
 
 		if not doc:
 			return MCPResponse(success=True, data={
