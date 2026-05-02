@@ -2,23 +2,21 @@
 # This file contains the main configuration for the Context Engine service.
 # Environment variables can override these values.
 
-# Legacy MCP server URL (deprecated, use mcp.servers instead)
-mcp_server_url: "http://127.0.0.1:8001/sse"
-
 # LLM Configuration
 # `llm.*` remains the synthesis/default role for backward compatibility.
 # `llm.roles.fast.*` is used for tool selection and quick decision paths.
 llm:
-  # Primary model for response generation, KB refinement, and memory compression.
-  model: "gpt-5"
+  # Primary model for Pass 1 response generation.
+  model: "gpt-4.1"
   # Slight temperature for richer analysis. 0.0 is deterministic but conservative —
   # the model picks the safest token every time, which can miss connections between
   # document sections. 0.1 adds just enough exploration for better synthesis.
   temperature: 0.1
-  # Timeout for LLM invocation in seconds.
-  # gpt-4.1 with 48K context needs more headroom than mini.
-  # 120s covers worst-case document-heavy queries without premature timeouts.
-  timeout_seconds: 120
+  # Timeout for Pass 1 synthesis in seconds.
+  # gpt-4.1 with 48K context needs headroom for complex multi-document queries.
+  # 45s covers worst-case document-heavy queries without premature timeouts.
+  # The BS proxy timeout (55s) and Lambda ceiling (60s) sit above this.
+  timeout_seconds: 45
   # OpenAI API key (required for openai provider)
   api_key: ""
   # LLM Provider: "openai" (default for dev) or "bedrock" (for prod)
@@ -36,6 +34,19 @@ llm:
       # Override via FAST_LLM_MODEL / FAST_LLM_PROVIDER for runtime changes.
       provider: "openai"
       model: "gpt-4o"
+      temperature: 0.0
+    refinement:
+      # Pass 2 formatting/refinement should be cheaper and faster than Pass 1.
+      # It is a constrained transformation pass, not the primary reasoning pass.
+      provider: "openai"
+      model: "gpt-4o-mini"
+      temperature: 0.0
+    summarization:
+      # Post-LLM memory maintenance should be materially cheaper than live
+      # synthesis. Summaries need consistency and entity retention, not premium
+      # reasoning depth.
+      provider: "openai"
+      model: "gpt-4o-mini"
       temperature: 0.0
 
 # Session Memory Configuration
@@ -117,7 +128,7 @@ memory:
   # Number of raw messages to save to MongoDB for session restoration.
   # 16 messages = 8 full turns. When Redis expires and we restore from MongoDB,
   # these messages give the LLM specific recall ("you found clause 4.2 has a $500K cap")
-  # instead of just vague summary context ("you discussed contract clauses").
+  # instead of just vague summary context ("you discussed earlier items").
   # Bumped from 12 — more raw messages = better restoration quality.
   mongo_keep_messages: 16
   # Track KB entries applied in session metadata for summary enrichment.
@@ -125,18 +136,100 @@ memory:
   # which KB entries were used in previous turns.
   track_kb_in_summary: true
 
+# Step 12 / Post-LLM persistence configuration.
+# This remains in-process for P0A. The shape is intentionally future-ready so a
+# queue-backed dispatcher (SQS + DLQ) can replace only the dispatch boundary.
+post_llm:
+  dispatch_mode: "inprocess"
+  timeout_seconds: 50
+  max_inflight_tasks: 24
+  turn_signal_timeout_seconds: 8.0
+  persistence:
+    max_workers: 8
+    session_timeout_seconds: 40
+    business_summary_timeout_seconds: 5
+    mongo_retry_attempts: 2
+    mongo_retry_backoff_seconds: 1.0
+
 # Knowledge Base Configuration
 kb:
   # Enable KB context loading during pre-LLM phase
   enabled: true
   # Business Service URL for /resolve endpoint
   business_service_url: "http://localhost:8005"
+  # Shared service-to-service key for Business Service internal KB routes.
+  # Production injects this from the distinct internal-service secret via runtime env.
+  internal_service_api_key: ""
   # Timeout for KB resolution HTTP call (seconds)
   resolve_timeout: 2.0
   # Default max tokens for KB context per request
   default_token_budget: 2000
   # Maximum KB entries to include per request
   max_entries_per_request: 8
+  # Detector-triggered KB is narrower than UI-selected KB. It only loads
+  # user-configured auto-apply ambient entries (policy/style/terminology).
+  auto_apply_token_budget: 900
+  auto_apply_max_entries: 3
+
+# Step 11 KB refinement configuration.
+kb_refinement:
+  # Pass 2 is a formatting/refinement pass, not the primary reasoning step.
+  # Keep it short so the proxy-era SLA is protected even when Pass 1 already
+  # did the heavy lifting. On timeout we fail open to the Pass 1 answer.
+  timeout_seconds: 8
+  min_response_chars: 300
+  template_max_tokens: 6000
+  evidence_max_tokens: 2000
+  max_templates: 1
+  max_exemplars: 2
+  max_checklists: 1
+
+# Prompt assembly defaults to a neutral, horizontal prompt. Domain-specific
+# personas remain available as explicit overlays when intentionally enabled.
+prompt:
+  domain_overlays:
+    enabled: false
+
+# Pre-load context needs detection.
+# This runs before Step 5 loaders so optional context sources do not stall the
+# common query path.
+context_needs:
+  cross_session:
+    enabled: true
+  # Detector signal for safe auto-apply ambient KB. Templates/checklists/exemplars
+  # remain explicit UI selections until semantic KB selection is built.
+  kb_candidate_detection:
+    enabled: true
+
+# Optional LLM refinement after deterministic context planning and session-memory
+# loading. This replaces the old standalone Step 6 rewrite-only call.
+context_plan_refinement:
+  # Below this, the deterministic query is used unchanged.
+  min_confidence: 0.6
+  # Refiner gets a bounded recent window, but it still needs enough turns to
+  # recover multi-step workflows before rolling summaries kick in.
+  max_history_messages: 8
+  # Refinement must stay fast because it is on the pre-tool critical path.
+  # Keep this well below API Gateway's 30s ceiling; fail-open on timeout.
+  timeout_seconds: 2
+  # Prevent runaway rewrites from changing user intent or polluting retrieval.
+  max_effective_query_chars: 600
+
+# Context loading controls.
+context_loading:
+  cross_session:
+    # Cross-session summaries are loaded only when ContextNeeds says the user
+    # explicitly referenced prior sessions/documents/work.
+    enabled: true
+    # Keep this intentionally small. Session memory already covers the current
+    # conversation; cross-session context is a recall aid, not the main evidence.
+    max_summaries: 3
+
+# Context strategy trace and rollout controls.
+context_strategy:
+  # Keep deterministic planning observability-only until production traces and
+  # feedback prove these budgets improve quality for each query class.
+  apply_budgets: false
 
 # MongoDB Configuration (required)
 mongo:
@@ -149,19 +242,37 @@ mongo:
 
 # MCP (Model Context Protocol) Configuration
 mcp:
-  # Timeout for MCP operations in seconds (default: 600)
-  timeout: 600
+  # Overall Step 8 budget under the live Business Service proxy path.
+  # Retrieval must leave room for Pass 1 synthesis and optional Pass 2
+  # refinement inside the shared proxy SLA.
+  timeout: 20
+  request_deadline_seconds: 20
   
   # MCP Server Configuration (required)
   servers:
     default:
-      # Server URL (required) - MCP Server runs on port 8001
-      url: "http://localhost:8001/sse"
-      # Transport protocol (default: sse)
-      transport: "sse"
+      # Server URL (required) - MCP Server runs as a local ECS sidecar on port 8001.
+      # Streamable HTTP uses one MCP endpoint.
+      url: "http://127.0.0.1:8001/mcp"
+      # Transport protocol. Supported: http/streamable_http/streamable-http.
+      transport: "http"
+      # Network-operation timeout for MCP SDK calls.
+      timeout_seconds: 30
+      # Keep the server-to-client read open for streamed responses/progress.
+      read_timeout_seconds: 300
+
+  # Tool Discovery Configuration
+  tool_discovery:
+    # get_available_tools should be fast and cacheable. Cache raw MCP
+    # definitions only; CE rebuilds LangChain wrappers per request so wrappers
+    # never hold a stale MCP session after reconnect.
+    timeout_seconds: 3.0
+    cache_ttl_seconds: 300
+    cache_max_entries: 256
   
   # Tool Selection Configuration
   tool_selection:
+    timeout_seconds: 8.0
     # Maximum conversation history messages for tool selection context
     # 8 messages = 4 turns. Gives the LLM enough context to understand
     # follow-up questions ("tell me more about that clause") and pick
@@ -169,68 +280,105 @@ mcp:
     max_history_messages: 8
     # Include conversation summary in tool selection context
     include_summary: true
+
+  # Tool Execution Configuration
+  tool_execution:
+    # Per-tool cap. The MCP client also bounds this by the remaining request
+    # deadline before each execution/recovery attempt.
+    timeout_seconds: 18.0
+
+  # Retrieval Recovery Configuration
+  retrieval_recovery:
+    # Recovery is only attempted when the first tool set returned empty and
+    # the user did not explicitly choose tools. Tool choice is metadata-first:
+    # category "search" wins, fallback names are only compatibility data.
+    generation_timeout_seconds: 2.0
+    min_budget_seconds: 5.0
+    tool_categories:
+      - search
+    fallback_tools:
+      - document_search
   
   # Post-processing Configuration
   postprocessing:
     # AOSS (Amazon OpenSearch Serverless) threshold (default: 80.0, range: 0-100)
     aoss_threshold: 80.0
 
-# Query Rewriter Configuration
-# Rewrites vague/follow-up queries into precise, context-aware queries
-# using conversation history. The rewritten query flows through the entire
-# pipeline: tool selection, tool execution, and the main LLM prompt.
-query_rewriter:
-  # Uses the fast LLM role from `llm.roles.fast` for model/provider selection.
-  # Temperature 0 for deterministic rewrites
-  temperature: 0
-  # Timeout in seconds — rewriting should be fast
-  timeout_seconds: 10
-  # Minimum confidence threshold to use the rewritten query.
-  # Below this, the original query passes through unchanged.
-  min_confidence: 0.6
-  # Maximum recent messages to include as context for rewriting.
-  # 4 messages = 2 full turns — enough context without adding latency.
-  max_history_messages: 4
-
+  # Auto-materialization: when the LLM selects a tool that requires an artifact
+  # but no selected tool provides it, CE auto-inserts the best safe provider.
+  auto_materialization:
+    enabled: true
+    # Maximum number of tools CE may auto-insert per request.
+    max_insertions: 1
+    # Only auto-insert tools with these side_effect values. Missing metadata is
+    # treated as unsafe, which protects fresh integrations until they declare
+    # their operational behavior.
+    allowed_side_effects:
+      - none
+      - read
 
 # Caching Configuration
+# Three-layer architecture:
+#   Layer 0: Provider prefix cache (automatic — OpenAI/Anthropic handle it via message ordering)
+#   Layer 1: Retrieval cache (MCPToolCache — caches tool results, especially document chunks)
+#   Layer 2: Dedup guard (ExactMatchCache — catches page refreshes, double-submits)
 caching:
-  # Semantic Cache Configuration (V2 — Tiered: Exact Match + Vector Search)
+  # Layer 2: Dedup Guard Configuration
   semantic_cache:
-    # Master switch for tiered cache (Tier 1 exact match)
-    # Set to true only after verifying in staging/dev
+    # Master switch for dedup guard
     enabled: true
-    # Tier 2 (semantic/vector search) — separate feature flag
-    # Enable when scale justifies the embedding model overhead (~200MB RAM)
-    tier2_enabled: false
-    # Similarity threshold for Tier 2 semantic hits (default: 0.92, range: 0-1)
-    similarity_threshold: 0.92
-    # Cache entry TTL in seconds (default: 1800 = 30 minutes)
-    # 30 minutes covers the typical professional work session.
-    # Professionals often re-run searches after reading results and refining.
-    # Bumped from 600 (10 min) — the quality gain is fewer redundant LLM calls
-    # during active analysis sessions.
-    ttl_seconds: 1800
-    # Maximum number of cache entries globally (default: 10000)
+    # Tier 2 semantic similarity (semantic matching belongs at retrieval layer, not response layer)
+    tier2_enabled: true
+    # Similarity threshold for Tier 2 (if ever enabled)
+    similarity_threshold: 0.90
+    # Dedup TTL: 3 minutes. Just long enough for page refreshes, short enough
+    # to never serve stale answers for evolving conversations.
+    # Previous: 1800 (30 min) — over-engineered for a <5% hit rate use case.
+    ttl_seconds: 180
+    # Maximum number of cache entries globally
     max_entries: 10000
-    # Maximum entries per business (prevents one business from hogging cache)
+    # Maximum entries per scope (business + session)
     max_entries_per_scope: 50
-    # Local embedding model for Tier 2 semantic similarity
-    # all-MiniLM-L6-v2: 384 dims, ~5ms on CPU, zero external API calls
+    # Local embedding model for Tier 2 (if ever enabled)
     embedding_model: "all-MiniLM-L6-v2"
-    # HNSW index parameters for Tier 2 (Redis Vector Search)
+    # HNSW index parameters for Tier 2
     hnsw:
       m: 16
       ef_construction: 200
       ef_runtime: 50
-  
-  # MCP Tool Result Cache Configuration
-  tool_cache:
-    # Enable tool result caching (default: true)
+
+  # Tier 2: Session Semantic Cache
+  # Caches conversational context directly to skip tool execution
+  session_cache:
     enabled: true
-    # Default TTL for tool results in seconds (default: 300 = 5 minutes)
+    similarity_threshold: 0.70
+    max_entries_per_scope: 20
+    ttl_seconds: 3600
+    context_window: 2
+  
+  # Layer 1: Tool Result Cache Configuration (MCPToolCache)
+  # Two matching strategies:
+  #   - Search tools (document_search): Semantic similarity matching via SimilarityEvaluator.
+  #     Stores query embeddings alongside results. New queries compared against cached
+  #     query embeddings within the same document scope. Hit = cosine similarity >= threshold.
+  #   - Non-search tools: Exact args hash matching (deterministic, zero false positives).
+  tool_cache:
+    enabled: true
+    # Default TTL for tool results (5 minutes)
     default_ttl: 300
-    # Tool-specific TTL overrides (in seconds)
+    # Cosine similarity threshold for semantic-matched search tools.
+    # 0.85 is safe for same-scope comparisons (same document context).
+    # Lower = more hits but risk of returning irrelevant chunks.
+    # Higher = fewer hits but every hit is highly relevant.
+    similarity_threshold: 0.85
+    # Max cached entries per document scope (LRU eviction when full).
+    # 10 entries covers a typical analysis session (5-10 different queries
+    # about the same document before the user moves on).
+    max_entries_per_scope: 10
+    # Which tools use semantic matching (others use exact hash)
+    search_tools:
+      - document_search
+    # Tool-specific TTL overrides
     tool_specific_ttl:
       database_query: 600
       api_call: 180

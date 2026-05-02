@@ -42,6 +42,14 @@ async def startup_event():
 	logger.info("Registering exception handlers")
 	register_exception_handlers(app, debug_mode=False, logger=None)
 
+	# ── Fail-loud if CE_API_KEY is missing in non-dev environments ────────
+	import os as _startup_os
+	_env = _startup_os.getenv("ENVIRONMENT", "local").lower()
+	_ce_key = _startup_os.getenv("CE_API_KEY", "")
+	if _env in ("prod", "production", "staging") and not _ce_key:
+		logger.critical("CE_API_KEY is empty in a non-dev environment — CE is running unauthenticated",
+						environment=_env)
+
 	container = ContainerManager.get_container()
 
 	# ── Eagerly warm up singletons so first user request is fast ──────────
@@ -77,20 +85,26 @@ async def startup_event():
 			logger.info("Tiered cache enabled (Tier 1: exact match)")
 
 			if tier2_enabled:
-				embedding_svc = container.embedding_service()
-				embedding_svc.preload()
-				logger.info("Embedding model preloaded for Tier 2")
-
-				sem_cache = container.semantic_cache_v2()
-				index_ok = await sem_cache.ensure_index()
-				if index_ok:
-					logger.info("Tier 2 (semantic) vector index ready")
-				else:
-					logger.warning("Tier 2 (semantic) index creation failed — Tier 2 disabled at runtime")
+				# Just check if it initializes
+				sem_cache = container.session_semantic_cache()
+				logger.info("Tier 2 (session semantic) cache ready")
 			else:
-				logger.info("Tier 2 (semantic) disabled by feature flag — Tier 1 only")
+				logger.info("Tier 2 (session semantic) disabled by feature flag — Tier 1 only")
 		else:
 			logger.info("Tiered cache disabled — skipping all cache setup")
+
+		# Preload embedding model for Layer 1 semantic tool cache.
+		# The SimilarityEvaluator uses LocalEmbeddingService which lazy-loads
+		# the model (~2-3s). Preloading here avoids cold-start on first query.
+		try:
+			evaluator = container.similarity_evaluator()
+			if evaluator:
+				embedding_svc = container.embedding_service()
+				embedding_svc.preload()
+				logger.info("Embedding model preloaded for Layer 1 semantic tool cache")
+		except Exception as e:
+			logger.warning(f"Embedding preload failed (non-fatal, will lazy-load on first query): {e}")
+
 	except Exception as e:
 		logger.warning(f"Tiered cache startup failed (non-fatal): {e}")
 

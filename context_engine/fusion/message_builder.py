@@ -18,32 +18,28 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 	"""
 	Message builder powered by PromptComposer.
 
-	Composes a rich, domain-aware system prompt from YAML templates,
+	Composes a layered system prompt from YAML templates,
 	then assembles the full message sequence for LLM invocation.
 	"""
 	
-	def __init__(self, prompt_composer: PromptComposer) -> None:
+	def __init__(self, prompt_composer: PromptComposer, use_domain_overlays: bool = False) -> None:
 		self._composer=prompt_composer
+		self._use_domain_overlays=use_domain_overlays
 	
 	def build_system_prefix(self, mcp_context) -> List[BaseMessage]:
-		domain=getattr(mcp_context.request, "domain", "all") or "all"
+		domain=(getattr(mcp_context.request, "domain", "all") or "all") if self._use_domain_overlays else "all"
 		response_mode=getattr(mcp_context.request, "response_mode", "auto") or "auto"
 		
-		# Extract business description from resources
+		# Extract business description from resources.
+		# Only truly stable business-scoped context belongs in the cached prefix.
+		# Per-request/session memory and ad hoc resources are routed through the
+		# variable context block after SmartContextManager budgeting.
 		business_description=""
-		resource_chunks: list[str]=[]
-		
 		for resource in mcp_context.resources or []:
 			name=resource.get("name", "resource")
 			content=resource.get("content", "")
 			if name=="business_description" and content:
 				business_description=content
-			elif content:
-				resource_chunks.append(f"[{name}]: {content}")
-		
-		for key, value in (mcp_context.memory or {}).items():
-			if value:
-				resource_chunks.append(f"[{key.replace('_', ' ').title()}]: {value}")
 		
 		# Format Knowledge Base entries from the typed ResolvedKBContext
 		# KB templates/exemplars are NOT injected into Pass 1 prompt.
@@ -88,65 +84,78 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 							"this document', give an overview of the key topics, parties, dates, and "
 							"important details found in the retrieved content.")
 		
-		# Append resource chunks if any
-		if resource_chunks:
-			system_prompt+="\n\nREFERENCE MATERIALS:\n" + "\n".join(resource_chunks)
-		
 		return [SystemMessage(content=system_prompt)]
 	
 	def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
 					   current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-					   tool_result_messages: List[BaseMessage], summary_memory: str, ) -> List[BaseMessage]:
+					   tool_result_messages: List[BaseMessage], summary_memory: str,
+					   variable_context_blocks: Optional[List[str]] = None, ) -> List[BaseMessage]:
 		"""
 		Assemble the final message sequence for LLM invocation.
 
-		Message order:
-		  [SystemMessage(s)]  — system prefix + optional summary + optional tool frame
+		Message order (optimized for provider prefix caching):
+		  [SystemMessage]     — STABLE system prompt (Layers 1-7, cached by OpenAI/Anthropic)
+		  [SystemMessage]     — VARIABLE context (summary + session context + tool frame, changes per turn)
 		  [chat history]
-		  [HumanMessage]      — current user turn
+		  [HumanMessage]      — current user turn (+ evidence brief suffix when available)
 		  [AIMessage]         — tool_selection_message (has tool_calls)
 		  [ToolMessage(s)]    — must IMMEDIATELY follow AIMessage (OpenAI contract)
 
-		The tool-result framing text (Layer 7) is placed in the system prefix
-		area so it never breaks the AIMessage → ToolMessage adjacency rule.
+		Layer 0 (Provider Prefix Caching):
+		  OpenAI and Anthropic automatically cache the KV computation for the
+		  leading prefix of the message sequence. By keeping the system prompt
+		  (identity, persona, domain expertise, behavioral rules, response mode)
+		  as a separate, stable SystemMessage BEFORE the variable context (summary,
+		  tool frame), we maximize the prefix that gets cached.
+
+		  The stable prefix (~800+ tokens) is identical across all turns in a session
+		  and across all sessions for the same domain. This saves 50-90% on input
+		  token costs for those tokens on every single request — automatically,
+		  with zero application-level cache code.
+
+		  Anthropic: 90% cost reduction, 85% latency reduction on cached prefix.
+		  OpenAI: 50% cost reduction, automatic, no configuration needed.
 		"""
-		messages: list[BaseMessage]=[]
-		system_parts: list[str]=[]
+		# Split system prefix into stable and variable parts.
+		# The stable part (Layers 1-7 from PromptComposer) is identical across turns.
+		# The variable part (summary, tool frame) changes every turn.
+		stable_parts: list[str] = []
 		for msg in system_prefix:
 			if isinstance(msg, SystemMessage) and msg.content:
-				system_parts.append(str(msg.content))
-			else:
-				messages.append(msg)
-		
+				stable_parts.append(str(msg.content))
+
+		# Variable context: summary/session context change every turn, tool frame is conditional
+		variable_parts: list[str] = []
+		if variable_context_blocks:
+			variable_parts.append("REFERENCE MATERIALS:\n" + "\n\n".join(variable_context_blocks))
 		if summary_memory:
-			system_parts.append(f"Conversation Summary: {summary_memory}")
-		
-		# Keep a single leading SystemMessage for Bedrock/provider compatibility.
-		# Tool-result framing still belongs in the system preamble, but should not
-		# become a second SystemMessage later in the list.
+			variable_parts.append(f"Conversation Summary: {summary_memory}")
 		if tool_result_messages:
-			frame=self._composer.get_tool_result_frame()
+			frame = self._composer.get_tool_result_frame()
 			if frame:
-				system_parts.append(frame)
-		
-		if system_parts:
-			messages.insert(0, SystemMessage(content="\n\n".join(system_parts)))
-		
-		messages+=chat_history
+				variable_parts.append(frame)
+
+		# Build message sequence with stable prefix first (maximizes provider cache hit)
+		messages: list[BaseMessage] = []
+
+		if stable_parts:
+			messages.append(SystemMessage(content="\n\n".join(stable_parts)))
+
+		if variable_parts:
+			messages.append(SystemMessage(content="\n\n".join(variable_parts)))
+
+		messages += chat_history
 		messages.append(current_user_turn)
-		
+
 		# Ensure AIMessage → ToolMessage adjacency (OpenAI contract).
-		# If SmartContextManager dropped some ToolMessages, only keep
-		# tool_calls that still have a matching ToolMessage response.
 		if tool_result_messages:
-			tool_selection_message=self._normalize_tool_selection_message(tool_selection_message, tool_result_messages)
+			tool_selection_message = self._normalize_tool_selection_message(tool_selection_message, tool_result_messages)
 			messages.append(tool_selection_message)
-			messages+=tool_result_messages
+			messages += tool_result_messages
 		elif tool_selection_message and not tool_result_messages:
 			# No tool results — drop the AIMessage with tool_calls entirely
-			# to avoid the "must be followed by tool messages" error
 			pass
-		
+
 		return messages
 
 	def _normalize_tool_selection_message(self, tool_selection_message: Optional[BaseMessage],

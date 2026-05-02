@@ -6,7 +6,7 @@ These define contracts for MCP CLIENT INTERNAL components only:
 - Tool loading from MCP server
 - Tool selection via LLM
 - Tool execution via MCP server
-- MCP transport (SSE connection)
+- MCP transport (protocol-native Streamable HTTP session)
 
 These are NOT part of the main pipeline contract. The main pipeline
 only sees ToolExecutorProtocol (from core/interfaces.py) which is
@@ -27,7 +27,7 @@ Architecture:
 │  │  ├── ToolLoader → loads tools from MCP server               │    │
 │  │  ├── ToolSelector → LLM selects which tools to call         │    │
 │  │  ├── ToolExecutor → executes tools via MCP server           │    │
-│  │  ├── MCPTransport → SSE connection to MCP server            │    │
+│  │  ├── MCPTransport → MCP session to MCP server               │    │
 │  │  ├── PostProcessor → filters/transforms tool results        │    │
 │  │  └── Tracer → MCP-specific tracing                          │    │
 │  └─────────────────────────────────────────────────────────────┘    │
@@ -36,7 +36,7 @@ Architecture:
 
 from __future__ import annotations
 
-from typing import Protocol, List, Dict, Any, Mapping
+from typing import Protocol, List, Dict, Any, Mapping, Optional
 
 from langchain_core.messages import BaseMessage
 from langchain_core.tools import BaseTool
@@ -45,9 +45,7 @@ from context_engine.models.business_context import BusinessContext
 
 
 class ToolLoader(Protocol):
-	def set_business_context(self, context: BusinessContext) -> None: ...
-	
-	async def load(self) -> List[BaseTool]: ...
+	async def load(self, context: BusinessContext, *, use_cache: bool = True) -> List[BaseTool]: ...
 
 
 class ToolSelector(Protocol):
@@ -82,6 +80,8 @@ class MCPTransport(Protocol):
 	async def __aenter__(self): ...
 	
 	async def __aexit__(self, exc_type, exc, tb): ...
+
+	async def disconnect(self) -> None: ...
 	
 	@property
 	def sessions(self) -> Mapping[str, Any]: ...

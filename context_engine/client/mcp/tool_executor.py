@@ -1,11 +1,12 @@
 # context_engine/client/mcp/tool_executor.py
 import asyncio
+import json
 from typing import Any, Dict, List, Optional
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 
-from context_engine.cache.mcp_tool_cache import MCPToolCache
+from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.client.mcp.interfaces.interfaces import ToolExecutor
 from shared_layer.logging import StructuredLogger
 
@@ -39,18 +40,24 @@ class ToolInvoker(ToolExecutor):
 		"""
 		tool_map={tool.name: tool for tool in tools}
 		business_id=kwargs.get("business_id")
+		timeout_override=kwargs.get("timeout_override")
+		idempotency_key=kwargs.get("idempotency_key")
 		
 		if not tool_calls:
 			return []
 		
 		# Execute all tools concurrently
-		tasks=[self._execute_single_tool(tc, tool_map, config, business_id) for tc in tool_calls]
+		tasks=[self._execute_single_tool(tc, tool_map, config, business_id, timeout_override=timeout_override,
+										  idempotency_key=idempotency_key)
+			   for tc in tool_calls]
 		results=await asyncio.gather(*tasks, return_exceptions=False)
 		
 		return list(results)
 	
 	async def _execute_single_tool(self, tool_call: Dict[str, Any], tool_map: Dict[str, BaseTool],
-								   config: Dict[str, Any] | None, business_id: Optional[str], ) -> ToolMessage:
+								   config: Dict[str, Any] | None, business_id: Optional[str],
+								   timeout_override: Optional[float] = None,
+								   idempotency_key: Optional[str] = None, ) -> ToolMessage:
 		"""
 		Execute a single tool call with caching and timeout.
 		
@@ -59,6 +66,7 @@ class ToolInvoker(ToolExecutor):
 		"""
 		tool_name=tool_call["name"]
 		tool_function=tool_map.get(tool_name)
+		timeout=float(timeout_override) if timeout_override is not None else self.timeout
 		
 		if not tool_function:
 			logger.error(f"Tool not found: {tool_name}", extra={"business_id": business_id, "tool_name": tool_name})
@@ -66,11 +74,16 @@ class ToolInvoker(ToolExecutor):
 							   name=tool_name, )
 		
 		arguments: Dict[str, Any]=dict(tool_call.get("args") or {})
+		if idempotency_key:
+			arguments.setdefault("_mcp_idempotency_key", str(idempotency_key))
+		has_runtime_artifacts=bool(arguments.get("_artifact_context_meta"))
+		has_private_execution_metadata=has_runtime_artifacts or bool(arguments.get("_mcp_idempotency_key"))
+		cache_arguments=self._cache_arguments(arguments)
 		
 		# Check cache
-		if self.tool_cache:
+		if self.tool_cache and not has_runtime_artifacts:
 			try:
-				cached_result=await self.tool_cache.get_tool_result(tool_name, arguments, business_id=business_id)
+				cached_result=await self.tool_cache.get_tool_result(tool_name, cache_arguments, business_id=business_id)
 				if cached_result is not None:
 					logger.info(f"Using cached result for tool {tool_name}", extra={"business_id": business_id})
 					content=cached_result if isinstance(cached_result, str) else str(cached_result)
@@ -98,25 +111,64 @@ class ToolInvoker(ToolExecutor):
 			invoke_kwargs["config"] = config
 		
 		try:
-			result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=self.timeout, )
+			if has_private_execution_metadata:
+				coroutine=getattr(tool_function, "coroutine", None)
+				if coroutine is None:
+					raise RuntimeError(f"Tool '{tool_name}' cannot receive private execution metadata without a raw coroutine")
+				if trace_id:
+					arguments.setdefault("_mcp_trace_id", trace_id)
+				# Runtime artifacts are private CE-injected inputs. Calling the
+				# StructuredTool coroutine directly preserves them while keeping
+				# normal LLM/user-selected calls on LangChain schema validation.
+				result=await asyncio.wait_for(coroutine(**arguments), timeout=timeout)
+			else:
+				result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=timeout, )
 			content=result if isinstance(result, str) else str(result)
 			
-			# Cache successful result
-			if self.tool_cache:
+			# Cache only genuinely successful results. MCP gateway errors are
+			# returned as structured payloads, and caching them would poison
+			# future semantic lookups for the same query family.
+			if self.tool_cache and not has_runtime_artifacts and self._is_cacheable_result(result):
 				try:
-					await self.tool_cache.set_tool_result(tool_name, arguments, result, business_id=business_id)
+					await self.tool_cache.set_tool_result(tool_name, cache_arguments, result, business_id=business_id)
 				except Exception as e:
 					logger.warning(f"Tool cache write failed for {tool_name}: {e}", extra={"business_id": business_id})
 			
 			return ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name)
 		
 		except asyncio.TimeoutError:
-			logger.error(f"Tool execution timed out for {tool_name} after {self.timeout}s",
+			logger.error(f"Tool execution timed out for {tool_name} after {timeout}s",
 						 extra={"business_id": business_id, "tool_name": tool_name})
-			return ToolMessage(content=f"Tool '{tool_name}' timed out after {self.timeout}s",
+			return ToolMessage(content=f"Tool '{tool_name}' timed out after {timeout}s",
 							   tool_call_id=tool_call["id"], name=tool_name, )
 		except Exception as e:
 			logger.error(f"Tool execution failed for {tool_name}: {e}",
 						 extra={"business_id": business_id, "tool_name": tool_name})
 			return ToolMessage(content=f"Tool '{tool_name}' failed: {str(e)}", tool_call_id=tool_call["id"],
 							   name=tool_name, )
+
+	@staticmethod
+	def _cache_arguments(arguments: Dict[str, Any]) -> Dict[str, Any]:
+		"""Remove transport-only metadata from tool cache keys."""
+		return {k: v for k, v in arguments.items() if not str(k).startswith("_mcp_")}
+
+	@staticmethod
+	def _is_cacheable_result(result: Any) -> bool:
+		"""Only cache successful MCP payloads or non-empty plain-text results."""
+		if result is None:
+			return False
+		if isinstance(result, str):
+			try:
+				parsed = json.loads(result)
+			except json.JSONDecodeError:
+				return bool(result.strip())
+		else:
+			parsed = result
+
+		if isinstance(parsed, dict):
+			if parsed.get("success") is False:
+				return False
+			error_text = parsed.get("error")
+			if error_text:
+				return False
+		return True

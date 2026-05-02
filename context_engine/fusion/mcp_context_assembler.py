@@ -8,7 +8,7 @@ Lives in fusion/ because it's about context assembly, not phase orchestration.
 
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from context_engine.core.phases import MCPContextAssemblerProtocol
 from context_engine.fusion.kb_resolution_mapper import map_raw_kb_to_resolved_context
@@ -35,6 +35,28 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 				context.resources.extend(self.enricher.get_extra_resources())
 				return context
 	"""
+
+	@staticmethod
+	def _is_tool_call_ai_message(message: AIMessage) -> bool:
+		"""Return True when an AIMessage carries provider tool-call payloads."""
+		additional_kwargs=getattr(message, "additional_kwargs", {}) or {}
+		return bool(getattr(message, "tool_calls", None) or getattr(message, "invalid_tool_calls", None)
+					or additional_kwargs.get("tool_calls"))
+
+	@classmethod
+	def _build_selector_history(cls, messages: list[BaseMessage]) -> list[BaseMessage]:
+		"""
+		Keep conversational turns useful for follow-up tool selection while
+		excluding system, tool, and tool-call messages that add noise or can
+		break provider message contracts.
+		"""
+		history=[]
+		for message in messages:
+			if isinstance(message, HumanMessage):
+				history.append(message)
+			elif isinstance(message, AIMessage) and not cls._is_tool_call_ai_message(message):
+				history.append(message)
+		return history
 	
 	def assemble(self, request: Request, langchain_memory: Any, business_resources: Any, tracker: Any) -> MCPContext:
 		"""
@@ -51,8 +73,8 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 		"""
 		tracker.start_stage("context_assembly")
 		
-		# Extract human messages from history
-		history=[m for m in langchain_memory.chat_memory.messages if isinstance(m, HumanMessage)]
+		# Extract provider-safe conversational turns for tool selection.
+		history=self._build_selector_history(langchain_memory.chat_memory.messages)
 		
 		# Resources slot — currently empty, ready for future data sources
 		# (e.g., business profile from registration, admin-configured knowledge base)
@@ -62,9 +84,9 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 		kb_entries_raw=getattr(business_resources, "kb_entries", [])
 		kb_context=map_raw_kb_to_resolved_context(kb_entries_raw)
 		
-		# Inject cross-session business memory into MCPContext.memory
-		# MessageBuilder.build_system_prefix already iterates mcp_context.memory
-		# and injects it into the prompt as REFERENCE MATERIALS.
+		# Inject cross-session business memory into MCPContext.memory.
+		# Step 9 treats memory as variable per-request context and routes it
+		# through SmartContextManager budgeting before prompt assembly.
 		memory={}
 		business_summary=getattr(business_resources, "business_summary", None)
 		if business_summary and isinstance(business_summary, dict):
@@ -75,7 +97,8 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 		mcp_context=MCPContext(request=request, session_id=request.session_id, conversation_id=request.conversation_id,
 							   history=history, summary_memory=langchain_memory.moving_summary_buffer or "",
 							   resources=resources, memory=memory, kb_context=kb_context,
-							   policy=ExecutionPolicy.from_metadata(request.metadata))
+							   policy=ExecutionPolicy.from_metadata(request.metadata),
+							   response_mode=request.response_mode or "auto")
 		
 		tracker.end_stage("context_assembly", metadata={"resource_count": len(mcp_context.resources),
 														"kb_entries_count": len(kb_entries_raw)})

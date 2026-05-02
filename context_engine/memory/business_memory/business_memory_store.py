@@ -69,8 +69,60 @@ class BusinessSummaryStore:
 				f"[AI Summaries] MongoDB unavailable, skipping session summaries loading for {business_id}/{data_type}: {e}",
 				extra={"degraded_mode": True, "component": "business_memory"})
 			return []
+
+	def get_recent_session_summaries(self, business_id: str, data_type: str, *, current_session_id: str = None,
+									 limit: int = 3) -> List[Dict[str, Any]]:
+		"""
+		Fetch a bounded cross-session summary slice for context loading.
+
+		This is the production path for Step 5 cross-session context. It avoids
+		loading raw messages or every session document into Python just to keep a
+		few recent summaries.
+		"""
+		try:
+			capped_limit=max(1, min(int(limit or 3), 10))
+			match={"business_id": business_id, "data_type": data_type}
+			session_filter={"$exists": True}
+			if current_session_id:
+				session_filter["$ne"]=current_session_id
+			match["session_id"]=session_filter
+
+			pipeline=[
+				{"$match": match},
+				{"$project": {"_id": 0, "session_id": 1, "session_summary": 1, "turn_count": 1,
+							  "last_updated": 1}},
+				{"$sort": {"last_updated": -1}},
+				{"$limit": capped_limit},
+			]
+
+			if hasattr(self.repository, "aggregate"):
+				summaries=self.repository.aggregate(self.collection_name, pipeline)
+			else:
+				# Fallback for test doubles or alternate repositories.
+				all_summaries=self.repository.get_all_session_summaries(self.collection_name, business_id, data_type)
+				summaries=[s for s in all_summaries if s.get("session_id") and s.get("session_id") != current_session_id]
+
+				def _sort_key(session_doc):
+					ts=session_doc.get("last_updated")
+					if ts is None:
+						return ""
+					if hasattr(ts, "isoformat"):
+						return ts.isoformat()
+					return str(ts)
+
+				summaries=sorted(summaries, key=_sort_key, reverse=True)[:capped_limit]
+
+			logger.info(f"[AI Summaries] Retrieved {len(summaries)} recent cross-session summaries "
+						f"for {business_id}/{data_type}")
+			return summaries
+		except Exception as e:
+			logger.warning(
+				f"[AI Summaries] MongoDB unavailable, skipping recent session summaries loading "
+				f"for {business_id}/{data_type}: {e}",
+				extra={"degraded_mode": True, "component": "business_memory"})
+			return []
 	
-	def update_summaries(self, mcp_context: Any) -> None:
+	def update_summaries(self, mcp_context: Any) -> bool:
 		"""
 		Write/merge user intent summaries per session after processing.
 		
@@ -89,7 +141,7 @@ class BusinessSummaryStore:
 			if not isinstance(new_memory, dict):
 				logger.debug(f"[AI Summaries] Skipping summary update for {business_id}/{data_type}/{session_id}: "
 							 f"response is not a dict (type: {type(new_memory).__name__})")
-				return
+				return False
 			
 			# Add session_id to the summary document for per-session tracking
 			summary_doc={"business_id": business_id, "data_type": data_type, "session_id": session_id, **new_memory
@@ -102,8 +154,11 @@ class BusinessSummaryStore:
 				logger.info(f"[AI Summaries] Upserted user intent summary for {business_id}/{data_type}/{session_id}",
 							extra={"turn_count": new_memory.get("turn_count"),
 								   "summary_length": len(new_memory.get("user_intent_summary", ""))})
+				return True
 			else:
 				logger.error(f"[AI Summaries] Failed to upsert summaries for {business_id}/{data_type}/{session_id}")
+				return False
 		except Exception as e:
 			logger.warning(f"[AI Summaries] MongoDB unavailable, skipping summary update: {e}",
 						   extra={"degraded_mode": True, "component": "business_memory"})
+			return False

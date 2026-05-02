@@ -25,7 +25,7 @@ def health_check():
 	try:
 		from context_engine.di.container_manager import ContainerManager
 		container=ContainerManager.get_container()
-		mongo_adapter=container.core.mongo_adapter()
+		mongo_adapter=container.mongo_adapter()
 		mongo_adapter.client.admin.command("ping")
 		checks["mongodb"]="connected"
 	except Exception as e:

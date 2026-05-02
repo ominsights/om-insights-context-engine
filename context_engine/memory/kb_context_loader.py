@@ -21,16 +21,18 @@ from typing import Optional, List, Dict, Any
 
 import httpx
 
-from context_engine.core.interfaces import KBUsageTrackerProtocol
+from context_engine.core.interfaces import TurnSignalTrackerProtocol
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.kb-loader")
 
 # Default Business Service base URL (overridden via config)
 _DEFAULT_BUSINESS_SERVICE_URL="http://localhost:8005"
+_AUTO_APPLY_AMBIENT_ENTRY_TYPES=["policy", "style_guide", "terminology", "template_schema"]
+_INTERNAL_SERVICE_KEY_HEADER="X-Internal-Service-Key"
 
 
-class KBContextLoader(KBUsageTrackerProtocol):
+class KBContextLoader(TurnSignalTrackerProtocol):
 	"""
 	Loads resolved Knowledge Base entries for the current request context.
 
@@ -43,24 +45,34 @@ class KBContextLoader(KBUsageTrackerProtocol):
 		  └── _load_kb_entries()          ← this loader
 	"""
 	
-	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL, timeout: float = 2.0,
-				 default_token_budget: int = 2000, ):
+	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL,
+				 internal_service_api_key: str = "", timeout: float = 2.0,
+				 default_token_budget: int = 2000, auto_apply_token_budget: int = 900,
+				 auto_apply_max_entries: int = 3, ):
 		"""
 		Initialize the KB context loader.
 
 		Args:
 			business_service_url: Base URL of the Business Service API
+			internal_service_api_key: Shared key for Business Service internal KB routes
 			timeout: HTTP request timeout in seconds
 			default_token_budget: Default max tokens for KB context
+			auto_apply_token_budget: Token budget for detector-triggered ambient KB
+			auto_apply_max_entries: Max auto-apply ambient entries to load
 		"""
 		self.business_service_url=business_service_url.rstrip("/")
+		self.internal_service_api_key=(internal_service_api_key or "").strip()
 		self.timeout=timeout
 		self.default_token_budget=default_token_budget
+		self.auto_apply_token_budget=auto_apply_token_budget
+		self.auto_apply_max_entries=max(1, min(int(auto_apply_max_entries or 3), 3))
 	
 	async def load_kb_entries(self, business_id: str, domain: Optional[str] = None, subdomain: Optional[str] = None,
 							  project_id: Optional[str] = None, document_id: Optional[str] = None,
 							  active_tools: Optional[List[str]] = None, token_budget: Optional[int] = None,
-							  entry_ids: Optional[List[str]] = None, ) -> List[Dict[str, Any]]:
+							  entry_ids: Optional[List[str]] = None, auto_apply_only: bool = False,
+							  entry_types: Optional[List[str]] = None,
+							  max_entries: Optional[int] = None, ) -> List[Dict[str, Any]]:
 		"""
 		Resolve and load applicable KB entries from the Business Service.
 
@@ -76,6 +88,9 @@ class KBContextLoader(KBUsageTrackerProtocol):
 			active_tools: Currently active tool slugs
 			token_budget: Max tokens for KB context
 			entry_ids: Specific entry IDs to load (user-selected in Ask AI)
+			auto_apply_only: If true, only load entries the user configured as auto-apply
+			entry_types: Optional entry type allow-list
+			max_entries: Optional max entries cap
 
 		Returns:
 			List of resolved KB entry dicts with content loaded, within token budget.
@@ -86,16 +101,18 @@ class KBContextLoader(KBUsageTrackerProtocol):
 		
 		payload={"domain": domain, "subdomain": subdomain, "project_id": project_id, "document_id": document_id,
 				 "active_tools": active_tools or [], "token_budget": token_budget or self.default_token_budget,
-				 "entry_ids": entry_ids or [], }
+				 "entry_ids": entry_ids or [], "auto_apply_only": auto_apply_only,
+				 "entry_types": entry_types or [], }
+		if max_entries is not None:
+			payload["max_entries"]=max_entries
 		
 		max_retries=3
 		retry_delay=0.5
 
 		# Propagate trace_id for cross-service log correlation
 		from shared_layer.logging.context import LogContext as _LogCtx
-		from shared_layer.logging.middleware import TRACE_ID_HEADER
 		trace_id = _LogCtx.get_dict().get("trace_id")
-		outbound_headers = {TRACE_ID_HEADER: trace_id} if trace_id else {}
+		outbound_headers = self._outbound_headers(trace_id=trace_id)
 
 		for attempt in range(max_retries):
 			try:
@@ -111,6 +128,9 @@ class KBContextLoader(KBUsageTrackerProtocol):
 					
 					data=response.json()
 					entries=data.get("data", {}).get("entries", [])
+					entries=self._filter_resolved_entries(entries=entries, entry_ids=entry_ids or [],
+														  auto_apply_only=auto_apply_only,
+														  entry_types=entry_types or [])
 					
 					if entries:
 						logger.info(f"Loaded {len(entries)} KB entries "
@@ -135,31 +155,84 @@ class KBContextLoader(KBUsageTrackerProtocol):
 				return []
 		
 		return []
+
+	async def load_auto_apply_ambient_entries(self, business_id: str, domain: Optional[str] = None,
+											 subdomain: Optional[str] = None, project_id: Optional[str] = None,
+											 document_id: Optional[str] = None,
+											 active_tools: Optional[List[str]] = None,
+											 token_budget: Optional[int] = None,
+											 max_entries: Optional[int] = None, ) -> List[Dict[str, Any]]:
+		"""
+		Load ambient KB entries when the ContextPlan says KB may help.
+
+		The default path stays conservative and only loads auto-apply entries.
+		However, structural `template_schema` entries are allowed here when the
+		detector has already identified a format/precedent-style query. This keeps
+		auto-apply behavior targeted instead of making template injection globally
+		ambient.
+		"""
+		return await self.load_kb_entries(business_id=business_id, domain=domain, subdomain=subdomain,
+										  project_id=project_id, document_id=document_id,
+										  active_tools=active_tools,
+										  token_budget=token_budget or self.auto_apply_token_budget,
+										  entry_ids=[], auto_apply_only=True,
+										  entry_types=_AUTO_APPLY_AMBIENT_ENTRY_TYPES,
+										  max_entries=max_entries or self.auto_apply_max_entries, )
+
+	@staticmethod
+	def _filter_resolved_entries(entries: List[Dict[str, Any]], entry_ids: List[str],
+								 auto_apply_only: bool, entry_types: List[str]) -> List[Dict[str, Any]]:
+		"""
+		Defensively enforce selection semantics in CE as well as Business Service.
+
+		This keeps rolling deploys safe: if an older Business Service ignores new
+		resolve fields, CE still will not inject unselected or non-ambient entries.
+		"""
+		filtered=entries or []
+		allowed_ids={str(entry_id).strip() for entry_id in entry_ids if str(entry_id).strip()}
+		if allowed_ids:
+			filtered=[entry for entry in filtered if entry.get("entry_id") in allowed_ids]
+
+		if auto_apply_only:
+			filtered=[entry for entry in filtered if entry.get("auto_apply") is True]
+
+		allowed_types={str(entry_type) for entry_type in entry_types if str(entry_type)}
+		if allowed_types:
+			filtered=[entry for entry in filtered if entry.get("entry_type") in allowed_types]
+
+		return filtered
 	
-	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
-		"""
-		Track usage of KB entries.
-		
-		Args:
-			business_id: Business identifier
-			entry_ids: List of KB entry IDs used
-		"""
-		if not entry_ids:
+	async def track_turn_signals(self, business_id: str, payload: Dict[str, Any]) -> None:
+		"""Track post-LLM turn signals via Business Service internal analytics route."""
+		if not payload:
 			return
-		
-		track_url=(f"{self.business_service_url}/v1/business/{business_id}"
-				   f"/knowledge-base/track-usage")
-		
-		payload={"entry_ids": entry_ids}
-		
+
+		track_url=f"{self.business_service_url}/v1/business/{business_id}/turn-signals"
+
 		try:
 			from shared_layer.logging.context import LogContext as _LogCtx
-			from shared_layer.logging.middleware import TRACE_ID_HEADER
 			trace_id = _LogCtx.get_dict().get("trace_id")
-			headers = {TRACE_ID_HEADER: trace_id} if trace_id else {}
 			async with httpx.AsyncClient(timeout=self.timeout) as client:
-				response=await client.post(track_url, json=payload, headers=headers)
+				response=await client.post(track_url, json=payload, headers=self._outbound_headers(trace_id=trace_id))
 				if response.status_code!=200:
-					logger.warning(f"KB track usage failed with status {response.status_code}", business_id=business_id)
+					logger.warning(
+						f"Turn signal tracking failed with status {response.status_code}",
+						business_id=business_id,
+					)
 		except Exception as e:
-			logger.warning(f"KB track usage failed: {e}", business_id=business_id, error=str(e))
+			logger.warning(
+				f"Turn signal tracking failed ({type(e).__name__}): {e!r}",
+				business_id=business_id,
+				error_type=type(e).__name__,
+				error=repr(e),
+			)
+
+	def _outbound_headers(self, *, trace_id: Optional[str] = None) -> Dict[str, str]:
+		"""Build outbound headers for CE -> Business Service internal KB calls."""
+		headers: Dict[str, str]={}
+		if trace_id:
+			from shared_layer.logging.middleware import TRACE_ID_HEADER
+			headers[TRACE_ID_HEADER]=trace_id
+		if self.internal_service_api_key:
+			headers[_INTERNAL_SERVICE_KEY_HEADER]=self.internal_service_api_key
+		return headers

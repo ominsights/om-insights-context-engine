@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request as FastAP
 from context_engine.config.cors import build_preflight_headers
 from context_engine.di.container_manager import ContainerManager
 from context_engine.handler import process_request
-from context_engine.models.mcp_response import MCPResponse
+from context_engine.models.mcp_response import ContextEngineQueryResponse, MCPResponse
 from context_engine.models.request import Request
 from context_engine.models.style_extraction import StyleExtractionRequest
 from shared_layer.exceptions import api_handler
@@ -35,7 +35,7 @@ async def _verify_api_key(x_api_key: str = Header(default="", alias="X-API-Key")
 		raise HTTPException(status_code=401, detail="Unauthorized — missing or invalid X-API-Key header")
 
 
-@router.post("/v1/context-engine", response_model=MCPResponse, dependencies=[Depends(_verify_api_key)])
+@router.post("/v1/context-engine", response_model=ContextEngineQueryResponse, dependencies=[Depends(_verify_api_key)])
 @api_handler(debug=False)
 async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	"""
@@ -47,9 +47,9 @@ async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	trace_id=request.state.trace_id
 	logger.info(f"[{trace_id}] Incoming request received")
 	
-	response=await process_request(mcp_request, trace_id)
+	response_bundle=await process_request(mcp_request, trace_id)
 	
-	return MCPResponse(success=True, data=response)
+	return ContextEngineQueryResponse(success=True, data=response_bundle.public)
 
 
 @router.options("/v1/context-engine")
@@ -69,7 +69,7 @@ async def context_engine_options(request: FastAPIRequest):
 	)
 
 
-@router.delete("/v1/context-engine/cache/{business_id}")
+@router.delete("/v1/context-engine/cache/{business_id}", dependencies=[Depends(_verify_api_key)])
 async def invalidate_business_cache(business_id: str):
 	"""
 	Invalidate all cached responses for a business (both tiers).
@@ -83,7 +83,7 @@ async def invalidate_business_cache(business_id: str):
 	return MCPResponse(success=success, data={"business_id": business_id, "cache_cleared": success})
 
 
-@router.get("/v1/context-engine/cache/stats")
+@router.get("/v1/context-engine/cache/stats", dependencies=[Depends(_verify_api_key)])
 async def get_cache_stats():
 	"""Get tiered cache statistics (Tier 1 exact + Tier 2 semantic)."""
 	container=ContainerManager.get_container()
@@ -92,7 +92,7 @@ async def get_cache_stats():
 	return MCPResponse(success=True, data=stats)
 
 
-@router.post("/v1/context-engine/extract-style")
+@router.post("/v1/context-engine/extract-style", dependencies=[Depends(_verify_api_key)])
 async def extract_style(body: StyleExtractionRequest):
 	"""
 	Extract reusable style rules from a document via StyleExtractor.
@@ -109,3 +109,63 @@ async def extract_style(body: StyleExtractionRequest):
 	except Exception as e:
 		logger.warning(f"Style extraction endpoint error: {e}")
 		return MCPResponse(success=True, data={"entries": []})
+
+
+@router.get("/v1/context-engine/session/{session_id}/summary", dependencies=[Depends(_verify_api_key)])
+@api_handler(debug=False)
+async def get_session_summary(session_id: str, business_id: str = None):
+	"""
+	Get the AI-generated session summary from longterm_summaries.
+
+	Returns the rolling LLM-compressed summary for a session, including
+	turn count and last update time. Used by the UI to show a quick
+	preview of what a session was about (eye icon in session sidebar).
+
+	This reads from the context-engine MongoDB (longterm_summaries),
+	NOT from the business-service chat_sessions collection.
+	"""
+	import asyncio
+	container = ContainerManager.get_container()
+	summary_store = container.summary_store()
+
+	try:
+		# Session summaries are uniquely identified by (business_id, session_id).
+		# The data_type field may be None for older sessions, so we query without
+		# it first and fall back to the typed query for forward compatibility.
+		doc = await asyncio.to_thread(
+			summary_store.get_summaries,
+			business_id=business_id or "unknown",
+			data_type=None,
+			session_id=session_id,
+		)
+		if not doc:
+			doc = await asyncio.to_thread(
+				summary_store.get_summaries,
+				business_id=business_id or "unknown",
+				data_type="general",
+				session_id=session_id,
+			)
+
+		if not doc:
+			return MCPResponse(success=True, data={
+				"session_id": session_id,
+				"summary": None,
+				"turn_count": 0,
+				"has_summary": False,
+			})
+
+		return MCPResponse(success=True, data={
+			"session_id": session_id,
+			"summary": doc.get("session_summary") or doc.get("user_intent_summary", ""),
+			"turn_count": doc.get("turn_count", 0),
+			"last_updated": str(doc.get("last_updated", "")),
+			"has_summary": True,
+		})
+	except Exception as e:
+		logger.warning(f"Session summary fetch failed for {session_id}: {e}")
+		return MCPResponse(success=True, data={
+			"session_id": session_id,
+			"summary": None,
+			"turn_count": 0,
+			"has_summary": False,
+		})

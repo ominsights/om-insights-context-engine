@@ -1,9 +1,10 @@
 from typing import List, Optional, Dict, Any
 
-from langchain_core.messages import HumanMessage
-from pydantic import BaseModel, Field
+from langchain_core.messages import BaseMessage
+from pydantic import BaseModel, Field, ConfigDict
 
 from context_engine.models.execution_policy import ExecutionPolicy
+from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.request import Request
 from shared_layer.model.kb_contracts import ResolvedKBContext
 
@@ -27,7 +28,7 @@ class MCPContext(BaseModel):
 		request: The original incoming request containing query and metadata
 		session_id: Unique identifier for the conversation session
 		conversation_id: Optional identifier for the specific conversation thread
-		history: List of previous messages in the conversation (LangChain HumanMessage format)
+		history: Provider-safe previous conversational messages for tool selection
 		memory: Dictionary containing long-term memory (cross-session context, business summaries)
 		summary_memory: Rolling conversation summary for efficient prompt construction
 		resources: List of domain-specific resources and context data
@@ -43,13 +44,13 @@ class MCPContext(BaseModel):
 	
 	# Request and Session Info
 	request: Request=Field(..., description="The original incoming request containing query, filters, and metadata")
-	session_id: str=Field(..., description="Unique identifier for the conversation session")
+	session_id: Optional[str]=Field(None, description="Optional identifier for the conversation session")
 	conversation_id: Optional[str]=Field(None,
 										 description="Optional identifier for the specific conversation thread within a session")
 	
 	# Memory and Prompt History
-	history: List[HumanMessage]=Field(default_factory=list,
-									  description="List of previous messages in the conversation (LangChain HumanMessage format)")
+	history: List[BaseMessage]=Field(default_factory=list,
+									 description="Provider-safe previous conversational messages for tool selection")
 	memory: Dict[str, Any]=Field(default_factory=dict,
 								 description="Dictionary containing long-term memory such as AI-generated summaries and business context")
 	summary_memory: str=Field(default="",
@@ -66,6 +67,8 @@ class MCPContext(BaseModel):
 	# Execution governance
 	policy: ExecutionPolicy=Field(default_factory=ExecutionPolicy,
 								  description="Execution policy governing tool selection, caching, and output behavior")
+	context_strategy: Optional[ContextStrategyTrace]=Field(default=None,
+														   description="Response-safe strategy trace for context planning and execution")
 	
 	# Final output
 	response: Optional[str]=Field(None, description="Final generated response from the LLM")
@@ -76,5 +79,4 @@ class MCPContext(BaseModel):
 	debug_logs: List[str]=Field(default_factory=list,
 								description="List of debug messages collected during request processing for troubleshooting")
 	
-	class Config:
-		arbitrary_types_allowed=True
+	model_config=ConfigDict(arbitrary_types_allowed=True)

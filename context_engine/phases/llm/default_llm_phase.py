@@ -90,8 +90,14 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 		except Exception as e:
 			logger.error(f"LLM invocation failed: {str(e)}", extra={"error_type": type(e).__name__})
 			tracker.end_stage("llm_invocation", metadata={"error": str(e)})
-			raise LLMInvocationError(message=f"LLM invocation failed: {str(e)}", stage="llm_invocation",
-									 component="DefaultLLMPhase", cause=e)
+			error_text=str(e).lower()
+			details={"error_type": type(e).__name__}
+			if "insufficient_quota" in error_text:
+				details["provider_failure_code"]="INSUFFICIENT_QUOTA"
+			elif "rate limit" in error_text or "ratelimit" in error_text or "throttl" in error_text:
+				details["provider_failure_code"]="RATE_LIMITED"
+			raise LLMInvocationError(message=f"LLM invocation failed: {str(e)}", details=details,
+									 stage="llm_invocation", component="DefaultLLMPhase", cause=e)
 		
 		# Extract response text (ensure never None)
 		response_text=getattr(llm_response, "content", str(llm_response)) or ""
@@ -111,8 +117,13 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 		
 		if hasattr(llm_response, "usage_metadata"):
 			usage=llm_response.usage_metadata
-			token_usage["input"]=getattr(usage, "input_tokens", 0)
-			token_usage["output"]=getattr(usage, "output_tokens", 0)
-			token_usage["total"]=getattr(usage, "total_tokens", 0)
+			if isinstance(usage, dict):
+				token_usage["input"]=usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0
+				token_usage["output"]=usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0
+				token_usage["total"]=usage.get("total_tokens", token_usage["input"] + token_usage["output"]) or 0
+			else:
+				token_usage["input"]=getattr(usage, "input_tokens", getattr(usage, "prompt_tokens", 0)) or 0
+				token_usage["output"]=getattr(usage, "output_tokens", getattr(usage, "completion_tokens", 0)) or 0
+				token_usage["total"]=getattr(usage, "total_tokens", token_usage["input"] + token_usage["output"]) or 0
 		
 		return token_usage

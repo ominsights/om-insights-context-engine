@@ -61,6 +61,9 @@ class ContextEngineStack(Stack):
         ce_api_key_secret = secretsmanager.Secret.from_secret_name_v2(
             self, "CeApiKeySecret", "ominsights/prod/ce-api-key"
         )
+        internal_service_api_key_secret = secretsmanager.Secret.from_secret_name_v2(
+            self, "InternalServiceApiKeySecret", "ominsights/prod/internal-service-api-key"
+        )
 
         vpc = ec2.Vpc.from_vpc_attributes(
             self,
@@ -136,7 +139,9 @@ class ContextEngineStack(Stack):
                 "BEDROCK_REGION": self.region,
                 "MONGODB_DATABASE": "context-engine",
                 "BUSINESS_SERVICE_URL": api_url,
-                "MCP_SERVER_URL": "http://localhost:8001/sse",
+                # MCP sidecar serves Streamable HTTP at /mcp.
+                "MCP_SERVER_URL": "http://localhost:8001/mcp",
+                "MCP_TRANSPORT": "http",
                 "REDIS_URL": f"rediss://{redis_endpoint}:6379",
                 "CORS_ALLOWED_ORIGINS": "*",
                 "CORS_ALLOWED_HEADERS": "authorization,content-type,x-api-key",
@@ -148,6 +153,9 @@ class ContextEngineStack(Stack):
                 "MONGODB_URI": ecs.Secret.from_secrets_manager(mongodb_secret, field="value"),
                 "OPENAI_API_KEY": ecs.Secret.from_secrets_manager(openai_secret, field="value"),
                 "CE_API_KEY": ecs.Secret.from_secrets_manager(ce_api_key_secret, field="value"),
+                "INTERNAL_SERVICE_API_KEY": ecs.Secret.from_secrets_manager(
+                    internal_service_api_key_secret, field="value"
+                ),
             },
             logging=ecs.LogDrivers.aws_logs(stream_prefix="ce"),
             health_check=ecs.HealthCheck(
@@ -172,7 +180,7 @@ class ContextEngineStack(Stack):
             environment={
                 "ENVIRONMENT": "prod",
                 "AWS_REGION": self.region,
-                "MCP_TRANSPORT": "sse",
+                "MCP_TRANSPORT": "streamable-http",
                 "MCP_PORT": "8001",
                 "MCP_LLM_PROVIDER": mcp_llm_provider,
                 "MCP_OPENAI_MODEL": mcp_openai_model,

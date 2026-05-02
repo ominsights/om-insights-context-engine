@@ -5,13 +5,13 @@ Prompt Composer — Layered Prompt Assembly from YAML Templates.
 Reads prompt_templates.yaml once at init, resolves {variables} at runtime,
 and returns a composed system prompt string.
 
-Adding a new vertical = adding a YAML block in prompt_templates.yaml.
+Adding a new vertical overlay = adding a YAML block in prompt_templates.yaml.
 Zero code changes required.
 
 # Architecture (8 layers):
 #   1. Identity       — who the AI is
-#   2. Role & Persona — domain-specific expert persona
-#   3. Domain Expertise — vertical-specific instructions
+#   2. Role & Persona — optional domain overlay
+#   3. Domain Expertise — optional domain overlay
 #   4. Business Context — user's business details
 #   4.5. Knowledge Base — AI constraints from admin (templates, styles)
 #   5. Behavioral Rules — citation, formatting, guardrails
@@ -35,10 +35,10 @@ class PromptComposer:
 	"""
 	Composes system prompts from layered YAML templates.
 
-	Usage:
-		composer = PromptComposer.from_yaml()          # loads default path
-		prompt  = composer.compose(domain="legal")
-		frame   = composer.get_tool_result_frame()
+		Usage:
+			composer = PromptComposer.from_yaml()          # loads default path
+			prompt = composer.compose(domain="all")
+			frame = composer.get_tool_result_frame()
 	"""
 	
 	def __init__(self, templates: Dict[str, Any]) -> None:
@@ -62,11 +62,11 @@ class PromptComposer:
 		"""
 		Compose the full system prompt from layers 1-6.
 
-		Args:
-			domain: Business domain (legal, ca, consulting, …)
-			response_mode: Output format (auto, summary, tabular, …)
-			business_description: Optional business description text
-			kb_entries_block: Optional formatted text of KB entries
+			Args:
+				domain: Optional overlay key (legal, ca, consulting, …)
+				response_mode: Output format (auto, summary, tabular, …)
+				business_description: Optional business description text
+				kb_entries_block: Optional formatted text of KB entries
 
 		Returns:
 			Complete system prompt string ready for SystemMessage.

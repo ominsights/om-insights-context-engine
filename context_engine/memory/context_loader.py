@@ -15,7 +15,8 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Tuple, Optional
 
-from langchain.memory import ConversationSummaryBufferMemory
+from langchain_classic.memory import ConversationSummaryBufferMemory
+from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.language_models import BaseLanguageModel
 
 from context_engine.core.interfaces import ContextLoaderProtocol
@@ -118,6 +119,17 @@ class ContextLoader(ContextLoaderProtocol):
 		Raises:
 			Exception: Any exception from the underlying store is propagated
 		"""
+		if not session_id:
+			logger.debug("No session_id provided; using stateless in-memory conversation buffer",
+						 extra={"business_id": business_id, "user_id": user_id})
+			return ConversationSummaryBufferMemory(
+				llm=self.language_model,
+				chat_memory=InMemoryChatMessageHistory(),
+				return_messages=True,
+				max_token_limit=self.max_token_limit,
+				moving_summary_buffer="",
+			), None
+
 		try:
 			# Load context from store in thread pool to avoid blocking event loop
 			context=await asyncio.to_thread(self.store.load_context, business_id, session_id, user_id)

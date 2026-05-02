@@ -32,7 +32,7 @@ Architecture:
 └─────────────────────────────────────────────────────────────────────┘
 """
 
-from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable
+from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable, Literal
 
 from langchain_core.messages import BaseMessage
 
@@ -59,8 +59,27 @@ class ContextLoaderProtocol(Protocol):
 class ParallelLoaderProtocol(Protocol):
 	"""Loads business resources in parallel."""
 	
-	async def load_all(self, *, request: Any) -> Any:
+	async def load_all(self, *, request: Any, context_needs: Optional[Any] = None) -> Any:
 		"""Load all business resources."""
+		...
+
+
+@runtime_checkable
+class ContextNeedsDetectorProtocol(Protocol):
+	"""Detects optional context loading needs before expensive loaders run."""
+
+	def detect(self, request: Any) -> Any:
+		"""Return per-request context loading signals."""
+		...
+
+
+@runtime_checkable
+class ActiveFocusResolverProtocol(Protocol):
+	"""Derives the current working-memory focus from already-loaded request context."""
+
+	def resolve(self, *, request: Any, conversation_summary: str = "",
+				recent_messages: Optional[List[BaseMessage]] = None) -> Any:
+		"""Return a response-safe active focus object when one can be resolved."""
 		...
 
 
@@ -69,17 +88,14 @@ class ParallelLoaderProtocol(Protocol):
 # ═══════════════════════════════════════════════════════════════════════════
 
 @runtime_checkable
-class QueryRewriterProtocol(Protocol):
-	"""Rewrites vague/follow-up queries into precise, context-aware queries."""
-	
-	async def rewrite(self, *, query: str, conversation_summary: str, recent_messages: List[BaseMessage],
-					  document_filenames: Optional[List[str]] = None, domain: str = "all") -> Any:
-		"""
-		Rewrite a query using conversation context.
-		
-		Returns a RewrittenQuery with the expanded query, detected intent,
-		key entities, and confidence score.
-		"""
+class ContextPlanRefinerProtocol(Protocol):
+	"""Optionally refines ContextPlan after session memory is available."""
+
+	async def refine(self, *, request: Any, plan: Any, conversation_summary: str = "",
+					 recent_messages: Optional[List[BaseMessage]] = None,
+					 document_filenames: Optional[List[str]] = None,
+					 active_focus: Optional[Any] = None) -> Any:
+		"""Return a refined ContextPlan with effective query metadata."""
 		...
 
 
@@ -106,7 +122,8 @@ class MessageBuilderProtocol(Protocol):
 	
 	def assemble_final(self, system_prefix: List[BaseMessage], chat_history: List[BaseMessage],
 					   current_user_turn: BaseMessage, tool_selection_message: Optional[BaseMessage],
-					   tool_result_messages: List[BaseMessage], summary_memory: str) -> List[BaseMessage]:
+					   tool_result_messages: List[BaseMessage], summary_memory: str,
+					   variable_context_blocks: Optional[List[str]] = None) -> List[BaseMessage]:
 		"""Assemble final message sequence for LLM invocation."""
 		...
 
@@ -117,22 +134,23 @@ class PromptBuilderProtocol(Protocol):
 	
 	async def synthesize(self, mcp_context: Any, *, chat_history: List[BaseMessage],
 						 selection_message: Optional[Any] = None, tool_result_messages: List[BaseMessage],
-						 summary_memory: str, ) -> List[BaseMessage]:
+						 summary_memory: str, tool_metadata_by_name: Optional[Dict[str, Dict[str, Any]]] = None,
+						 ) -> List[BaseMessage]:
 		"""Build final prompt messages."""
 		...
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# KB USAGE TRACKING PROTOCOL
+# TURN SIGNAL TRACKING PROTOCOL
 # ═══════════════════════════════════════════════════════════════════════════
 
 @runtime_checkable
-class KBUsageTrackerProtocol(Protocol):
-	"""Tracks which KB entries were used in an AI query."""
+class TurnSignalTrackerProtocol(Protocol):
+	"""Tracks post-LLM turn signals for analytics and KB usage feedback."""
 
-	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
+	async def track_turn_signals(self, business_id: str, payload: Dict[str, Any]) -> None:
 		"""
-		Record that the given KB entries were applied in a query.
+		Record post-LLM turn signals for the given business.
 
 		Implementations should be fire-and-forget safe — failures must be
 		logged and swallowed, never propagated to the caller.
@@ -150,7 +168,8 @@ class PersistenceCoordinatorProtocol(Protocol):
 	
 	async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
 								 user_query: str, ai_response: str, langchain_memory: Any, mcp_context: Any,
-								 session_context: Optional[Any] = None, ) -> Dict[str, Any]:
+								 session_context: Optional[Any] = None,
+								 mode: Literal["full", "essential"] = "full", ) -> Dict[str, Any]:
 		"""Persist turn data to storage."""
 		...
 
@@ -210,4 +229,46 @@ class PostProcessorProtocol(Protocol):
 	
 	def process_tool_messages(self, messages: List[BaseMessage]) -> List[BaseMessage]:
 		"""Process and transform tool result messages."""
+		...
+
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# CACHE EVALUATION PROTOCOLS
+# ═══════════════════════════════════════════════════════════════════════════
+
+@runtime_checkable
+class SimilarityEvaluatorProtocol(Protocol):
+	"""
+	Reusable semantic similarity evaluation for any cache layer.
+
+	Used by Layer 1 (tool result cache), Tier 2 (session cache), and any
+	future cache layer that needs semantic matching.
+
+	Implementations must be stateless and thread-safe (DI singleton).
+	"""
+
+	def embed(self, text: str) -> List[float]:
+		"""Compute normalized embedding for a text."""
+		...
+
+	def similarity(self, embedding_a: List[float], embedding_b: List[float]) -> float:
+		"""Cosine similarity between two normalized embeddings."""
+		...
+
+	def is_match(self, query_embedding: List[float], candidate_embedding: List[float],
+				 threshold: Optional[float] = None) -> Tuple[bool, float]:
+		"""Evaluate if two embeddings match above threshold. Returns (match, score)."""
+		...
+
+	def find_best_match(self, query_embedding: List[float],
+						candidates: List[List[float]],
+						threshold: Optional[float] = None) -> Optional[Any]:
+		"""Find the best matching candidate above threshold."""
+		...
+
+	def find_all_matches(self, query_embedding: List[float],
+						 candidates: List[List[float]],
+						 threshold: Optional[float] = None) -> List[Any]:
+		"""Find all matching candidates above threshold, sorted by score descending."""
 		...

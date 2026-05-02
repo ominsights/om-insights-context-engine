@@ -6,11 +6,12 @@ Bridges API layer to service layer.
 """
 
 from context_engine.di.container_manager import ContainerManager
+from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.request import Request
 from shared_layer.logging import setup_request_context
 
 
-async def process_request(request: Request, trace_id: str = None) -> dict:
+async def process_request(request: Request, trace_id: str = None) -> InternalResponseBundle:
 	"""
 	Handle incoming request.
 

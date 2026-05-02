@@ -42,13 +42,13 @@ class Request(BaseModel):
 	It validates all required fields and ensures data integrity before processing.
 	
 	Key fields for tool filtering:
-	- domain: Business domain (legal, ca, consulting) - determines which tools are available
+	- domain: Optional business domain metadata used for tool availability and opt-in prompt overlays
 	- tier: Subscription tier (free, pro, enterprise) - determines tool access level
 	
 	Attributes:
 		request_id: Unique identifier for this specific request
 		business_id: Identifier for the business/tenant making the request
-		domain: Business domain for tool filtering (legal, ca, consulting, healthcare, all)
+		domain: Optional business domain metadata for tool filtering / prompt overlays
 		tier: Subscription tier for tool access (free, pro, enterprise)
 		user_id: Optional identifier for the user making the request
 		session_id: Optional identifier for the conversation session
@@ -66,8 +66,10 @@ class Request(BaseModel):
 																				  description="Unique identifier for this specific request")
 	business_id: constr(strip_whitespace=True, min_length=3, max_length=100)=Field(...,
 																				   description="Identifier for the business/tenant making the request")
-	domain: Optional[Literal["all", "legal", "ca", "consulting", "healthcare", "food_beverage"]]=Field("all",
-																									   description="Business domain for tool filtering (determines which tools are available)")
+	domain: Optional[constr(strip_whitespace=True, max_length=50)]=Field("all",
+																description="Optional business domain metadata for tool filtering and explicit prompt overlays. "
+																			"Neutral prompting remains the default path; the value also flows "
+																			"through to MCP Server for data-driven tool filtering.")
 	tier: Optional[Literal["free", "pro", "enterprise"]]=Field("free",
 															   description="Subscription tier for tool access control")
 	user_id: Optional[constr(strip_whitespace=True, max_length=100)]=Field(None,
@@ -80,6 +82,10 @@ class Request(BaseModel):
 											description="Optional list of tool names to execute directly, bypassing LLM tool selection")
 	document_filenames: Optional[List[str]]=Field(None,
 												  description="Optional list of user's uploaded document filenames for context-aware tool selection")
+	idempotency_key: Optional[constr(strip_whitespace=True, max_length=100)]=Field(
+		None,
+		description="Client-generated retry correlation key. Transport metadata only; never used as prompt content.",
+	)
 	query: constr(strip_whitespace=True, min_length=3)=Field(...,
 															 description="The user's natural language query or question")
 	region: Optional[constr(strip_whitespace=True, max_length=100)]=Field(None,
@@ -97,6 +103,8 @@ class Request(BaseModel):
 	
 	@field_validator("filters", mode="before")
 	def validate_filters(cls, v):
+		if not v:
+			return {}
 		if "date_range" in v:
 			DateRange(**v["date_range"])
 		return v

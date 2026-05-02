@@ -17,6 +17,7 @@ from langchain_core.messages import BaseMessage, SystemMessage, HumanMessage
 from langchain_core.tools import BaseTool
 
 from context_engine.client.mcp.interfaces.interfaces import ToolSelector
+from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("mcp-client")
@@ -37,6 +38,7 @@ _SYSTEM_PROMPT=("You are a tool selection assistant for a professional intellige
 				"- You MUST call at least one tool. Never respond with just text.\n"
 				"- NEVER call the same tool twice with the same arguments.\n"
 				"- NEVER ask the user for more information. Pick the best tool.\n"
+				"- Context hints and preferred categories are advisory; tool metadata is the source of truth.\n"
 				"- You do NOT need to provide document_id — the system auto-resolves it.\n"
 				"- For follow-up questions ('tell me more', 'explain that'), use conversation "
 				"history to determine which tool was used before and call it again.\n")
@@ -61,7 +63,8 @@ class LLMToolSelector(ToolSelector):
 	
 	def _build_messages(self, user_query: str, conversation_history: Optional[List[BaseMessage]] = None,
 						conversation_summary: Optional[str] = None, business_id: Optional[str] = None,
-						domain: str = "all", document_filenames: Optional[List[str]] = None) -> List[BaseMessage]:
+						domain: str = "all", document_filenames: Optional[List[str]] = None,
+						tool_selection_hint: Optional[Dict[str, Any]] = None) -> List[BaseMessage]:
 		"""Build message sequence for tool selection LLM call."""
 		messages=[]
 		system_content=_SYSTEM_PROMPT
@@ -73,6 +76,16 @@ class LLMToolSelector(ToolSelector):
 		if document_filenames:
 			doc_list=", ".join(document_filenames[:15])
 			context_parts.append(f"User's uploaded documents: {doc_list}")
+		if tool_selection_hint:
+			query_type=tool_selection_hint.get("query_type")
+			layout_hint=tool_selection_hint.get("layout_hint")
+			preferred_categories=tool_selection_hint.get("preferred_categories") or []
+			if query_type:
+				context_parts.append(f"Detected query type: {query_type}")
+			if layout_hint:
+				context_parts.append(f"Context layout hint: {layout_hint}")
+			if preferred_categories:
+				context_parts.append("Preferred generic tool categories: " + ", ".join(preferred_categories))
 		if context_parts:
 			system_content+="\nCONTEXT:\n" + "\n".join(f"- {p}" for p in context_parts)
 		messages.append(SystemMessage(content=system_content))
@@ -96,6 +109,7 @@ class LLMToolSelector(ToolSelector):
 		conversation_id=kwargs.pop("conversation_id", None)
 		domain=kwargs.pop("domain", "all")
 		document_filenames=kwargs.pop("document_filenames", [])
+		tool_selection_hint=kwargs.pop("tool_selection_hint", None)
 
 		# Propagate trace_id from LogContext so MCP server logs correlate with CE logs
 		from shared_layer.logging.context import LogContext as _LogContext
@@ -105,30 +119,30 @@ class LLMToolSelector(ToolSelector):
 										   session_id=session_id, conversation_id=conversation_id,
 										   trace_id=trace_id, )
 		logger.info("Tool selection starting",
-					extra={"query": user_query, "available_tools": [t.name for t in tools], "tool_count": len(tools),
+					extra={**query_log_meta(user_query), "available_tools": [t.name for t in tools], "tool_count": len(tools),
 						   "has_history": bool(conversation_history), "has_summary": bool(conversation_summary),
 						   "business_id": business_id})
 		language_model_with_tools=self.language_model.bind_tools(tools)
 		try:
 			messages=self._build_messages(user_query, conversation_history, conversation_summary,
 										  business_id=business_id, domain=domain,
-										  document_filenames=document_filenames, )
+										  document_filenames=document_filenames,
+										  tool_selection_hint=tool_selection_hint, )
 			tool_call_info: BaseMessage=await asyncio.wait_for(
 				language_model_with_tools.ainvoke(messages, config=merged_config), timeout=TOOL_SELECTION_TIMEOUT, )
 			tool_calls=getattr(tool_call_info, "tool_calls", []) or []
-			logger.info("Tool selection completed", extra={"query": user_query,
+			logger.info("Tool selection completed", extra={**query_log_meta(user_query),
 														   "selected_tools": [tc.get("name") for tc in
 																			  tool_calls] if tool_calls else [],
 														   "tool_call_count": len(tool_calls),
-														   "response_content": str(tool_call_info.content)[
-																			   :200] if tool_call_info else None})
+														   **text_log_meta("response_content", getattr(tool_call_info, "content", ""))})
 			return {"selection_message": tool_call_info, "tool_calls": tool_calls}
 		except asyncio.TimeoutError:
 			logger.error(f"Tool selection timed out after {TOOL_SELECTION_TIMEOUT}s",
-						 extra={"query": user_query, "business_id": business_id})
+						 extra={**query_log_meta(user_query), "business_id": business_id})
 			return {"selection_message": None, "tool_calls": [],
 					"debug_error": f"Tool selection timed out after {TOOL_SELECTION_TIMEOUT}s"}
 		except Exception as error:
 			logger.error(f"Tool selection failed: {error}",
-						 extra={"query": user_query, "error_type": type(error).__name__})
+						 extra={**query_log_meta(user_query), "error_type": type(error).__name__})
 			return {"selection_message": None, "tool_calls": [], "debug_error": f"{type(error).__name__}: {error}"}

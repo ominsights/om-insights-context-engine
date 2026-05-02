@@ -1,0 +1,67 @@
+# context_engine/cache/cache_scope.py
+"""
+Cache Scope — deterministic scope key for multi-tenant cache isolation.
+
+Layer 2 (Dedup Guard) scope: business_id + session_id.
+This is intentionally minimal. Tier 1 exact-match cache is a dedup guard
+for page refreshes, double-submits, and browser back/forward — not an
+intelligence layer. The intelligence lives in the retrieval cache (Layer 1)
+and provider prefix caching (Layer 0).
+
+Previous design included tool_signature and doc_signature in the scope,
+but those are almost always empty at cache-check time (user rarely selects
+tools/documents explicitly). The over-scoped key produced near-zero hit rates.
+
+Multi-tenant safety: business_id ensures no cross-business data leakage.
+Session scoping: prevents stale responses from a different conversation context.
+"""
+
+from dataclasses import dataclass
+
+from context_engine.models.request import Request
+
+
+@dataclass(frozen=True)
+class CacheScope:
+	"""
+	Immutable scope key for dedup cache isolation.
+
+	Two requests produce the same scope only when they share
+	business and session context. This is correct for dedup
+	because the same user in the same session asking the same
+	question should get the same response (page refresh scenario).
+	"""
+
+	business_id: str
+	session_id: str
+
+	@classmethod
+	def from_request(cls, request: Request) -> "CacheScope":
+		"""
+		Build scope from a Context Engine request.
+
+		Args:
+			request: Incoming Context Engine request
+
+		Returns:
+			Frozen CacheScope instance
+		"""
+		return cls(
+			business_id=request.business_id,
+			session_id=request.session_id or "anonymous",
+		)
+
+	@property
+	def scope_key(self) -> str:
+		"""Deterministic string for cache key construction."""
+		return f"{self.business_id}:{self.session_id}"
+
+	@property
+	def tag_safe_scope_key(self) -> str:
+		"""
+		Scope key safe for Redis Search TAG fields.
+
+		Uses double-underscore delimiter to avoid collision with single
+		underscores in business IDs (e.g., kumar_law_firm).
+		"""
+		return f"{self.business_id}__{self.session_id}"
