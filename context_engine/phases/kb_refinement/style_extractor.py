@@ -26,6 +26,7 @@ from typing import Any, Dict, List
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from context_engine.observability.safe_payloads import text_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.style-extractor")
@@ -97,8 +98,8 @@ class StyleExtractor:
 			# Parse into KB entry format
 			entries=self._parse_to_entries(extracted_text, document_title)
 			
-			logger.info(f"Extracted {len(entries)} style rules from '{document_title}'",
-						extra={"entry_count": len(entries)}, )
+			logger.info("Extracted style rules from exemplar document",
+						extra={"entry_count": len(entries), **text_log_meta("document_title", document_title)}, )
 			
 			return entries
 		

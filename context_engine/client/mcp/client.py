@@ -25,6 +25,7 @@ from context_engine.client.mcp.interfaces.interfaces import (ToolLoader, ToolSel
 															 Tracer, MCPTransport, LLMClient)
 from context_engine.core.interfaces import ToolExecutorProtocol
 from context_engine.models.business_context import BusinessContext
+from context_engine.observability.safe_payloads import query_log_meta, text_list_log_meta, text_log_meta
 from shared_layer.logging import log_operation, StructuredLogger
 from .artifacts import (
 	ArtifactBoard,
@@ -140,7 +141,7 @@ class MCPClient(ToolExecutorProtocol):
 		if self.tracer:
 			trace_span=self.tracer.start(name="mcp_tool_stage", user_id=request.user_id, session_id=request.session_id,
 										 tags=["mcp", "tools"],
-										 input={"query": query, "business_id": business_id, "domain": domain,
+										 input={**query_log_meta(query), "business_id": business_id, "domain": domain,
 												"tier": tier})
 
 		# Extract request-level filters (e.g. document_id for scoped search)
@@ -220,7 +221,7 @@ class MCPClient(ToolExecutorProtocol):
 					})
 					logger.info(
 						"Skipping tool selection for generic help query",
-						extra={"business_id": business_id, "query": query},
+						extra={"business_id": business_id, **query_log_meta(query)},
 					)
 				elif active_tools:
 					# Frontend specified tools - skip LLM selection (~500ms saved)
@@ -592,7 +593,8 @@ class MCPClient(ToolExecutorProtocol):
 			results=await self.tool_executor.execute(
 				tool_calls, tools, config=getattr(mcp_context, "langchain_config", None),
 				business_id=business_id, session_id=mcp_context.session_id,
-				conversation_id=mcp_context.conversation_id, timeout_override=timeout_override)
+				conversation_id=mcp_context.conversation_id, timeout_override=timeout_override,
+				idempotency_key=self._request_idempotency_key(mcp_context))
 			return results, warnings, tool_calls
 
 		# ── Auto-materialization: insert missing provider tools ──────────
@@ -646,7 +648,8 @@ class MCPClient(ToolExecutorProtocol):
 			batch_results=await self.tool_executor.execute(
 				ready, tools, config=getattr(mcp_context, "langchain_config", None),
 				business_id=business_id, session_id=mcp_context.session_id,
-				conversation_id=mcp_context.conversation_id, timeout_override=min(timeout_override, phase_timeout))
+				conversation_id=mcp_context.conversation_id, timeout_override=min(timeout_override, phase_timeout),
+				idempotency_key=self._request_idempotency_key(mcp_context))
 
 			for call, message in zip(ready, batch_results):
 				call_id=call.get("id")
@@ -1127,6 +1130,18 @@ class MCPClient(ToolExecutorProtocol):
 			if not tool_call.get("id"):
 				tool_call["id"]=f"call_{uuid.uuid4().hex[:12]}"
 
+	@staticmethod
+	def _request_idempotency_key(mcp_context) -> Optional[str]:
+		request=getattr(mcp_context, "request", None)
+		if not request:
+			return None
+		direct=getattr(request, "idempotency_key", None)
+		if direct:
+			return str(direct)
+		metadata=getattr(request, "metadata", None) or {}
+		value=metadata.get("idempotency_key") if isinstance(metadata, dict) else None
+		return str(value) if value else None
+
 	async def _attempt_retrieval_recovery(self, *, original_query: str, tools, mcp_context,
 										   called_tool_names: set, business_id: str,
 										   request_filters: dict, deadline: float,
@@ -1170,7 +1185,8 @@ class MCPClient(ToolExecutorProtocol):
 			original_results = await self.tool_executor.execute(
 				original_call, tools, config=getattr(mcp_context, "langchain_config", None),
 				business_id=business_id, session_id=mcp_context.session_id,
-				conversation_id=mcp_context.conversation_id, timeout_override=execution_timeout)
+				conversation_id=mcp_context.conversation_id, timeout_override=execution_timeout,
+				idempotency_key=self._request_idempotency_key(mcp_context))
 
 			# Check if original query found something
 			has_results = not self._are_all_results_empty(original_results)
@@ -1196,10 +1212,10 @@ class MCPClient(ToolExecutorProtocol):
 				self._generate_alternative_queries(original_query, mcp_context),
 				timeout=generation_timeout)
 		except Exception as e:
-			logger.warning(f"Alternative query generation failed: {e}",
-						   extra={"business_id": business_id})
+			logger.warning("Alternative query generation failed",
+						   extra={"business_id": business_id, "error_type": type(e).__name__})
 			warnings.append({"code": "RETRIEVAL_RECOVERY_FAILED",
-				"message": f"Could not generate alternative queries: {e}",
+				"message": "Could not generate alternative queries",
 				"stage": "tool_execution", "severity": "warning"})
 			return [], [], warnings
 
@@ -1207,8 +1223,8 @@ class MCPClient(ToolExecutorProtocol):
 			return [], [], warnings
 
 		logger.info(f"Retrieval recovery: trying {len(alternatives)} alternative queries",
-					extra={"business_id": business_id, "original": original_query,
-						   "alternatives": alternatives})
+					extra={"business_id": business_id, **query_log_meta(original_query),
+						   **text_list_log_meta("alternative_query", alternatives)})
 
 		# Step 3: Execute the retrieval tool with each alternative in parallel
 		execution_timeout=self._bounded_timeout(deadline, self.tool_execution_timeout_seconds,
@@ -1229,7 +1245,8 @@ class MCPClient(ToolExecutorProtocol):
 		recovery_results = await self.tool_executor.execute(
 			recovery_calls, tools, config=getattr(mcp_context, "langchain_config", None),
 			business_id=business_id, session_id=mcp_context.session_id,
-			conversation_id=mcp_context.conversation_id, timeout_override=execution_timeout)
+			conversation_id=mcp_context.conversation_id, timeout_override=execution_timeout,
+			idempotency_key=self._request_idempotency_key(mcp_context))
 
 		# Step 4: Check if any alternative found results
 		non_empty = [
@@ -1243,12 +1260,12 @@ class MCPClient(ToolExecutorProtocol):
 			alt_query = best_call["args"]["query"]
 
 			warnings.append({"code": "RETRIEVAL_RECOVERY_USED",
-				"message": f"Original search returned empty. Found results using: '{alt_query}'",
+				"message": "Original search returned empty. Found results using an alternative query",
 				"stage": "tool_execution", "severity": "info"})
 
 			logger.info(f"Retrieval recovery succeeded with alternative query",
-						extra={"business_id": business_id, "original": original_query,
-							   "successful_alternative": alt_query})
+						extra={"business_id": business_id, **query_log_meta(original_query),
+							   **text_log_meta("successful_alternative", alt_query)})
 
 			return [best_msg], [best_call], warnings
 

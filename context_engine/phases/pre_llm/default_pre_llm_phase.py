@@ -129,6 +129,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		mcp_context.context_strategy.mark_actual(
 			cross_session_loaded=bool(mcp_context.memory.get("previous_session_context")),
 			kb_entries_loaded=self._count_kb_entries(getattr(mcp_context, "kb_context", None)),
+			idempotency_key_present=bool(getattr(request, "idempotency_key", None) or (getattr(request, "metadata", None) or {}).get("idempotency_key")),
 		)
 		
 		# Attach accepted interpretation metadata to MCPContext for observability and prompt enrichment.

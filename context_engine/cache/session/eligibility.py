@@ -6,6 +6,7 @@ Determines if a query should bypass the semantic cache.
 
 import re
 from context_engine.models.request import Request
+from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("session-cache.eligibility")
@@ -27,8 +28,8 @@ def is_cacheable(request: Request, session_has_history: bool) -> bool:
 	# 1. First query in a session — nothing to match against
 	if not session_has_history:
 		logger.debug("Eligibility: rejected — no session history (cold session)",
-					 session_id=getattr(request, 'session_id', 'unknown'),
-					 query=request.query[:80])
+						 session_id=getattr(request, 'session_id', 'unknown'),
+						 **query_log_meta(request.query))
 		return False
 		
 	# 2. Execution policy explicit bypass
@@ -51,7 +52,7 @@ def is_cacheable(request: Request, session_has_history: bool) -> bool:
 		if query_lower.startswith(starter):
 			logger.debug("Eligibility: rejected — mutation verb detected",
 						 session_id=getattr(request, 'session_id', 'unknown'),
-						 query=request.query[:80], trigger=starter.strip())
+						 **query_log_meta(request.query), trigger=starter.strip())
 			return False
 		
 	# 4. Explicit freshness requirements — never cache
@@ -60,12 +61,12 @@ def is_cacheable(request: Request, session_has_history: bool) -> bool:
 		if kw in query_lower:
 			logger.debug("Eligibility: rejected — freshness keyword detected",
 						 session_id=getattr(request, 'session_id', 'unknown'),
-						 query=request.query[:80], trigger=kw)
+						 **query_log_meta(request.query), trigger=kw)
 			return False
 		
 	logger.debug("Eligibility: approved — query is cacheable",
 				 session_id=getattr(request, 'session_id', 'unknown'),
-				 query=request.query[:80])
+				 **query_log_meta(request.query))
 	return True
 
 
@@ -109,7 +110,7 @@ def is_safe_semantic_match(new_query: str, cached_query: str) -> bool:
 	# If no strict entities in the new query, safe to match
 	if not new_constraints:
 		logger.debug("Guardrail: safe — no hard constraints in new query",
-					 new_query=new_query[:60])
+					 **text_log_meta("new_query", new_query))
 		return True
 		
 	cached_constraints = extract_hard_constraints(cached_query)
@@ -118,11 +119,35 @@ def is_safe_semantic_match(new_query: str, cached_query: str) -> bool:
 	# If the user asks for a new specific entity/number absent from the cached turn, reject.
 	if unsupported_constraints:
 		logger.debug("Guardrail: rejected — new hard entities not in cached query",
-					 new_query=new_query[:60], cached_query=cached_query[:60],
+					 **text_log_meta("new_query", new_query),
+					 **text_log_meta("cached_query", cached_query),
 					 new_constraints=sorted(new_constraints),
 					 unsupported=sorted(unsupported_constraints))
 		return False
 		
 	logger.debug("Guardrail: safe — all hard constraints covered by cached query",
-				 new_query=new_query[:60], new_constraints=sorted(new_constraints))
+				 **text_log_meta("new_query", new_query), new_constraints=sorted(new_constraints))
+	return True
+
+
+def is_safe_semantic_match_against_constraints(new_query: str, cached_constraints: set) -> bool:
+	"""Same lexical guard as is_safe_semantic_match, using stored constraints instead of raw cached text."""
+	new_constraints = extract_hard_constraints(new_query)
+	if not new_constraints:
+		logger.debug("Guardrail: safe — no hard constraints in new query",
+					 **text_log_meta("new_query", new_query))
+		return True
+
+	normalized_cached = {str(c).upper() for c in (cached_constraints or set())}
+	unsupported_constraints = new_constraints - normalized_cached
+	if unsupported_constraints:
+		logger.debug("Guardrail: rejected — new hard entities not in cached constraints",
+					 **text_log_meta("new_query", new_query),
+					 cached_constraint_count=len(normalized_cached),
+					 new_constraints=sorted(new_constraints),
+					 unsupported=sorted(unsupported_constraints))
+		return False
+
+	logger.debug("Guardrail: safe — all hard constraints covered by cached constraints",
+				 **text_log_meta("new_query", new_query), new_constraints=sorted(new_constraints))
 	return True

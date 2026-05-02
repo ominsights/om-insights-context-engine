@@ -21,6 +21,7 @@ from context_engine.cache.dedup.cache_stats import CacheStats
 from context_engine.cache.dedup.exact_match_cache import ExactMatchCache
 from context_engine.cache.session.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.session.eligibility import is_cacheable
+from context_engine.observability.safe_payloads import query_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("tiered-cache")
@@ -94,13 +95,13 @@ class TieredCache:
 			if not getattr(request, "session_id", None):
 				logger.debug("Tier 2 skipped — no concrete session_id on request",
 							business_id=scope.business_id, session_id=scope.session_id,
-							query=request.query[:80])
+							**query_log_meta(request.query))
 				cacheable = False
 			else:
 				cacheable = _is_cacheable(request, session_has_history=True)
 			logger.debug("Tier 2 eligibility check",
 						business_id=scope.business_id, session_id=scope.session_id,
-						query=request.query[:80], is_cacheable=cacheable)
+						**query_log_meta(request.query), is_cacheable=cacheable)
 			
 			if cacheable:
 				result=await self.semantic.get(request, scope)
@@ -115,11 +116,11 @@ class TieredCache:
 				else:
 					logger.debug("Tier 2 (semantic) cache miss — no match above threshold",
 								business_id=scope.business_id, session_id=scope.session_id,
-								query=request.query[:80])
+								**query_log_meta(request.query))
 			else:
 				logger.debug("Tier 2 skipped — query not eligible",
 							business_id=scope.business_id, session_id=scope.session_id,
-							query=request.query[:80])
+							**query_log_meta(request.query))
 		else:
 			logger.debug("Tier 2 disabled by feature flag",
 						business_id=scope.business_id, session_id=scope.session_id)

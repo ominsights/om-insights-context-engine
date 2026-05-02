@@ -6,7 +6,7 @@ Two matching strategies:
   2. Non-search tools: Exact args hash.
 
 Storage architecture for semantic tools (fixes P0/P1 issues):
-  - METADATA hash: small entries (query_text, query_embedding, created_at, payload_key)
+  - METADATA hash: small entries (query hash/length, query_embedding, created_at, payload_key)
     Key: tool_cache:sem_meta:{business_id}:{tool_name}:scope_{doc_id}
   - PAYLOAD keys: full tool results stored separately
     Key: tool_cache:sem_data:{entry_id}
@@ -28,6 +28,7 @@ from typing import Optional, Dict, Any, List
 from redis.asyncio import Redis as AsyncRedis
 
 from context_engine.models.cache_models import ToolCacheEntry
+from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
 from shared_layer.cache import BaseCache
 from shared_layer.logging import StructuredLogger
 
@@ -138,6 +139,32 @@ class MCPToolCache(BaseCache):
 
 	def _is_semantic_tool(self, tool_name: str) -> bool:
 		return self._evaluator is not None and tool_name in self._SEMANTIC_TOOLS
+
+	@staticmethod
+	def _query_hash(query_text: str) -> str:
+		return hashlib.sha256((query_text or "").encode("utf-8")).hexdigest()[:16]
+
+	@staticmethod
+	def _sanitize_args_for_cache_entry(tool_args: Dict[str, Any]) -> Dict[str, Any]:
+		"""Keep exact-cache records useful without storing raw free text inputs."""
+		safe: Dict[str, Any] = {}
+		for key, value in (tool_args or {}).items():
+			if key in {"query", "prompt", "document_text", "content", "text"} and isinstance(value, str):
+				safe.update(text_log_meta(key, value))
+			elif isinstance(value, str):
+				if len(value) > 120:
+					safe.update(text_log_meta(key, value))
+				else:
+					safe[key] = value
+			elif isinstance(value, (int, float, bool)) or value is None:
+				safe[key] = value
+			elif isinstance(value, list):
+				safe[f"{key}_count"] = len(value)
+			elif isinstance(value, dict):
+				safe[f"{key}_keys"] = sorted(str(k) for k in value.keys())[:20]
+			else:
+				safe[f"{key}_type"] = type(value).__name__
+		return safe
 
 	# ═══════════════════════════════════════════════════════════════════
 	# REDIS HEALTH + FALLBACK
@@ -268,7 +295,7 @@ class MCPToolCache(BaseCache):
 			return self._fallback_set(cache_key, result, ttl)
 
 		entry = ToolCacheEntry(
-			tool_name=tool_name, tool_args=tool_args, result=result,
+			tool_name=tool_name, tool_args=self._sanitize_args_for_cache_entry(tool_args), result=result,
 			timestamp=datetime.now(timezone.utc), ttl=ttl, hit_count=0)
 		await self.redis_client.setex(cache_key, ttl, json.dumps(entry.model_dump(), default=str))
 		return True
@@ -277,7 +304,7 @@ class MCPToolCache(BaseCache):
 	# SEMANTIC PATH (search tools)
 	#
 	# Architecture:
-	#   METADATA hash (small): query_text + query_embedding + payload_key + created_at
+	#   METADATA hash (small): query hash/length + query_embedding + payload_key + created_at
 	#   PAYLOAD key (large): the actual tool result, stored separately
 	#
 	# On read: HGETALL metadata (tiny), compare embeddings, fetch payload only on hit.
@@ -293,7 +320,7 @@ class MCPToolCache(BaseCache):
 		biz = business_id or "_global_"
 		meta_key = self._build_meta_key(tool_name, tool_args, biz)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{biz}:{tool_name}:{query_text[:50]}"
+		fallback_key = f"sem:{biz}:{tool_name}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return None
@@ -370,7 +397,9 @@ class MCPToolCache(BaseCache):
 					f"Tool cache hit (semantic, score={match.score:.3f}) for {tool_name}",
 					extra={
 						"business_id": business_id,
-						"cached_query": matched_meta.get("query_text", "")[:80],
+						"cached_query_hash": matched_meta.get("query_hash")
+							or self._query_hash(matched_meta.get("query_text", "")),
+						"cached_query_length": matched_meta.get("query_length"),
 						"similarity": match.score,
 					},
 				)
@@ -396,7 +425,7 @@ class MCPToolCache(BaseCache):
 		biz = business_id or "_global_"
 		meta_key = self._build_meta_key(tool_name, tool_args, biz)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{biz}:{tool_name}:{query_text[:50]}"
+		fallback_key = f"sem:{biz}:{tool_name}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return False
@@ -420,8 +449,11 @@ class MCPToolCache(BaseCache):
 			await self.redis_client.setex(payload_key, ttl, payload_json)
 
 			# Build lightweight metadata entry (no payload, just pointer)
+			qmeta = query_log_meta(query_text)
 			meta_entry = {
-				"query_text": query_text,
+				"query_hash": qmeta["query_hash"],
+				"query_length": qmeta["query_length"],
+				"query_token_est": qmeta["query_token_est"],
 				"query_embedding": query_embedding,
 				"payload_key": payload_key,
 				"created_at": datetime.now(timezone.utc).isoformat(),
@@ -440,7 +472,7 @@ class MCPToolCache(BaseCache):
 
 			logger.info(
 				f"Cached tool result (semantic) for {tool_name} TTL={ttl}s",
-				extra={"business_id": business_id, "query": query_text[:80]},
+				extra={"business_id": business_id, **qmeta},
 			)
 			return True
 

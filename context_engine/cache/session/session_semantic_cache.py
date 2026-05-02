@@ -9,9 +9,14 @@ from redis.asyncio import Redis as AsyncRedis
 
 from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.core.interfaces import SimilarityEvaluatorProtocol
+from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
 from shared_layer.logging import StructuredLogger
 from context_engine.models.request import Request
-from context_engine.cache.session.eligibility import is_safe_semantic_match
+from context_engine.cache.session.eligibility import (
+	extract_hard_constraints,
+	is_safe_semantic_match,
+	is_safe_semantic_match_against_constraints,
+)
 
 logger = StructuredLogger.get_logger("session-cache")
 
@@ -127,12 +132,12 @@ class SessionSemanticCache:
 
 		meta_key = self._build_meta_key(scope)
 		context_str = self._build_context_string(request)
-		
+
 		logger.debug("Session cache lookup started",
-					business_id=scope.business_id, session_id=scope.session_id,
-					query=request.query[:80], context_length=len(context_str),
-					meta_key=meta_key)
-		
+					 business_id=scope.business_id, session_id=scope.session_id,
+					 **query_log_meta(request.query), context_length=len(context_str),
+					 meta_key=meta_key)
+
 		try:
 			raw_meta = await self.redis_client.hgetall(meta_key)
 			if not raw_meta:
@@ -203,13 +208,21 @@ class SessionSemanticCache:
 			for match in matches:
 				matched_meta = meta_entries[match.index]
 				
-				# Lexical Boundary Guard: Ensure the user hasn't pivoted to a new hard entity
+				# Lexical Boundary Guard: Ensure the user hasn't pivoted to a new hard entity.
+				# New entries store only constraints; legacy entries may still contain query_text.
+				cached_constraints = set(matched_meta.get("query_constraints") or [])
 				cached_query_text = matched_meta.get("query_text", "")
-				safe = is_safe_semantic_match(request.query, cached_query_text)
+				if cached_constraints:
+					safe = is_safe_semantic_match_against_constraints(request.query, cached_constraints)
+				else:
+					safe = is_safe_semantic_match(request.query, cached_query_text)
 				logger.debug("Session cache — guardrail check",
-							business_id=scope.business_id, session_id=scope.session_id,
-							new_query=request.query[:60], cached_query=cached_query_text[:60],
-							similarity_score=round(match.score, 3), guardrail_passed=safe)
+							 business_id=scope.business_id, session_id=scope.session_id,
+							 **text_log_meta("new_query", request.query),
+							 cached_query_hash=matched_meta.get("query_hash"),
+							 cached_query_length=matched_meta.get("query_length"),
+							 cached_constraint_count=len(cached_constraints),
+							 similarity_score=round(match.score, 3), guardrail_passed=safe)
 				if not safe:
 					continue
 					
@@ -315,7 +328,8 @@ class SessionSemanticCache:
 			await self.redis_client.setex(payload_key, self._ttl, payload_json)
 
 			meta_entry = {
-				"query_text": request.query,
+				**query_log_meta(request.query),
+				"query_constraints": sorted(extract_hard_constraints(request.query)),
 				"context_embedding": context_embedding,
 				"payload_key": payload_key,
 				"created_at": datetime.now(timezone.utc).isoformat(),
@@ -343,9 +357,9 @@ class SessionSemanticCache:
 
 			await self.redis_client.expire(meta_key, self._ttl)
 			logger.debug("Session cache — turn written successfully",
-					   business_id=scope.business_id, session_id=scope.session_id,
-					   entry_id=entry_id, payload_key=payload_key,
-					   query=request.query[:80], ttl_seconds=self._ttl)
+						 business_id=scope.business_id, session_id=scope.session_id,
+						 entry_id=entry_id, payload_key=payload_key,
+						 **query_log_meta(request.query), ttl_seconds=self._ttl)
 			return True
 
 		except Exception as e:

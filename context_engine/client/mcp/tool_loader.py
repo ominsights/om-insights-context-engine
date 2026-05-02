@@ -211,13 +211,14 @@ class MCPToolLoader(ToolLoader):
 
 				log_context=_LogContext.get_dict()
 				trace_id=kwargs.pop("_mcp_trace_id", None) or log_context.get("trace_id")
+				idempotency_key=kwargs.pop("_mcp_idempotency_key", None)
 				session_id=log_context.get("session_id")
 				query_id=log_context.get("request_id")
 				result=await session.call_tool("execute_tool",
 											   {"tool_name": tool_name, "arguments": kwargs, "domain": ctx.domain,
 												"tier": ctx.tier, "business_id": ctx.business_id,
 												"session_id": session_id, "query_id": query_id,
-												"trace_id": trace_id})
+												"trace_id": trace_id, "idempotency_key": idempotency_key})
 			except Exception as e:
 				await self._reset_transport_after_mcp_transport_error(server_name, e)
 				raise

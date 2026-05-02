@@ -23,6 +23,7 @@ from redis.asyncio import Redis as AsyncRedis
 
 from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.core.embedding_service import LocalEmbeddingService
+from context_engine.observability.safe_payloads import query_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("semantic-cache-v2")
@@ -97,12 +98,12 @@ class SemanticCacheV2:
 	async def _create_index(self) -> bool:
 		"""Create the HNSW vector search index."""
 		try:
-			from redis.commands.search.field import TagField, NumericField, TextField, VectorField
+			from redis.commands.search.field import TagField, NumericField, VectorField
 			from redis.commands.search.indexDefinition import IndexDefinition, IndexType
 			
 			schema=(TagField("$.business_id", as_name="business_id"), TagField("$.scope_key", as_name="scope_key"),
 					NumericField("$.timestamp", as_name="timestamp"),
-					TextField("$.query_text", as_name="query_text", no_stem=True), VectorField("$.embedding", "HNSW",
+					TagField("$.query_hash", as_name="query_hash"), VectorField("$.embedding", "HNSW",
 																							   {"TYPE": "FLOAT32",
 																								"DIM": self.embedder.dimension,
 																								"DISTANCE_METRIC": "COSINE",
@@ -148,7 +149,8 @@ class SemanticCacheV2:
 			
 			# KNN search pre-filtered by scope_key
 			q=(Query(f"(@scope_key:{{{safe_scope}}})=>[KNN 3 @embedding $vec AS distance]").sort_by(
-				"distance").return_fields("distance", "$.response", "$.response_mode", "$.query_text",
+				"distance").return_fields("distance", "$.response", "$.response_mode", "$.query_hash",
+										  "$.query_length",
 										  "$.timestamp").paging(0, 3).dialect(2))
 			
 			results=await self.redis.ft(self.INDEX_NAME).search(q, query_params={"vec": query_bytes})
@@ -160,7 +162,9 @@ class SemanticCacheV2:
 				if similarity >= self.similarity_threshold:
 					return {"response": getattr(doc, "$.response", ""),
 							"response_mode": getattr(doc, "$.response_mode", "auto"), "similarity_score": similarity,
-							"query_text": getattr(doc, "$.query_text", ""), "cache_tier": "semantic", }
+							"query_hash": getattr(doc, "$.query_hash", ""),
+							"query_length": getattr(doc, "$.query_length", None),
+							"cache_tier": "semantic", }
 			
 			return None
 		
@@ -191,7 +195,9 @@ class SemanticCacheV2:
 			embedding=self.embedder.generate(query)
 			doc_id=f"{self.PREFIX}{uuid.uuid4().hex[:12]}"
 			
-			doc={"business_id": scope.business_id, "scope_key": scope.tag_safe_scope_key, "query_text": query,
+			qmeta = query_log_meta(query)
+			doc={"business_id": scope.business_id, "scope_key": scope.tag_safe_scope_key,
+				 "query_hash": qmeta["query_hash"], "query_length": qmeta["query_length"],
 				 "response": response, "response_mode": response_mode or "auto", "embedding": embedding,
 				 "timestamp": time.time(), "metadata": metadata or {}, }
 			

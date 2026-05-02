@@ -17,6 +17,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from context_engine.models.context_strategy import (ActiveFocus, ContextPlan, ContextPlanRefinement, LayoutHint,
 													QueryType)
+from context_engine.observability.safe_payloads import text_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.context-plan-refiner")
@@ -239,7 +240,8 @@ class ContextPlanRefiner:
 				text=text.rsplit("```", 1)[0]
 			data=json.loads(text.strip())
 		except Exception as e:
-			logger.warning(f"Failed to parse context refinement response: {e}, raw: {(raw_text or '')[:200]}")
+			logger.warning("Failed to parse context refinement response",
+						   error=str(e), **text_log_meta("raw_refinement", raw_text))
 			data={}
 
 		intent=data.get("intent") if data.get("intent") in _ALLOWED_QUERY_TYPES else fallback_plan.query_type

@@ -82,6 +82,10 @@ class Request(BaseModel):
 											description="Optional list of tool names to execute directly, bypassing LLM tool selection")
 	document_filenames: Optional[List[str]]=Field(None,
 												  description="Optional list of user's uploaded document filenames for context-aware tool selection")
+	idempotency_key: Optional[constr(strip_whitespace=True, max_length=100)]=Field(
+		None,
+		description="Client-generated retry correlation key. Transport metadata only; never used as prompt content.",
+	)
 	query: constr(strip_whitespace=True, min_length=3)=Field(...,
 															 description="The user's natural language query or question")
 	region: Optional[constr(strip_whitespace=True, max_length=100)]=Field(None,
@@ -99,6 +103,8 @@ class Request(BaseModel):
 	
 	@field_validator("filters", mode="before")
 	def validate_filters(cls, v):
+		if not v:
+			return {}
 		if "date_range" in v:
 			DateRange(**v["date_range"])
 		return v

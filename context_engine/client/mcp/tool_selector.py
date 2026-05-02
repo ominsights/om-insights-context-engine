@@ -17,6 +17,7 @@ from langchain_core.messages import BaseMessage, SystemMessage, HumanMessage
 from langchain_core.tools import BaseTool
 
 from context_engine.client.mcp.interfaces.interfaces import ToolSelector
+from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("mcp-client")
@@ -118,7 +119,7 @@ class LLMToolSelector(ToolSelector):
 										   session_id=session_id, conversation_id=conversation_id,
 										   trace_id=trace_id, )
 		logger.info("Tool selection starting",
-					extra={"query": user_query, "available_tools": [t.name for t in tools], "tool_count": len(tools),
+					extra={**query_log_meta(user_query), "available_tools": [t.name for t in tools], "tool_count": len(tools),
 						   "has_history": bool(conversation_history), "has_summary": bool(conversation_summary),
 						   "business_id": business_id})
 		language_model_with_tools=self.language_model.bind_tools(tools)
@@ -130,19 +131,18 @@ class LLMToolSelector(ToolSelector):
 			tool_call_info: BaseMessage=await asyncio.wait_for(
 				language_model_with_tools.ainvoke(messages, config=merged_config), timeout=TOOL_SELECTION_TIMEOUT, )
 			tool_calls=getattr(tool_call_info, "tool_calls", []) or []
-			logger.info("Tool selection completed", extra={"query": user_query,
+			logger.info("Tool selection completed", extra={**query_log_meta(user_query),
 														   "selected_tools": [tc.get("name") for tc in
 																			  tool_calls] if tool_calls else [],
 														   "tool_call_count": len(tool_calls),
-														   "response_content": str(tool_call_info.content)[
-																			   :200] if tool_call_info else None})
+														   **text_log_meta("response_content", getattr(tool_call_info, "content", ""))})
 			return {"selection_message": tool_call_info, "tool_calls": tool_calls}
 		except asyncio.TimeoutError:
 			logger.error(f"Tool selection timed out after {TOOL_SELECTION_TIMEOUT}s",
-						 extra={"query": user_query, "business_id": business_id})
+						 extra={**query_log_meta(user_query), "business_id": business_id})
 			return {"selection_message": None, "tool_calls": [],
 					"debug_error": f"Tool selection timed out after {TOOL_SELECTION_TIMEOUT}s"}
 		except Exception as error:
 			logger.error(f"Tool selection failed: {error}",
-						 extra={"query": user_query, "error_type": type(error).__name__})
+						 extra={**query_log_meta(user_query), "error_type": type(error).__name__})
 			return {"selection_message": None, "tool_calls": [], "debug_error": f"{type(error).__name__}: {error}"}

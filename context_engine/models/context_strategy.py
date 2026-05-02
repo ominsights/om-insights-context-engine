@@ -86,6 +86,7 @@ class ContextStrategyActual(BaseModel):
 	tools_skipped: bool=False
 	tool_calls_count: int=0
 	tool_result_count: int=0
+	idempotency_key_present: bool=False
 	artifact_count: int=0
 	artifact_types: List[str]=Field(default_factory=list)
 	artifact_admission_count: int=0
