@@ -111,3 +111,21 @@ def test_prepare_tool_calls_caps_before_injecting_document_and_project_filters()
 	assert prepared[0]["name"] == "document_search"
 	assert prepared[0]["args"]["document_id"] == "doc-123"
 	assert prepared[0]["args"]["project_id"] == "project-456"
+
+
+def test_auto_materialization_base_args_uses_active_document_focus():
+	client=_client_for_preparation_tests()
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="summarize payment impact", filters={}),
+		memory={
+			"active_focus": {
+				"focus_type": "document",
+				"document_filename": "02_Vendor_Services_Agreement_and_Change_Orders.docx",
+			}
+		},
+	)
+
+	args=client._auto_materialization_base_args(mcp_context, [])
+
+	assert args["query"] == "summarize payment impact"
+	assert args["document_id"] == "02_Vendor_Services_Agreement_and_Change_Orders.docx"

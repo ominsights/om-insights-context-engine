@@ -510,6 +510,42 @@ class MCPClient(ToolExecutorProtocol):
 				tc["args"]={}
 			tc["args"].update(request_filters)
 
+	@staticmethod
+	def _tool_latency_warnings(tool_result_messages: list) -> list[dict]:
+		warnings=[]
+		for message in tool_result_messages or []:
+			payload=MCPClient._parse_tool_result_payload(getattr(message, "content", None))
+			if not isinstance(payload, dict):
+				continue
+			latency_ms=payload.get("latency_ms")
+			try:
+				latency_ms=int(latency_ms)
+			except (TypeError, ValueError):
+				continue
+			if latency_ms < 8000:
+				continue
+			tool_name=getattr(message, "name", None) or payload.get("tool") or "tool"
+			severity="degraded" if latency_ms >= 25000 else "warning"
+			warnings.append({
+				"code": "TOOL_EXECUTION_SLOW",
+				"message": f"{tool_name} took {latency_ms / 1000:.1f}s to complete",
+				"stage": "tool_execution",
+				"severity": severity,
+			})
+		return warnings
+
+	@staticmethod
+	def _parse_tool_result_payload(content) -> Optional[dict]:
+		if isinstance(content, dict):
+			return content
+		if not isinstance(content, str):
+			return None
+		try:
+			parsed=json.loads(content)
+		except (TypeError, json.JSONDecodeError):
+			return None
+		return parsed if isinstance(parsed, dict) else None
+
 	async def _execute_selected_tools(self, *, tool_calls: list[dict], tools: list, mcp_context,
 									  business_id: str, deadline: float) -> tuple[list, list[dict], list[dict]]:
 		execution_timeout=self._bounded_timeout(deadline, self.tool_execution_timeout_seconds, min_required=1.0)
@@ -520,7 +556,8 @@ class MCPClient(ToolExecutorProtocol):
 		tool_result_messages, artifact_warnings, executed_tool_calls=await self._execute_with_artifact_board(
 			tool_calls=tool_calls, tools=tools, mcp_context=mcp_context,
 			business_id=business_id, deadline=deadline, timeout_override=execution_timeout)
-		return tool_result_messages, executed_tool_calls, artifact_warnings
+		latency_warnings=self._tool_latency_warnings(tool_result_messages)
+		return tool_result_messages, executed_tool_calls, [*artifact_warnings, *latency_warnings]
 
 	async def _maybe_recover_retrieval(self, *, query: str, tool_result_messages: list, tool_calls: list[dict],
 									   tools: list, mcp_context, business_id: str, request_filters: dict,
@@ -944,6 +981,11 @@ class MCPClient(ToolExecutorProtocol):
 			for key, value in request_filters.items():
 				if key and value is not None:
 					base_args.setdefault(key, value)
+		active_focus=(getattr(mcp_context, "memory", {}) or {}).get("active_focus")
+		if isinstance(active_focus, dict) and active_focus.get("focus_type") == "document":
+			focused_document=active_focus.get("document_id") or active_focus.get("document_filename")
+			if focused_document:
+				base_args.setdefault("document_id", focused_document)
 		return base_args
 
 	def _find_provider_tool(

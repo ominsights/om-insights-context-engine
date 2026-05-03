@@ -384,14 +384,16 @@ class ContextEngineService:
 		kb_stage_metadata=stage_metadata.get("kb_refinement", {}) or {}
 		pass2_usage=kb_stage_metadata.get("pass2_token_usage")
 		trace_id=getattr(getattr(tracker, "context", None), "trace_id", None)
+		tools_used=extract_tools_used(tool_results, preferred_tools=preferred_tools)
+		sources=extract_source_refs(tool_results)
 		return CEResponseData(
 			request_id=getattr(request, "request_id", None),
 			trace_id=trace_id,
 			response=response_text,
 			response_mode=response_mode or "auto",
 			structured_data=build_structured_data(response_text, response_mode),
-			tools_used=extract_tools_used(tool_results, preferred_tools=preferred_tools),
-			sources=extract_source_refs(tool_results),
+			tools_used=tools_used,
+			sources=sources,
 			token_usage=TokenUsageSummary.from_usage(
 				combined_usage=combined_token_usage,
 				pass2_usage=pass2_usage,
