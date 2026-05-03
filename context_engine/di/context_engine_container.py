@@ -61,6 +61,7 @@ from context_engine.memory.persistence_coordinator import PersistenceCoordinator
 from context_engine.phases.kb_refinement import KBRefinementPhase
 from context_engine.phases.kb_refinement.style_extractor import StyleExtractor
 from context_engine.phases.llm import DefaultLLMPhase
+from context_engine.phases.llm.model_selector import DefaultModelSelector
 from context_engine.phases.post_llm import DefaultPostLLMPhase
 # Phases
 from context_engine.phases.pre_llm import DefaultPreLLMPhase
@@ -133,6 +134,30 @@ def provide_context_needs_detector(config):
 	return DeterministicContextNeedsDetector(
 		cross_session_enabled=cross_session_enabled,
 		kb_candidate_detection_enabled=kb_candidate_detection_enabled,
+	)
+
+
+def provide_model_selector(config, default_model, fast_model, strong_model):
+	"""Create request policy based synthesis model selector."""
+	default_timeout=float(_get_config_value(config, "llm.timeout_seconds", 45) or 45)
+	tier_timeouts={
+		"fast": float(_get_config_value(config, "llm.tier_timeouts.fast", default_timeout) or default_timeout),
+		"standard": float(_get_config_value(config, "llm.tier_timeouts.standard", default_timeout) or default_timeout),
+		"strong": float(_get_config_value(config, "llm.tier_timeouts.strong", default_timeout) or default_timeout),
+	}
+	model_labels={
+		"fast": str(_get_config_value(config, "llm.roles.fast.model", "fast") or "fast"),
+		"standard": str(_get_config_value(config, "llm.model", "standard") or "standard"),
+		"strong": str(_get_config_value(config, "llm.roles.strong.model",
+			_get_config_value(config, "llm.model", "strong")) or "strong"),
+	}
+	return DefaultModelSelector(
+		default_model=default_model,
+		fast_model=fast_model,
+		strong_model=strong_model,
+		default_timeout_seconds=default_timeout,
+		tier_timeouts=tier_timeouts,
+		model_labels=model_labels,
 	)
 
 
@@ -309,9 +334,13 @@ class ContextEngineContainer(CoreInfraContainer):
 									  context_plan_refiner=context_plan_refiner,
 									  context_needs_detector=context_needs_detector,
 									  active_focus_resolver=active_focus_resolver, )
-	
+	model_selector=providers.Singleton(provide_model_selector, config=CoreInfraContainer.config,
+									   default_model=CoreInfraContainer.llm,
+									   fast_model=CoreInfraContainer.fast_llm,
+									   strong_model=CoreInfraContainer.strong_llm, )
 	llm_phase=providers.Singleton(DefaultLLMPhase, llm_model=CoreInfraContainer.llm,
-								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds, )
+								  timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds,
+								  model_selector=model_selector, )
 	
 	kb_refinement_phase=providers.Singleton(
 		KBRefinementPhase,
@@ -326,13 +355,16 @@ class ContextEngineContainer(CoreInfraContainer):
 	)
 	
 	style_extractor=providers.Singleton(StyleExtractor, llm_model=CoreInfraContainer.llm, )
+	post_turn_hooks=providers.List()
 	
 	post_llm_phase=providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
 									   timeout_seconds=CoreInfraContainer.config.post_llm.timeout_seconds,
 									   turn_signal_tracker=kb_context_loader,
 									   max_inflight_tasks=CoreInfraContainer.config.post_llm.max_inflight_tasks,
 									   turn_signal_timeout_seconds=CoreInfraContainer.config.post_llm.turn_signal_timeout_seconds,
-									   dispatch_mode=CoreInfraContainer.config.post_llm.dispatch_mode, )
+									   dispatch_mode=CoreInfraContainer.config.post_llm.dispatch_mode,
+									   post_turn_hooks=post_turn_hooks,
+									   post_turn_hook_timeout_seconds=CoreInfraContainer.config.post_llm.post_turn_hook_timeout_seconds, )
 	
 	# ═══════════════════════════════════════════════════════════════════════════
 	# SERVICE
@@ -341,8 +373,12 @@ class ContextEngineContainer(CoreInfraContainer):
 	context_engine_service=providers.Singleton(ContextEngineService, pre_llm_phase=pre_llm_phase, llm_phase=llm_phase,
 											   post_llm_phase=post_llm_phase,
 											   telemetry=CoreInfraContainer.telemetry_coordinator,
-											   kb_refinement_phase=kb_refinement_phase, )
+											   kb_refinement_phase=kb_refinement_phase,
+											   session_memory_store=CoreInfraContainer.session_memory_store,
+											   summarization_language_model=CoreInfraContainer.summarization_llm, )
 	
 	cache_interceptor=providers.Singleton(CacheInterceptor, service=context_engine_service, tiered_cache=tiered_cache,
 										  enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
-										  session_memory_store=CoreInfraContainer.session_memory_store, )
+										  session_memory_store=CoreInfraContainer.session_memory_store,
+										  post_turn_hooks=post_turn_hooks,
+										  post_turn_hook_timeout_seconds=CoreInfraContainer.config.post_llm.post_turn_hook_timeout_seconds, )

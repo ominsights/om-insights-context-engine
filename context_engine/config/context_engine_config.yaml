@@ -17,6 +17,10 @@ llm:
   # 45s covers worst-case document-heavy queries without premature timeouts.
   # The BS proxy timeout (55s) and Lambda ceiling (60s) sit above this.
   timeout_seconds: 45
+  tier_timeouts:
+    fast: 25
+    standard: 45
+    strong: 60
   # OpenAI API key (required for openai provider)
   api_key: ""
   # LLM Provider: "openai" (default for dev) or "bedrock" (for prod)
@@ -35,6 +39,12 @@ llm:
       provider: "openai"
       model: "gpt-4o"
       temperature: 0.0
+    strong:
+      # Optional premium synthesis tier. Defaults to the same provider/model as
+      # primary synthesis until STRONG_LLM_MODEL / STRONG_LLM_PROVIDER override it.
+      provider: "openai"
+      model: "gpt-4.1"
+      temperature: 0.1
     refinement:
       # Pass 2 formatting/refinement should be cheaper and faster than Pass 1.
       # It is a constrained transformation pass, not the primary reasoning pass.
@@ -144,6 +154,7 @@ post_llm:
   timeout_seconds: 50
   max_inflight_tasks: 24
   turn_signal_timeout_seconds: 8.0
+  post_turn_hook_timeout_seconds: 5.0
   persistence:
     max_workers: 8
     session_timeout_seconds: 40

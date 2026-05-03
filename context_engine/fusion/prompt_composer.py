@@ -24,7 +24,9 @@ from typing import Dict, Any, Optional
 
 import yaml
 
+from context_engine.fusion.kb_resolution_mapper import build_ambient_prompt_block, map_raw_kb_to_resolved_context
 from shared_layer.logging import StructuredLogger
+from shared_layer.model.kb_contracts import ResolvedKBContext
 
 logger=StructuredLogger.get_logger("context-engine.prompt-composer")
 
@@ -91,10 +93,6 @@ class PromptComposer:
 		# Layer 4.5 — Knowledge Base Context (Ambient Policies Only)
 		kb_ctx=""
 		if kb_entries_block:
-			from context_engine.fusion.kb_resolution_mapper import build_ambient_prompt_block, \
-				map_raw_kb_to_resolved_context
-			from shared_layer.model.kb_contracts import ResolvedKBContext
-			
 			# Handle the typed ResolvedKBContext (primary path)
 			if isinstance(kb_entries_block, ResolvedKBContext):
 				ambient_text=build_ambient_prompt_block(kb_entries_block)

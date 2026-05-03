@@ -9,7 +9,7 @@ Runs in background after response is returned to user.
 import asyncio
 from typing import Any, Dict, List, Literal, Optional, Set
 
-from context_engine.core.interfaces import PersistenceCoordinatorProtocol, TurnSignalTrackerProtocol
+from context_engine.core.interfaces import PersistenceCoordinatorProtocol, PostTurnHookProtocol, TurnSignalTrackerProtocol
 from context_engine.core.phases import PostLLMPhaseProtocol
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 from context_engine.models.request import Request
@@ -26,7 +26,9 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 	
 	def __init__(self, persistence_coordinator: PersistenceCoordinatorProtocol, timeout_seconds: int = 30,
 				 turn_signal_tracker: TurnSignalTrackerProtocol = None, max_inflight_tasks: int = 24,
-				 turn_signal_timeout_seconds: float = 5.0, dispatch_mode: str = "inprocess"):
+				 turn_signal_timeout_seconds: float = 5.0, dispatch_mode: str = "inprocess",
+				 post_turn_hooks: Optional[List[PostTurnHookProtocol]] = None,
+				 post_turn_hook_timeout_seconds: float = 5.0):
 		"""
 		Initialize post-LLM phase.
 		
@@ -41,6 +43,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		self.max_inflight_tasks=max(1, max_inflight_tasks)
 		self.turn_signal_timeout_seconds=turn_signal_timeout_seconds
 		self.dispatch_mode=(dispatch_mode or "inprocess").strip().lower()
+		self.post_turn_hooks=list(post_turn_hooks or [])
+		self.post_turn_hook_timeout_seconds=max(0.1, float(post_turn_hook_timeout_seconds or 5.0))
 		self._inflight_tasks: Set[asyncio.Task]=set()
 	
 	async def execute(self, request: Request, llm_result: LLMResult, pre_llm_result: PreLLMResult,
@@ -58,7 +62,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		"""
 		tracker.start_stage("persistence_scheduled")
 
-		if not request.session_id:
+		has_hooks=bool(self.post_turn_hooks)
+		if not request.session_id and not has_hooks:
 			logger.info(
 				"Skipping session-bound post-LLM persistence because request has no session_id",
 				event="persistence_skipped_no_session",
@@ -69,8 +74,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			tracker.end_stage("persistence_scheduled", metadata={"async": False, "skipped": "no_session_id"})
 			return
 		
-		mode: Literal["full", "essential"]="full"
-		if len(self._inflight_tasks) >= self.max_inflight_tasks:
+		mode: Literal["full", "essential", "hooks_only"]="full" if request.session_id else "hooks_only"
+		if request.session_id and len(self._inflight_tasks) >= self.max_inflight_tasks:
 			mode="essential"
 			logger.warning(
 				f"Post-LLM backpressure triggered for session {request.session_id}; scheduling essential-only persistence",
@@ -90,6 +95,13 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				business_id=request.business_id,
 				session_id=request.session_id,
 			)
+
+		hook_payload=self._build_post_turn_hook_payload(
+			request=request,
+			llm_result=llm_result,
+			pre_llm_result=pre_llm_result,
+			tracker=tracker,
+		) if has_hooks else None
 		
 		# Dispatch boundary is intentionally isolated here so a future queue-backed
 		# implementation (for example SQS + DLQ) can replace only this section.
@@ -100,6 +112,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				pre_llm_result=pre_llm_result,
 				tracker=tracker,
 				mode=mode,
+				hook_payload=hook_payload,
 			),
 			name=f"post-llm:{request.request_id}",
 		)
@@ -110,7 +123,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		
 	async def _persist_turn_background(self, request: Request, llm_result: LLMResult,
 									   pre_llm_result: PreLLMResult, tracker: Any,
-									   mode: Literal["full", "essential"]="full") -> None:
+									   mode: Literal["full", "essential", "hooks_only"]="full",
+									   hook_payload: Optional[Dict[str, Any]] = None) -> None:
 		"""
 		Background task for persisting turn data.
 		
@@ -120,22 +134,36 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		work itself runs on the dedicated persistence executor.
 		"""
 		try:
-			persistence_result=await asyncio.wait_for(
-				self.persistence_coordinator.persist_turn_async(business_id=request.business_id,
-																session_id=request.session_id, user_id=request.user_id,
-																user_query=request.query,
-																ai_response=llm_result.response_text,
-																langchain_memory=pre_llm_result.langchain_memory,
-																mcp_context=pre_llm_result.mcp_context,
-																session_context=pre_llm_result.session_context,
-																mode=mode),
-				timeout=self.timeout_seconds)
-			final_status=self._compute_persistence_status(mode=mode, persistence_result=persistence_result)
-			signals_tracked, signal_error = await self._track_turn_signals(
+			persistence_result={}
+			final_status="skipped"
+			signals_tracked=False
+			signal_error=None
+			if request.session_id and mode!="hooks_only":
+				persistence_result=await asyncio.wait_for(
+					self.persistence_coordinator.persist_turn_async(business_id=request.business_id,
+																	session_id=request.session_id, user_id=request.user_id,
+																	user_query=request.query,
+																	ai_response=llm_result.response_text,
+																	langchain_memory=pre_llm_result.langchain_memory,
+																	mcp_context=pre_llm_result.mcp_context,
+																	session_context=pre_llm_result.session_context,
+																	mode=mode),
+					timeout=self.timeout_seconds)
+				final_status=self._compute_persistence_status(mode=mode, persistence_result=persistence_result)
+				signals_tracked, signal_error = await self._track_turn_signals(
+					request=request,
+					llm_result=llm_result,
+					pre_llm_result=pre_llm_result,
+					tracker=tracker,
+					persistence_result=persistence_result,
+					persistence_status=final_status,
+					mode=mode,
+				)
+
+			hook_summary=await self._track_post_turn_hooks(
 				request=request,
-				llm_result=llm_result,
-				pre_llm_result=pre_llm_result,
 				tracker=tracker,
+				hook_payload=hook_payload,
 				persistence_result=persistence_result,
 				persistence_status=final_status,
 				mode=mode,
@@ -148,6 +176,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				status=final_status,
 				turn_signals_tracked=signals_tracked,
 				turn_signal_error=signal_error,
+				hook_summary=hook_summary,
 			)
 		
 		except asyncio.TimeoutError:
@@ -162,6 +191,14 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				persistence_result={},
 				persistence_status="failed",
 				mode=mode,
+			) if request.session_id else (False, None)
+			hook_summary=await self._track_post_turn_hooks(
+				request=request,
+				tracker=tracker,
+				hook_payload=hook_payload,
+				persistence_result={},
+				persistence_status="failed",
+				mode=mode,
 			)
 			self._emit_persistence_outcome(
 				request=request,
@@ -172,6 +209,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				mongo_written=False,
 				turn_signals_tracked=signals_tracked,
 				turn_signal_error=signal_error,
+				hook_summary=hook_summary,
 			)
 		except Exception as e:
 			# Log but don't raise - user already got their response
@@ -186,6 +224,14 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				persistence_result={},
 				persistence_status="failed",
 				mode=mode,
+			) if request.session_id else (False, None)
+			hook_summary=await self._track_post_turn_hooks(
+				request=request,
+				tracker=tracker,
+				hook_payload=hook_payload,
+				persistence_result={},
+				persistence_status="failed",
+				mode=mode,
 			)
 			self._emit_persistence_outcome(
 				request=request,
@@ -196,13 +242,15 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				mongo_written=False,
 				turn_signals_tracked=signals_tracked,
 				turn_signal_error=signal_error,
+				hook_summary=hook_summary,
 			)
 
 	def _emit_persistence_outcome(self, *, request: Request, mode: str, persistence_result: dict | None = None,
 								  turn_signals_tracked: bool = False, turn_signal_error: str | None = None,
 								  status: str | None = None, error: str | None = None,
 								  session_persisted: bool | None = None,
-								  mongo_written: bool | None = None) -> None:
+								  mongo_written: bool | None = None,
+								  hook_summary: Optional[Dict[str, Any]] = None) -> None:
 		result=persistence_result or {}
 		result_errors=list(result.get("errors", []))
 		if turn_signal_error:
@@ -225,6 +273,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			degraded_mode=result.get("degraded_mode", mode=="essential"),
 			mongo_written=result.get("summary_persisted", mongo_written),
 			turn_signals_tracked=turn_signals_tracked,
+			post_turn_hooks_succeeded=(hook_summary or {}).get("succeeded"),
+			post_turn_hooks_failed=(hook_summary or {}).get("failed"),
 			error=error,
 			errors=result_errors or None,
 			skipped_steps=result.get("skipped_steps") or None,
@@ -324,6 +374,85 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			"persistence_status": persistence_status,
 			"persistence_mode": mode,
 		}
+
+	def _build_post_turn_hook_payload(self, *, request: Request, llm_result: LLMResult,
+									  pre_llm_result: PreLLMResult, tracker: Any) -> Dict[str, Any]:
+		"""Snapshot immutable hook payload data before scheduling background work."""
+		stage_metadata=dict(getattr(getattr(tracker, "context", None), "stage_metadata", {}) or {})
+		trace_id=getattr(getattr(tracker, "context", None), "trace_id", None)
+		context_strategy=getattr(pre_llm_result.mcp_context, "context_strategy", None)
+		response_mode=getattr(pre_llm_result.mcp_context, "response_mode", None) or request.response_mode or "auto"
+		return {
+			"event_name": "turn_completed",
+			"request_id": request.request_id,
+			"trace_id": trace_id,
+			"business_id": request.business_id,
+			"session_id": request.session_id,
+			"conversation_id": request.conversation_id,
+			"user_id": request.user_id,
+			"query": request.query,
+			"response_text": llm_result.response_text,
+			"response_mode": response_mode,
+			"filters": dict(request.filters or {}),
+			"active_tools": list(request.active_tools or []),
+			"token_usage": dict(llm_result.token_usage or {}),
+			"context_strategy": (
+				context_strategy.to_response_dict() if hasattr(context_strategy, "to_response_dict")
+				else context_strategy.model_dump() if hasattr(context_strategy, "model_dump")
+				else {}
+			),
+			"tool_stage": dict(getattr(pre_llm_result.mcp_context, "_tool_stage_summary", {}) or {}),
+			"stage_metadata": stage_metadata,
+		}
+
+	async def _track_post_turn_hooks(self, *, request: Request, tracker: Any,
+									 hook_payload: Optional[Dict[str, Any]],
+									 persistence_result: Dict[str, Any],
+									 persistence_status: str, mode: str) -> Dict[str, Any]:
+		if not self.post_turn_hooks or not hook_payload:
+			return {"succeeded": 0, "failed": 0}
+
+		payload=dict(hook_payload)
+		payload["persistence_status"]=persistence_status
+		payload["persistence_mode"]=mode
+		payload["persistence_result"]={
+			"session_persisted": bool((persistence_result or {}).get("session_persisted", False)),
+			"summary_updated": bool((persistence_result or {}).get("summary_updated", False)),
+			"summary_persisted": bool((persistence_result or {}).get("summary_persisted", False)),
+			"degraded_mode": bool((persistence_result or {}).get("degraded_mode", mode=="essential")),
+			"errors": list((persistence_result or {}).get("errors", []) or []),
+		}
+
+		tracker.start_stage("post_turn_hooks")
+		results=await asyncio.gather(
+			*[self._run_post_turn_hook(hook=hook, payload=payload, request=request) for hook in self.post_turn_hooks],
+			return_exceptions=True,
+		)
+		succeeded=sum(1 for ok in results if ok is True)
+		failed=len(results) - succeeded
+		tracker.end_stage("post_turn_hooks", metadata={"succeeded": succeeded, "failed": failed})
+		return {"succeeded": succeeded, "failed": failed}
+
+	async def _run_post_turn_hook(self, *, hook: PostTurnHookProtocol, payload: Dict[str, Any],
+								  request: Request) -> bool:
+		hook_name=hook.__class__.__name__
+		try:
+			await asyncio.wait_for(
+				hook.handle(event_name=payload.get("event_name", "turn_completed"), payload=dict(payload)),
+				timeout=self.post_turn_hook_timeout_seconds,
+			)
+			return True
+		except Exception as e:
+			logger.warning(
+				f"Post-turn hook failed: {hook_name}: {e}",
+				event="post_turn_hook_failed",
+				hook=hook_name,
+				business_id=request.business_id,
+				session_id=request.session_id,
+				request_id=request.request_id,
+				error_type=type(e).__name__,
+			)
+			return False
 
 	@staticmethod
 	def _build_token_usage(*, combined_usage: Optional[Dict[str, int]],

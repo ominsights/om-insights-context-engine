@@ -23,10 +23,11 @@ Design principles:
 
 import asyncio
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.dedup.tiered_cache import TieredCache
+from context_engine.core.interfaces import PostTurnHookProtocol
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.mcp_response import (
 	CacheMetadata,
@@ -68,11 +69,15 @@ class CacheInterceptor:
 		tiered_cache: Optional[TieredCache] = None,
 		enabled: bool = True,
 		session_memory_store: Optional[Any] = None,
+		post_turn_hooks: Optional[List[PostTurnHookProtocol]] = None,
+		post_turn_hook_timeout_seconds: float = 5.0,
 	):
 		self.service = service
 		self.cache = tiered_cache
 		self.enabled = enabled and tiered_cache is not None
 		self._session_store = session_memory_store
+		self.post_turn_hooks=list(post_turn_hooks or [])
+		self.post_turn_hook_timeout_seconds=max(0.1, float(post_turn_hook_timeout_seconds or 5.0))
 
 		if not self.enabled:
 			logger.info("Cache DISABLED — passthrough mode (zero overhead)")
@@ -139,7 +144,7 @@ class CacheInterceptor:
 					)
 					
 					if tier == "exact":
-						return InternalResponseBundle(
+						bundle=InternalResponseBundle(
 							public=CEResponseData(
 								request_id=getattr(request, "request_id", None),
 								trace_id=trace_id,
@@ -152,7 +157,11 @@ class CacheInterceptor:
 								tools_used=extract_tools_used(cached.get("tool_results", [])),
 								sources=extract_source_refs(cached.get("tool_results", [])),
 								token_usage=TokenUsageSummary(),
-								context_strategy=self._cache_context_strategy(cache_tier=tier, cache_hit=True),
+								context_strategy=self._cache_context_strategy(
+									cache_tier=tier,
+									cache_hit=True,
+									base=cached.get("context_strategy"),
+								),
 								execution_warnings=[],
 								debug_logs=["Exact cache hit - full pipeline skipped"] if request.debug else [],
 								cache=CacheMetadata(
@@ -164,6 +173,14 @@ class CacheInterceptor:
 							),
 							tool_messages=[],
 						)
+						self._schedule_cache_hit_hooks(
+							request=request,
+							trace_id=trace_id,
+							tier=tier,
+							cached=cached,
+							response=bundle.public,
+						)
+						return bundle
 					elif tier == "semantic":
 						# Pass through to service with payload attached so it bypasses Phase 1
 						if getattr(request, "metadata", None) is None:
@@ -251,8 +268,9 @@ class CacheInterceptor:
 		return result
 
 	@staticmethod
-	def _cache_context_strategy(*, cache_tier: str, cache_hit: bool) -> Dict[str, Any]:
-		trace=ContextStrategyTrace()
+	def _cache_context_strategy(*, cache_tier: str, cache_hit: bool,
+								base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+		trace=ContextStrategyTrace(**base) if isinstance(base, dict) else ContextStrategyTrace()
 		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
 		return trace.to_response_dict()
 
@@ -268,6 +286,81 @@ class CacheInterceptor:
 		if cache_hit:
 			trace.mark_actual(tools_skipped=True)
 		result.context_strategy=trace.to_response_dict()
+
+	def _schedule_cache_hit_hooks(self, *, request: Request, trace_id: str, tier: str,
+								  cached: Dict[str, Any], response: CEResponseData) -> None:
+		"""Dispatch lightweight hook events for cache hits that bypass the service."""
+		if not self.post_turn_hooks:
+			return
+		payload=self._build_cache_hit_hook_payload(
+			request=request,
+			trace_id=trace_id,
+			tier=tier,
+			cached=cached,
+			response=response,
+		)
+		asyncio.create_task(
+			self._run_cache_hit_hooks(payload=payload),
+			name=f"cache-hit-hooks:{request.request_id}",
+		)
+
+	def _build_cache_hit_hook_payload(self, *, request: Request, trace_id: str, tier: str,
+									  cached: Dict[str, Any], response: CEResponseData) -> Dict[str, Any]:
+		tool_results=list(cached.get("tool_results", []) or [])
+		return {
+			"event_name": "cache_hit_served",
+			"request_id": request.request_id,
+			"trace_id": trace_id,
+			"business_id": request.business_id,
+			"session_id": request.session_id,
+			"conversation_id": request.conversation_id,
+			"user_id": request.user_id,
+			"query": request.query,
+			"response_text": response.response,
+			"response_mode": response.response_mode,
+			"cache_tier": tier,
+			"filters": dict(request.filters or {}),
+			"active_tools": list(request.active_tools or []),
+			"context_strategy": dict(response.context_strategy or {}),
+			"tool_results": tool_results,
+			"tool_result_count": len(tool_results),
+		}
+
+	async def _run_cache_hit_hooks(self, *, payload: Dict[str, Any]) -> None:
+		results=await asyncio.gather(
+			*[self._run_cache_hit_hook(hook=hook, payload=payload) for hook in self.post_turn_hooks],
+			return_exceptions=True,
+		)
+		succeeded=sum(1 for ok in results if ok is True)
+		logger.info(
+			"Cache-hit hook dispatch complete",
+			event="cache_hit_hooks_complete",
+			request_id=payload.get("request_id"),
+			business_id=payload.get("business_id"),
+			session_id=payload.get("session_id"),
+			succeeded=succeeded,
+			failed=len(results) - succeeded,
+		)
+
+	async def _run_cache_hit_hook(self, *, hook: PostTurnHookProtocol, payload: Dict[str, Any]) -> bool:
+		hook_name=hook.__class__.__name__
+		try:
+			await asyncio.wait_for(
+				hook.handle(event_name="cache_hit_served", payload=dict(payload)),
+				timeout=self.post_turn_hook_timeout_seconds,
+			)
+			return True
+		except Exception as e:
+			logger.warning(
+				f"Cache-hit hook failed: {hook_name}: {e}",
+				event="cache_hit_hook_failed",
+				hook=hook_name,
+				request_id=payload.get("request_id"),
+				business_id=payload.get("business_id"),
+				session_id=payload.get("session_id"),
+				error_type=type(e).__name__,
+			)
+			return False
 
 	async def _inject_recent_messages(self, request: Request) -> None:
 		"""

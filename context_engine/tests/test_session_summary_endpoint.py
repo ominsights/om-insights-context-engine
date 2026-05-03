@@ -1,0 +1,63 @@
+from types import SimpleNamespace
+
+import pytest
+
+from context_engine.api.routers import query
+
+
+class _SummaryStore:
+	def __init__(self):
+		self.calls=[]
+
+	def get_summaries(self, business_id, data_type, session_id=None):
+		self.calls.append((business_id, data_type, session_id))
+		if data_type is None:
+			return {
+				"session_id": session_id,
+				"session_summary": "legacy summary",
+				"turn_count": 4,
+				"last_updated": "2026-05-01T00:00:00Z",
+			}
+		return None
+
+
+@pytest.mark.asyncio
+async def test_session_summary_endpoint_reads_legacy_null_data_type(monkeypatch):
+	store=_SummaryStore()
+	container=SimpleNamespace(summary_store=lambda: store)
+	monkeypatch.setattr(query.ContainerManager, "get_container", lambda: container)
+
+	response=await query.get_session_summary("session-1", business_id="business-1")
+
+	assert response.success is True
+	assert response.data["has_summary"] is True
+	assert response.data["summary"] == "legacy summary"
+	assert response.data["turn_count"] == 4
+	assert store.calls == [("business-1", None, "session-1")]
+
+
+@pytest.mark.asyncio
+async def test_session_summary_endpoint_falls_back_to_general_data_type(monkeypatch):
+	class GeneralSummaryStore(_SummaryStore):
+		def get_summaries(self, business_id, data_type, session_id=None):
+			self.calls.append((business_id, data_type, session_id))
+			if data_type == "general":
+				return {
+					"session_id": session_id,
+					"session_summary": "general summary",
+					"turn_count": 5,
+				}
+			return None
+
+	store=GeneralSummaryStore()
+	container=SimpleNamespace(summary_store=lambda: store)
+	monkeypatch.setattr(query.ContainerManager, "get_container", lambda: container)
+
+	response=await query.get_session_summary("session-2", business_id="business-1")
+
+	assert response.success is True
+	assert response.data["summary"] == "general summary"
+	assert store.calls == [
+		("business-1", None, "session-2"),
+		("business-1", "general", "session-2"),
+	]

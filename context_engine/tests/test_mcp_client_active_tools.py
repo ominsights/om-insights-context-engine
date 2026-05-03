@@ -13,3 +13,101 @@ def test_available_tools_by_identifier_accepts_name_and_slug():
 
 	assert by_identifier["Risk Review Tool"] is tool
 	assert by_identifier["custom_biz_risk_review_tool"] is tool
+
+
+def _client_for_preparation_tests():
+	client=object.__new__(MCPClient)
+	client.retrieval_tool_categories=set()
+	client.retrieval_tool_fallbacks=[]
+	return client
+
+
+def test_select_explicit_tools_accepts_name_slug_and_reports_invalid_identifier():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="Risk Review Tool",
+		metadata={"mcp_tool": {"slug": "custom_biz_risk_review_tool"}},
+	)
+
+	selection_message, tool_calls, warnings=client._select_explicit_tools(
+		query="review this risk",
+		active_tools=["custom_biz_risk_review_tool", "Risk Review Tool", "missing_tool"],
+		tools=[tool],
+		business_id="biz-123",
+	)
+
+	assert selection_message is None
+	assert [call["name"] for call in tool_calls] == ["Risk Review Tool"]
+	assert tool_calls[0]["args"] == {"query": "review this risk"}
+	assert [warning["code"] for warning in warnings] == ["INVALID_ACTIVE_TOOLS"]
+
+
+def test_dedupe_identical_tool_calls_collapses_same_name_and_args():
+	client=_client_for_preparation_tests()
+	tool_calls=[
+		{"name": "document_search", "args": {"query": "lease"}, "id": "call-1"},
+		{"name": "document_search", "args": {"query": "lease"}, "id": "call-2"},
+		{"name": "document_search", "args": {"query": "termination"}, "id": "call-3"},
+	]
+
+	deduped=client._dedupe_identical_tool_calls(tool_calls, business_id="biz-123")
+
+	assert [call["id"] for call in deduped] == ["call-1", "call-3"]
+
+
+def test_collapse_duplicate_read_only_calls_preserves_first_call_for_auto_selection():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(name="document_search", metadata={"mcp_tool": {"side_effect": "read"}})
+	tool_calls=[
+		{"name": "document_search", "args": {"query": "lease"}, "id": "call-1"},
+		{"name": "document_search", "args": {"query": "termination"}, "id": "call-2"},
+	]
+
+	collapsed=client._collapse_duplicate_read_only_calls(
+		tool_calls,
+		tool_by_name={"document_search": tool},
+		active_tools=None,
+		business_id="biz-123",
+	)
+
+	assert [call["id"] for call in collapsed] == ["call-1"]
+
+
+def test_prepare_tool_calls_caps_before_injecting_document_and_project_filters():
+	client=_client_for_preparation_tests()
+	tools=[
+		SimpleNamespace(
+			name="document_search",
+			metadata={"mcp_tool": {"category": "search", "side_effect": "read", "input_schema": {"properties": {}}}},
+		),
+		SimpleNamespace(
+			name="risk_review",
+			metadata={"mcp_tool": {"category": "analysis", "side_effect": "read", "input_schema": {"properties": {}}}},
+		),
+	]
+	tool_by_name={tool.name: tool for tool in tools}
+	tool_calls=[
+		{"name": "document_search", "args": {"query": "lease"}, "id": "call-1"},
+		{"name": "risk_review", "args": {"query": "lease"}, "id": "call-2"},
+	]
+	policy=SimpleNamespace(max_tool_calls=1)
+	mcp_context=SimpleNamespace(context_strategy=None)
+
+	prepared, warnings=client._prepare_tool_calls(
+		query="lease",
+		tool_calls=tool_calls,
+		tools=tools,
+		tool_by_name=tool_by_name,
+		active_tools=None,
+		request_filters={"document_id": "doc-123", "project_id": "project-456"},
+		policy=policy,
+		context_strategy=None,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert len(prepared) == 1
+	assert prepared[0]["name"] == "document_search"
+	assert prepared[0]["args"]["document_id"] == "doc-123"
+	assert prepared[0]["args"]["project_id"] == "project-456"

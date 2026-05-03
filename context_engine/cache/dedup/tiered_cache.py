@@ -153,7 +153,13 @@ class TieredCache:
 			return
 		
 		# Write to Tier 1 (exact dedup)
-		cache_data={"response": response, "response_mode": response_mode, }
+		cache_data={
+			"response": response,
+			"response_mode": response_mode,
+			"tool_results": tool_results,
+			"context_strategy": context_strategy,
+			"request_signature": scope.response_signature.signature_hash,
+		}
 		await self.exact.set(request.query, scope, cache_data, ttl=ttl)
 		
 		# Write to Tier 2 (semantic) — only if feature flag is on and it's eligible
