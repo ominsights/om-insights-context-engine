@@ -222,8 +222,8 @@ def _extract_source_refs_from_payload(payload: Any, tool_name: str) -> List[Sour
 		for entry in payload:
 			refs.extend(_extract_source_refs_from_payload(entry, tool_name))
 		return refs
-	if isinstance(payload, str) and payload.strip():
-		return [SourceRef(kind="tool_result", label=payload.strip()[:120], tool=tool_name)]
+	if isinstance(payload, str):
+		return []
 	return []
 
 

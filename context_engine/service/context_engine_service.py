@@ -386,6 +386,23 @@ class ContextEngineService:
 		trace_id=getattr(getattr(tracker, "context", None), "trace_id", None)
 		tools_used=extract_tools_used(tool_results, preferred_tools=preferred_tools)
 		sources=extract_source_refs(tool_results)
+		filters=getattr(request, "filters", None) or {}
+		document_scoped=bool(
+			getattr(request, "document_filenames", None)
+			or filters.get("document_id")
+		)
+		if document_scoped and tools_used and not sources:
+			logger.warning(
+				"Document-scoped response has no typed source refs",
+				component="ContextEngineService",
+				business_id=request.business_id,
+				session_id=getattr(request, "session_id", None),
+				request_id=getattr(request, "request_id", None),
+				trace_id=trace_id,
+				tool_count=len(tools_used),
+				tool_names=tools_used[:8],
+				source_count=0,
+			)
 		return CEResponseData(
 			request_id=getattr(request, "request_id", None),
 			trace_id=trace_id,
@@ -399,6 +416,10 @@ class ContextEngineService:
 				pass2_usage=pass2_usage,
 			),
 			context_strategy=context_strategy or ContextStrategyTrace().to_response_dict(),
-			execution_warnings=[w.model_dump() for w in getattr(tracker, "warnings", [])],
+			execution_warnings=[
+				w.model_dump()
+				for w in getattr(tracker, "warnings", [])
+				if getattr(w, "severity", "warning") != "info"
+			],
 			debug_logs=list(debug_logs or []),
 		)

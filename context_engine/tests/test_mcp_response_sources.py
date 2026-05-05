@@ -54,3 +54,15 @@ def test_extract_source_refs_does_not_infer_sources_from_plain_answer_text():
 	])
 
 	assert sources == []
+
+
+def test_extract_source_refs_does_not_treat_bare_tool_text_as_source():
+	message=ToolMessage(
+		name="document_search",
+		tool_call_id="call-3",
+		content="The answer refers to Lease Packet.docx page 2.",
+	)
+
+	sources=extract_source_refs([message])
+
+	assert sources == []

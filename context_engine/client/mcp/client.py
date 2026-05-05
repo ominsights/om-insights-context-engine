@@ -314,6 +314,11 @@ class MCPClient(ToolExecutorProtocol):
 				self._stage_warning("CAPABILITY_HELP_NO_TOOLS",
 					"Skipped tool selection for a generic capability-help query", "tool_selection", "info")
 			]
+		query_type=getattr(context_strategy, "query_type", None) if context_strategy else None
+		if not active_tools and query_type == "conversational":
+			logger.info("Skipping tool selection for conversational query",
+						extra={"business_id": business_id, **query_log_meta(query)})
+			return None, [], False, []
 
 		if active_tools:
 			selection_message, tool_calls, warnings=self._select_explicit_tools(
@@ -563,7 +568,13 @@ class MCPClient(ToolExecutorProtocol):
 									   tools: list, mcp_context, business_id: str, request_filters: dict,
 									   active_tools, generic_help_query: bool, deadline: float) -> tuple[list, list[dict], list[dict]]:
 		"""Attempt the bounded single-turn retrieval recovery path when selected tools returned no evidence."""
-		if not self._are_all_results_empty(tool_result_messages) or active_tools or generic_help_query:
+		query_type=getattr(getattr(mcp_context, "context_strategy", None), "query_type", None)
+		if (
+			not self._are_all_results_empty(tool_result_messages)
+			or active_tools
+			or generic_help_query
+			or query_type == "conversational"
+		):
 			return tool_result_messages, tool_calls, []
 
 		retrieval_tool_name=self._resolve_retrieval_tool_name(tools)

@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from context_engine.client.mcp.client import MCPClient
 
 
@@ -111,6 +113,28 @@ def test_prepare_tool_calls_caps_before_injecting_document_and_project_filters()
 	assert prepared[0]["name"] == "document_search"
 	assert prepared[0]["args"]["document_id"] == "doc-123"
 	assert prepared[0]["args"]["project_id"] == "project-456"
+
+
+@pytest.mark.asyncio
+async def test_select_tool_calls_skips_conversational_queries_without_llm_selection():
+	client=_client_for_preparation_tests()
+
+	selection_message, tool_calls, generic_help_query, warnings=await client._select_tool_calls(
+		query="Say hello in one short sentence.",
+		tools=[SimpleNamespace(name="document_search")],
+		mcp_context=SimpleNamespace(),
+		request=SimpleNamespace(),
+		business_id="biz-123",
+		domain="all",
+		active_tools=None,
+		deadline=999999999.0,
+		context_strategy=SimpleNamespace(query_type="conversational"),
+	)
+
+	assert selection_message is None
+	assert tool_calls == []
+	assert generic_help_query is False
+	assert warnings == []
 
 
 def test_auto_materialization_base_args_uses_active_document_focus():
