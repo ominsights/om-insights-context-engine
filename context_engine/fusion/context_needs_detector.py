@@ -103,7 +103,7 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 	)
 
 	_CONVERSATIONAL_PATTERNS: tuple[Pattern[str], ...]=(
-		re.compile(r"^\s*(hi|hello|hey|help|help me)\s*[!.?]*\s*$"),
+		re.compile(r"^\s*(hi|hello|hey|yo|help|help me)\s*[!.?]*\s*$"),
 		re.compile(r"^\s*(say|reply|respond)(\s+with)?\s+(hi|hello|hey)\b.*$"),
 		re.compile(r"^\s*(what can you do|how can you help|show me what you can do)\s*[!.?]*\s*$"),
 	)

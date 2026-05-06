@@ -86,7 +86,7 @@ class Request(BaseModel):
 		None,
 		description="Client-generated retry correlation key. Transport metadata only; never used as prompt content.",
 	)
-	query: constr(strip_whitespace=True, min_length=3)=Field(...,
+	query: constr(strip_whitespace=True, min_length=1)=Field(...,
 															 description="The user's natural language query or question")
 	region: Optional[constr(strip_whitespace=True, max_length=100)]=Field(None,
 																		  description="Optional geographic region filter")
