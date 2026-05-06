@@ -45,6 +45,26 @@ def test_context_needs_detector_supports_prior_work_language():
 	assert "explicit_cross_session_reference" in needs.reasons
 
 
+def test_context_needs_detector_marks_short_greeting_instruction_conversational():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Say hello in one short sentence."))
+
+	assert needs.query_type == "conversational"
+	assert needs.layout_hint == "minimal"
+	assert needs.should_refine_with_llm is False
+
+
+def test_context_needs_detector_marks_short_chat_greeting_conversational():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("yo"))
+
+	assert needs.query_type == "conversational"
+	assert needs.layout_hint == "minimal"
+	assert needs.should_refine_with_llm is False
+
+
 def test_context_needs_detector_marks_long_specific_follow_up():
 	detector=DeterministicContextNeedsDetector()
 

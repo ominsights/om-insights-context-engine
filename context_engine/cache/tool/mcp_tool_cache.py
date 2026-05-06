@@ -126,8 +126,27 @@ class MCPToolCache(BaseCache):
 
 	def _build_meta_key(self, tool_name: str, tool_args: Dict[str, Any], business_id: str) -> str:
 		"""Metadata hash key for semantic scope: embeddings + timestamps only."""
-		doc_id = tool_args.get("document_id", "all")
-		return f"{self.cache_prefix}:sem_meta:{business_id}:{tool_name}:scope_{doc_id}"
+		return f"{self.cache_prefix}:sem_meta:{business_id}:{tool_name}:{self._semantic_scope_suffix(tool_args)}"
+
+	def _semantic_scope_suffix(self, tool_args: Dict[str, Any]) -> str:
+		"""Scope semantic search-tool cache by retrieval-affecting filters."""
+		scope_payload={
+			"document_id": tool_args.get("document_id"),
+			"document_ids": self._normalized_scope_values(tool_args.get("document_ids")),
+			"project_id": tool_args.get("project_id"),
+		}
+		payload=json.dumps(scope_payload, sort_keys=True, default=str, separators=(",", ":"))
+		return f"scope_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+
+	@staticmethod
+	def _normalized_scope_values(value: Any) -> list[str]:
+		if value is None:
+			return []
+		if isinstance(value, (list, tuple, set)):
+			values=value
+		else:
+			values=[value]
+		return sorted({str(item).strip() for item in values if str(item).strip()})
 
 	@staticmethod
 	def _build_payload_key(entry_id: str) -> str:
@@ -320,7 +339,7 @@ class MCPToolCache(BaseCache):
 		biz = business_id or "_global_"
 		meta_key = self._build_meta_key(tool_name, tool_args, biz)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{biz}:{tool_name}:{self._query_hash(query_text)}"
+		fallback_key = f"sem:{biz}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return None
@@ -425,7 +444,7 @@ class MCPToolCache(BaseCache):
 		biz = business_id or "_global_"
 		meta_key = self._build_meta_key(tool_name, tool_args, biz)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{biz}:{tool_name}:{self._query_hash(query_text)}"
+		fallback_key = f"sem:{biz}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return False

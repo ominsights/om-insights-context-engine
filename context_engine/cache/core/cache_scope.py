@@ -16,8 +16,9 @@ Multi-tenant safety: business_id ensures no cross-business data leakage.
 Session scoping: prevents stale responses from a different conversation context.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from context_engine.cache.core.request_execution_signature import RequestExecutionSignature
 from context_engine.models.request import Request
 
 
@@ -34,6 +35,8 @@ class CacheScope:
 
 	business_id: str
 	session_id: str
+	response_signature: RequestExecutionSignature=field(default_factory=lambda:
+		RequestExecutionSignature.from_components({"response_mode": "auto"}))
 
 	@classmethod
 	def from_request(cls, request: Request) -> "CacheScope":
@@ -49,12 +52,13 @@ class CacheScope:
 		return cls(
 			business_id=request.business_id,
 			session_id=request.session_id or "anonymous",
+			response_signature=RequestExecutionSignature.for_response_cache(request),
 		)
 
 	@property
 	def scope_key(self) -> str:
 		"""Deterministic string for cache key construction."""
-		return f"{self.business_id}:{self.session_id}"
+		return f"{self.business_id}:{self.session_id}:{self.response_signature.key_suffix}"
 
 	@property
 	def tag_safe_scope_key(self) -> str:
@@ -64,4 +68,4 @@ class CacheScope:
 		Uses double-underscore delimiter to avoid collision with single
 		underscores in business IDs (e.g., kumar_law_firm).
 		"""
-		return f"{self.business_id}__{self.session_id}"
+		return f"{self.business_id}__{self.session_id}__{self.response_signature.key_suffix}"

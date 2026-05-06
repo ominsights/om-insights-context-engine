@@ -214,14 +214,16 @@ def _extract_source_refs_from_payload(payload: Any, tool_name: str) -> List[Sour
 			refs.extend(_extract_source_refs_from_sources(payload.get("citations"), tool_name))
 		if "raw_chunks" in payload:
 			refs.extend(_extract_source_refs_from_raw_chunks(payload.get("raw_chunks"), tool_name))
+		if "results" in payload:
+			refs.extend(_extract_source_refs_from_raw_chunks(payload.get("results"), tool_name))
 		return refs
 	if isinstance(payload, list):
 		refs: List[SourceRef]=[]
 		for entry in payload:
 			refs.extend(_extract_source_refs_from_payload(entry, tool_name))
 		return refs
-	if isinstance(payload, str) and payload.strip():
-		return [SourceRef(kind="tool_result", label=payload.strip()[:120], tool=tool_name)]
+	if isinstance(payload, str):
+		return []
 	return []
 
 

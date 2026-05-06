@@ -14,11 +14,12 @@ from types import SimpleNamespace
 from typing import Dict, Any, Optional, Sequence
 
 from langchain_classic.memory import ConversationSummaryBufferMemory
-from context_engine.core.interfaces import TelemetryProtocol
+from context_engine.core.interfaces import TelemetryProtocol, SessionMemoryStoreProtocol
 from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
 										KBRefinementPhaseProtocol, )
 from context_engine.exceptions.base import ContextEngineException
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.mcp_response import (
 	CEResponseData,
@@ -75,7 +76,9 @@ class ContextEngineService:
 	
 	def __init__(self, pre_llm_phase: PreLLMPhaseProtocol, llm_phase: LLMPhaseProtocol,
 				 post_llm_phase: PostLLMPhaseProtocol, telemetry: TelemetryProtocol,
-				 kb_refinement_phase: KBRefinementPhaseProtocol = None, ):
+				 kb_refinement_phase: KBRefinementPhaseProtocol = None,
+				 session_memory_store: SessionMemoryStoreProtocol = None,
+				 summarization_language_model: Any = None, ):
 		"""
 		Initialize the Context Engine Service.
 		
@@ -85,12 +88,16 @@ class ContextEngineService:
 			post_llm_phase: Phase for persistence (async)
 			telemetry: Telemetry coordinator for logging and metrics
 			kb_refinement_phase: Optional KB refinement phase (two-pass architecture)
+			session_memory_store: Store used only by session-cache post-LLM bookkeeping
+			summarization_language_model: LLM used by cache-hit memory objects
 		"""
 		self.pre_llm_phase=pre_llm_phase
 		self.llm_phase=llm_phase
 		self.post_llm_phase=post_llm_phase
 		self.telemetry=telemetry
 		self.kb_refinement_phase=kb_refinement_phase
+		self.session_memory_store=session_memory_store
+		self.summarization_language_model=summarization_language_model
 	
 	@log_operation(component="ContextEngineService")
 	async def process_request(self, request: Request, trace_id: str = None) -> InternalResponseBundle:
@@ -152,55 +159,62 @@ class ContextEngineService:
 					
 					tracker.end_stage("session_cache_prompt", metadata={"cached_chunks": len(cached_tools)})
 					
+					cache_strategy=self._cache_context_trace(
+						cache_tier="semantic",
+						cache_hit=True,
+						base=session_payload.get("context_strategy"),
+					)
+					cache_strategy.mark_actual(tools_skipped=True)
+					semantic_cache_context=SimpleNamespace(
+						policy=ExecutionPolicy.from_metadata(request.metadata or {}),
+						context_strategy=cache_strategy,
+						langchain_config=None,
+					)
+
 					# Go directly to LLM phase (skip Phase 1 entirely)
-					llm_result = await self.llm_phase.execute(messages, None, tracker)
+					llm_result = await self.llm_phase.execute(messages, semantic_cache_context, tracker)
 
 					# Session semantic-cache turns still deserve the normal post-LLM
 					# bookkeeping lane so analytics, turn_signals, and Mongo checkpoints
 					# remain truthful on the highest-reuse paths.
-					if request.session_id:
-						try:
-							from context_engine.di.container_manager import ContainerManager as _CM
-							container=_CM.get_container()
+					try:
+						cache_memory=None
+						if request.session_id and self.session_memory_store and self.summarization_language_model:
 							history_adapter=LCMessageHistoryAdapter(
-								store=container.session_memory_store(),
+								store=self.session_memory_store,
 								business_id=request.business_id,
 								session_id=request.session_id,
 								user_id=request.user_id,
 							)
 							cache_memory=ConversationSummaryBufferMemory(
-								llm=container.context_loader().language_model,
+								llm=self.summarization_language_model,
 								chat_memory=history_adapter,
 								return_messages=True,
 								max_token_limit=1600,
 							)
-							cache_strategy=self._cache_context_trace(
-								cache_tier="semantic",
-								cache_hit=True,
-								base=session_payload.get("context_strategy"),
-							)
-							cache_strategy.mark_actual(tools_skipped=True)
-							synthetic_mcp_context=SimpleNamespace(
-								request=request,
-								session_id=request.session_id,
-								conversation_id=request.conversation_id,
-								kb_context=None,
-								context_strategy=cache_strategy,
-								response_mode=session_payload.get("response_mode", "auto"),
-								_tool_stage_summary={},
-							)
-							synthetic_pre_llm=PreLLMResult(
-								final_messages=[],
-								mcp_context=synthetic_mcp_context,
-								langchain_memory=cache_memory,
-								session_context=None,
-								debug_logs=["Session cache hit - Phase 1 skipped"],
-							)
-							await self.post_llm_phase.execute(request, llm_result, synthetic_pre_llm, tracker)
-						except Exception as e:
-							logger.warning(f"Session-cache post-LLM dispatch failed (non-fatal): {e}")
-					else:
-						logger.info("Session-cache hit without session_id; skipping session-bound post-LLM persistence")
+						elif request.session_id:
+							logger.warning("Session-cache post-LLM memory dependencies missing; persistence may skip")
+
+						synthetic_mcp_context=SimpleNamespace(
+							request=request,
+							session_id=request.session_id,
+							conversation_id=request.conversation_id,
+							kb_context=None,
+							context_strategy=cache_strategy,
+							response_mode=session_payload.get("response_mode", "auto"),
+							_tool_stage_summary={},
+							policy=semantic_cache_context.policy,
+						)
+						synthetic_pre_llm=PreLLMResult(
+							final_messages=[],
+							mcp_context=synthetic_mcp_context,
+							langchain_memory=cache_memory,
+							session_context=None,
+							debug_logs=["Session cache hit - Phase 1 skipped"],
+						)
+						await self.post_llm_phase.execute(request, llm_result, synthetic_pre_llm, tracker)
+					except Exception as e:
+						logger.warning(f"Session-cache post-LLM dispatch failed (non-fatal): {e}")
 					
 					tracker.record_metric("token_usage", llm_result.token_usage)
 					tracker.complete(response=llm_result.response_text, status="success",
@@ -211,11 +225,7 @@ class ContextEngineService:
 						tracker=tracker,
 						response_text=llm_result.response_text,
 						response_mode=session_payload.get("response_mode", "auto"),
-						context_strategy=self._cache_context_strategy(
-							cache_tier="semantic",
-							cache_hit=True,
-							base=session_payload.get("context_strategy"),
-						),
+						context_strategy=cache_strategy.to_response_dict(),
 						debug_logs=["Session cache hit - Phase 1 skipped"] if request.debug else [],
 						tool_results=cached_tools,
 						combined_token_usage=llm_result.token_usage,
@@ -374,19 +384,42 @@ class ContextEngineService:
 		kb_stage_metadata=stage_metadata.get("kb_refinement", {}) or {}
 		pass2_usage=kb_stage_metadata.get("pass2_token_usage")
 		trace_id=getattr(getattr(tracker, "context", None), "trace_id", None)
+		tools_used=extract_tools_used(tool_results, preferred_tools=preferred_tools)
+		sources=extract_source_refs(tool_results)
+		filters=getattr(request, "filters", None) or {}
+		document_scoped=bool(
+			getattr(request, "document_filenames", None)
+			or filters.get("document_id")
+		)
+		if document_scoped and tools_used and not sources:
+			logger.warning(
+				"Document-scoped response has no typed source refs",
+				component="ContextEngineService",
+				business_id=request.business_id,
+				session_id=getattr(request, "session_id", None),
+				request_id=getattr(request, "request_id", None),
+				trace_id=trace_id,
+				tool_count=len(tools_used),
+				tool_names=tools_used[:8],
+				source_count=0,
+			)
 		return CEResponseData(
 			request_id=getattr(request, "request_id", None),
 			trace_id=trace_id,
 			response=response_text,
 			response_mode=response_mode or "auto",
 			structured_data=build_structured_data(response_text, response_mode),
-			tools_used=extract_tools_used(tool_results, preferred_tools=preferred_tools),
-			sources=extract_source_refs(tool_results),
+			tools_used=tools_used,
+			sources=sources,
 			token_usage=TokenUsageSummary.from_usage(
 				combined_usage=combined_token_usage,
 				pass2_usage=pass2_usage,
 			),
 			context_strategy=context_strategy or ContextStrategyTrace().to_response_dict(),
-			execution_warnings=[w.model_dump() for w in getattr(tracker, "warnings", [])],
+			execution_warnings=[
+				w.model_dump()
+				for w in getattr(tracker, "warnings", [])
+				if getattr(w, "severity", "warning") != "info"
+			],
 			debug_logs=list(debug_logs or []),
 		)

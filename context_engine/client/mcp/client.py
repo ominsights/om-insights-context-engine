@@ -120,23 +120,25 @@ class MCPClient(ToolExecutorProtocol):
 		"""
 		Execute the MCP tool stage.
 
-		Flow:
-		1. Build immutable business context for this request
-		2. Load available tools (server filters by domain/tier)
-		3. LLM selects tools based on query
-		4. Execute selected tools
-		5. Post-process and return results
+		Step order is intentionally explicit:
+		1. Discover tools through MCP and apply execution policy
+		2. Select tools via generic-help, active_tools, or LLM selection path
+		3. Prepare tool calls: safety net, ids, args, dedupe, policy cap, filters, budgets
+		4. Execute selected tools within the remaining deadline
+		5. Attempt bounded retrieval recovery only when all results are empty
+		6. Post-process results and return the typed stage result
 		"""
 		trace_span=None
 		request=mcp_context.request
-		business_id=request.business_id
-		query=request.query
-		_warnings=[]
+		request_values=self._tool_stage_request_values(request)
+		business_id=request_values["business_id"]
+		query=request_values["query"]
+		domain=request_values["domain"]
+		tier=request_values["tier"]
+		request_filters=request_values["request_filters"]
+		active_tools=request_values["active_tools"]
+		warnings=[]
 		deadline=time.monotonic() + self.request_deadline_seconds
-
-		# Extract business context from request
-		domain=getattr(request, 'domain', 'all')
-		tier=getattr(request, 'tier', 'free')
 
 		if self.tracer:
 			trace_span=self.tracer.start(name="mcp_tool_stage", user_id=request.user_id, session_id=request.session_id,
@@ -144,332 +146,82 @@ class MCPClient(ToolExecutorProtocol):
 										 input={**query_log_meta(query), "business_id": business_id, "domain": domain,
 												"tier": tier})
 
-		# Extract request-level filters (e.g. document_id for scoped search)
-		# These will be injected into tool_call args to flow through to MCP handlers
-		request_filters=getattr(request, 'filters', None) or {}
-		active_tools=getattr(request, 'active_tools', None)
-
 		try:
 			async with self.transport:
-				# ─────────────────────────────────────────────────────────────
-				# STEP 1: Set business context and load filtered tools
-				# Server returns only tools available for this domain/tier
-				# ─────────────────────────────────────────────────────────────
-				business_context=BusinessContext(business_id=business_id, domain=domain, tier=tier)
-				discovery_timeout=self._bounded_timeout(deadline, self.tool_discovery_timeout_seconds,
-														min_required=0.25)
-				if discovery_timeout is None:
-					_warnings.append({"code": "TOOL_DISCOVERY_SKIPPED",
-						"message": "Tool discovery skipped because the request deadline was nearly exhausted",
-						"stage": "tool_discovery", "severity": "warning"})
-					return ToolStageResult(selection_message=None, tool_calls=[], tool_result_messages=[],
-										   execution_warnings=_warnings)
-
-				try:
-					tools=await self._load_tools_with_reconnect(
-						business_context=business_context,
-						use_cache=not bool(active_tools),
-						deadline=deadline,
-						discovery_timeout=discovery_timeout,
-						warnings=_warnings,
-					)
-				except asyncio.TimeoutError:
-					_warnings.append({"code": "TOOL_DISCOVERY_TIMEOUT",
-						"message": f"Tool discovery timed out after {discovery_timeout:.1f}s",
-						"stage": "tool_discovery", "severity": "warning"})
-					return ToolStageResult(selection_message=None, tool_calls=[], tool_result_messages=[],
-										   execution_warnings=_warnings)
-
-				# ─── POLICY: Filter tools by execution policy ────────────────
 				policy=getattr(mcp_context, "policy", None)
-				if policy:
-					if policy.allowed_tools is not None:
-						allowed=set(policy.allowed_tools)
-						tools=[t for t in tools if getattr(t, 'name', '') in allowed]
-					if policy.blocked_tools:
-						blocked=set(policy.blocked_tools)
-						tools=[t for t in tools if getattr(t, 'name', '') not in blocked]
-
-				logger.info("Tools loaded for business",
-							extra={"business_id": business_id, "domain": domain, "tier": tier, "tool_count": len(tools),
-								   "tool_names": [getattr(t, 'name', 'unknown') for t in tools]})
-				tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
-
-				if not tools:
-					_warnings.append({"code": "NO_TOOLS_AVAILABLE",
-						"message": "No tools were available for this request context",
-						"stage": "tool_discovery", "severity": "warning"})
-					return ToolStageResult(selection_message=None, tool_calls=[], tool_result_messages=[],
-										   execution_warnings=_warnings)
-
-				# ─────────────────────────────────────────────────────────────
-				# STEP 2: Tool Selection
-				# If active_tools provided by frontend, skip LLM selection
-				# Otherwise, LLM selects tools based on query
-				# ─────────────────────────────────────────────────────────────
 				context_strategy=getattr(mcp_context, "context_strategy", None)
-				query_lower=(query or "").strip().lower()
-				generic_help_query=not active_tools and self._is_capability_help_query(query_lower)
-				if generic_help_query:
-					selection_message=None
-					tool_calls=[]
-					_warnings.append({
-						"code": "CAPABILITY_HELP_NO_TOOLS",
-						"message": "Skipped tool selection for a generic capability-help query",
-						"stage": "tool_selection",
-						"severity": "info",
-					})
-					logger.info(
-						"Skipping tool selection for generic help query",
-						extra={"business_id": business_id, **query_log_meta(query)},
-					)
-				elif active_tools:
-					# Frontend specified tools - skip LLM selection (~500ms saved)
-					# Accept either tool name or MCP slug so the UI and API can
-					# remain stable while explicit-selection contracts evolve.
-					available_tools_by_identifier=self._available_tools_by_identifier(tools)
-					valid_tool_objects=[]
-					invalid_tools=[]
-					seen_tool_names=set()
-					for identifier in active_tools:
-						tool=available_tools_by_identifier.get(identifier)
-						if not tool:
-							invalid_tools.append(identifier)
-							continue
-						tool_name=getattr(tool, "name", "")
-						if tool_name in seen_tool_names:
-							continue
-						seen_tool_names.add(tool_name)
-						valid_tool_objects.append(tool)
+				tools, early_result=await self._discover_available_tools(
+					business_id=business_id,
+					domain=domain,
+					tier=tier,
+					active_tools=active_tools,
+					policy=policy,
+					deadline=deadline,
+					warnings=warnings,
+				)
+				if early_result:
+					return early_result
 
-					if invalid_tools:
-						logger.warning("Some active_tools not found in available tools",
-									   extra={"business_id": business_id, "invalid_tools": invalid_tools})
-						_warnings.append({"code": "INVALID_ACTIVE_TOOLS",
-							"message": "Some explicitly selected tools were not available for this request",
-							"stage": "tool_selection", "severity": "warning"})
+				tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
+				selection_message, tool_calls, generic_help_query, selection_warnings=await self._select_tool_calls(
+					query=query,
+					tools=tools,
+					mcp_context=mcp_context,
+					request=request,
+					business_id=business_id,
+					domain=domain,
+					active_tools=active_tools,
+					deadline=deadline,
+					context_strategy=context_strategy,
+				)
+				warnings.extend(selection_warnings)
 
-					# Inject query into tool args so explicitly selected tools have context
-					base_args={"query": query} if query else {}
-					tool_calls=[
-						{"name": getattr(tool, "name", ""), "args": base_args.copy(), "id": str(uuid.uuid4())}
-						for tool in valid_tool_objects
-						if getattr(tool, "name", "")
-					]
-					selection_message=None
-
-					logger.info("Using frontend-specified active_tools, skipping LLM selection",
-								extra={"business_id": business_id,
-									   "active_tools": [getattr(tool, "name", "") for tool in valid_tool_objects]})
-				else:
-					# LLM selects tools based on query
-					system_tools=[t for t in tools if self._is_auto_selectable_tool(t)]
-					preferred_categories=self._preferred_categories_for_strategy(context_strategy)
-					system_tools=self._rank_tools_for_strategy(system_tools, preferred_categories)
-					if not system_tools:
-						_warnings.append({"code": "NO_SYSTEM_TOOLS_AVAILABLE",
-							"message": "No system tools were available for automatic selection",
-							"stage": "tool_selection", "severity": "warning"})
-						selection_message=None
-						tool_calls=[]
-						selection_timeout=None
-					else:
-						selection_timeout=self._bounded_timeout(deadline, self.tool_selection_timeout_seconds,
-																min_required=0.75)
-
-					conversation_history=getattr(mcp_context, "history", None) or []
-					conversation_summary=getattr(mcp_context, "summary_memory", None) or ""
-
-					# Extract document filenames from request (sent by frontend)
-					document_filenames=getattr(request, 'document_filenames', None) or []
-
-					if selection_timeout is None:
-						if system_tools:
-							_warnings.append({"code": "TOOL_SELECTION_SKIPPED",
-								"message": "Tool selection skipped because the request deadline was nearly exhausted",
-								"stage": "tool_selection", "severity": "warning"})
-							selection_message=None
-							tool_calls=[]
-					else:
-						try:
-							selection=await asyncio.wait_for(
-								self.tool_selector.select_tool(query, system_tools,
-															   conversation_history=conversation_history,
-															   conversation_summary=conversation_summary,
-															   config=getattr(mcp_context, "langchain_config", None),
-															   business_id=business_id, session_id=mcp_context.session_id,
-															   conversation_id=mcp_context.conversation_id,
-															   domain=domain, document_filenames=document_filenames,
-															   tool_selection_hint=self._tool_selection_hint(
-																   context_strategy, preferred_categories)),
-								timeout=selection_timeout)
-						except asyncio.TimeoutError:
-							_warnings.append({"code": "TOOL_SELECTION_TIMEOUT",
-								"message": f"Tool selection timed out after {selection_timeout:.1f}s",
-								"stage": "tool_selection", "severity": "warning"})
-							selection={"selection_message": None, "tool_calls": []}
-						except Exception as e:
-							logger.warning(f"Tool selection failed: {e}", extra={"business_id": business_id})
-							_warnings.append({"code": "TOOL_SELECTION_FAILED",
-								"message": f"Tool selection failed: {type(e).__name__}",
-								"stage": "tool_selection", "severity": "warning"})
-							selection={"selection_message": None, "tool_calls": []}
-
-						selection_message=selection.get("selection_message")
-						tool_calls=selection.get("tool_calls", [])
-
-				tool_calls, selection_fallback_warnings=self._apply_selection_safety_net(
+				tool_calls, preparation_warnings=self._prepare_tool_calls(
 					query=query,
 					tool_calls=tool_calls,
 					tools=tools,
 					tool_by_name=tool_by_name,
 					active_tools=active_tools,
+					request_filters=request_filters,
+					policy=policy,
 					context_strategy=context_strategy,
+					mcp_context=mcp_context,
+					business_id=business_id,
 				)
-				_warnings.extend(selection_fallback_warnings)
-				self._ensure_tool_call_ids(tool_calls)
-				self._hydrate_tool_call_args(query, tool_calls, tool_by_name)
+				warnings.extend(preparation_warnings)
 
-				# ─── DEDUP: Collapse identical tool calls ────────────────
-				# LLM sometimes returns the same tool 5x with identical args.
-				# No sane scenario needs that — collapse to 1 call per unique (name, args).
-				if len(tool_calls) > 1:
-					seen=set()
-					deduped=[]
-					for tc in tool_calls:
-						key=(tc.get("name"), json.dumps(tc.get("args", {}), sort_keys=True))
-						if key not in seen:
-							seen.add(key)
-							deduped.append(tc)
-					if len(deduped) < len(tool_calls):
-						logger.info(f"Deduped tool calls: {len(tool_calls)} → {len(deduped)}",
-									extra={"business_id": business_id,
-										   "original": [tc.get("name") for tc in tool_calls],
-										   "deduped": [tc.get("name") for tc in deduped]})
-						tool_calls=deduped
+				tool_result_messages, tool_calls, execution_warnings=await self._execute_selected_tools(
+					tool_calls=tool_calls,
+					tools=tools,
+					mcp_context=mcp_context,
+					business_id=business_id,
+					deadline=deadline,
+				)
+				warnings.extend(execution_warnings)
 
-				# ─── DEDUP: Collapse same read-only capability selected multiple times ──
-				# The selector can return the same read-only tool several times with
-				# slightly different args. That consumes the max_tool_calls budget and
-				# can block provider auto-materialization without adding real coverage.
-				if len(tool_calls) > 1:
-					seen_names=set()
-					deduped_by_name=[]
-					collapsed=False
-					for tc in tool_calls:
-						name=tc.get("name")
-						tool=tool_by_name.get(name)
-						metadata=self._tool_metadata(tool)
-						side_effect=str(metadata.get("side_effect", "") or "read").lower()
-						allow_multi_select=bool(metadata.get("allow_multi_select", False))
-						if not active_tools and side_effect == "read" and not allow_multi_select:
-							if name in seen_names:
-								collapsed=True
-								continue
-							seen_names.add(name)
-						deduped_by_name.append(tc)
-					if collapsed:
-						logger.info(
-							f"Collapsed duplicate read-only tool selections: {len(tool_calls)} → {len(deduped_by_name)}",
-							extra={
-								"business_id": business_id,
-								"original": [tc.get("name") for tc in tool_calls],
-								"deduped": [tc.get("name") for tc in deduped_by_name],
-							},
-						)
-						tool_calls=deduped_by_name
+				tool_result_messages, tool_calls, recovery_warnings=await self._maybe_recover_retrieval(
+					query=query,
+					tool_result_messages=tool_result_messages,
+					tool_calls=tool_calls,
+					tools=tools,
+					mcp_context=mcp_context,
+					business_id=business_id,
+					request_filters=request_filters,
+					active_tools=active_tools,
+					generic_help_query=generic_help_query,
+					deadline=deadline,
+				)
+				warnings.extend(recovery_warnings)
 
-				logger.info("Tools selected", extra={"business_id": business_id, "selected_count": len(tool_calls),
-													 "selected_tools": [tc.get("name") for tc in
-																		tool_calls] if tool_calls else [],
-													 "selection_mode": "active_tools" if active_tools else "llm",
-													 "has_filters": bool(request_filters)})
-
-				# ─── POLICY: Cap tool calls ──────────────────────────────
-				if policy and tool_calls:
-					max_calls=policy.max_tool_calls
-					if len(tool_calls) > max_calls:
-						logger.info(f"Policy capping tool calls: {len(tool_calls)} → {max_calls}",
-									extra={"business_id": business_id})
-						tool_calls=tool_calls[:max_calls]
-
-				# Inject request-level filters (e.g. document_id) into tool call args
-				# This ensures filters flow through to MCP tool handlers
-				if request_filters:
-					for tc in tool_calls:
-						if tc.get("args") is None:
-							tc["args"]={}
-						tc["args"].update(request_filters)
-				self._apply_result_budget_hints(tool_calls, tools, mcp_context)
-
-				# ─────────────────────────────────────────────────────────────
-				# STEP 3: Execute selected tools
-				# ─────────────────────────────────────────────────────────────
-				execution_timeout=self._bounded_timeout(deadline, self.tool_execution_timeout_seconds,
-														min_required=1.0)
-				if tool_calls and execution_timeout is None:
-					_warnings.append({"code": "TOOL_EXECUTION_SKIPPED",
-						"message": "Tool execution skipped because the request deadline was nearly exhausted",
-						"stage": "tool_execution", "severity": "warning"})
-					tool_result_messages=[]
-				else:
-					tool_result_messages, artifact_warnings, executed_tool_calls=await self._execute_with_artifact_board(
-						tool_calls=tool_calls, tools=tools, mcp_context=mcp_context,
-						business_id=business_id, deadline=deadline, timeout_override=execution_timeout)
-					tool_calls=executed_tool_calls
-					_warnings.extend(artifact_warnings)
-
-				# ─── RETRIEVAL RECOVERY: Smart query reformulation on empty results ───
-				# Instead of blindly retrying the same search, use a cheap LLM call to
-				# generate alternative phrasings (synonyms, broader terms, related concepts).
-				# This is single-turn intelligence, not multi-step reasoning.
-				#
-				# Triggers when: all tool results are empty AND user didn't manually pick tools.
-				# Does NOT trigger when: user explicitly selected tools (they know what they want).
-				called_tool_names={tc.get("name") for tc in tool_calls}
-				all_empty=self._are_all_results_empty(tool_result_messages)
-
-				if all_empty and not active_tools and not generic_help_query:
-					retrieval_tool_name=self._resolve_retrieval_tool_name(tools)
-					remaining=self._remaining_seconds(deadline)
-					if not retrieval_tool_name:
-						_warnings.append({"code": "RETRIEVAL_RECOVERY_SKIPPED",
-							"message": "Retrieval recovery skipped because no retrieval tool was available",
-							"stage": "tool_execution", "severity": "warning"})
-					elif remaining < self.min_recovery_budget_seconds:
-						_warnings.append({"code": "RETRIEVAL_RECOVERY_SKIPPED",
-							"message": "Retrieval recovery skipped because the remaining request budget was too small",
-							"stage": "tool_execution", "severity": "warning"})
-					else:
-						recovered_results, recovery_calls, recovery_warnings=await self._attempt_retrieval_recovery(
-							original_query=query, tools=tools, mcp_context=mcp_context,
-							called_tool_names=called_tool_names, business_id=business_id,
-							request_filters=request_filters, deadline=deadline,
-							retrieval_tool_name=retrieval_tool_name)
-
-						if recovered_results:
-							tool_result_messages=recovered_results
-							tool_calls=recovery_calls
-						_warnings.extend(recovery_warnings)
-				# ─────────────────────────────────────────────────────────────
-				# STEP 4: Post-process results
-				# ─────────────────────────────────────────────────────────────
-				for postprocessor in self.postprocessors:
-					tool_result_messages=postprocessor.process_tool_messages(tool_result_messages)
+				tool_result_messages=self._postprocess_tool_messages(tool_result_messages)
 
 				if trace_span:
 					self.tracer.update(output={"tool_calls": tool_calls, "tool_count": len(tools)})
 
-				tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
-				tool_metadata_by_name={
-					name: self._tool_metadata(tool)
-					for name, tool in tool_by_name.items()
-					if name
-				}
 				return ToolStageResult(selection_message=selection_message, tool_calls=tool_calls,
 									   tool_result_messages=tool_result_messages,
-									   tool_metadata_by_name=tool_metadata_by_name,
-									   execution_warnings=_warnings, )
+									   tool_metadata_by_name=self._tool_metadata_by_name(tools),
+									   execution_warnings=warnings, )
 
 		except Exception as error:
 			logger.error(f"MCP tool stage failed: {error}", extra={"business_id": business_id})
@@ -480,6 +232,385 @@ class MCPClient(ToolExecutorProtocol):
 		finally:
 			if self.tracer:
 				self.tracer.flush()
+
+	@staticmethod
+	def _tool_stage_request_values(request) -> dict:
+		"""Extract stable request values used throughout the MCP tool stage."""
+		return {
+			"business_id": request.business_id,
+			"query": request.query,
+			"domain": getattr(request, 'domain', 'all'),
+			"tier": getattr(request, 'tier', 'free'),
+			"request_filters": getattr(request, 'filters', None) or {},
+			"active_tools": getattr(request, 'active_tools', None),
+		}
+
+	@staticmethod
+	def _stage_warning(code: str, message: str, stage: str, severity: str = "warning") -> dict:
+		return {"code": code, "message": message, "stage": stage, "severity": severity}
+
+	@staticmethod
+	def _empty_stage_result(warnings: list[dict]) -> ToolStageResult:
+		return ToolStageResult(selection_message=None, tool_calls=[], tool_result_messages=[],
+							   execution_warnings=warnings)
+
+	async def _discover_available_tools(self, *, business_id: str, domain: str, tier: str, active_tools,
+									   policy, deadline: float, warnings: list[dict]) -> tuple[list, Optional[ToolStageResult]]:
+		"""Load tools through MCP, apply policy, and return an early fail-open result when needed."""
+		business_context=BusinessContext(business_id=business_id, domain=domain, tier=tier)
+		discovery_timeout=self._bounded_timeout(deadline, self.tool_discovery_timeout_seconds, min_required=0.25)
+		if discovery_timeout is None:
+			warnings.append(self._stage_warning("TOOL_DISCOVERY_SKIPPED",
+				"Tool discovery skipped because the request deadline was nearly exhausted", "tool_discovery"))
+			return [], self._empty_stage_result(warnings)
+
+		try:
+			tools=await self._load_tools_with_reconnect(
+				business_context=business_context,
+				use_cache=not bool(active_tools),
+				deadline=deadline,
+				discovery_timeout=discovery_timeout,
+				warnings=warnings,
+			)
+		except asyncio.TimeoutError:
+			warnings.append(self._stage_warning("TOOL_DISCOVERY_TIMEOUT",
+				f"Tool discovery timed out after {discovery_timeout:.1f}s", "tool_discovery"))
+			return [], self._empty_stage_result(warnings)
+
+		tools=self._filter_tools_by_policy(tools, policy)
+		logger.info("Tools loaded for business",
+					extra={"business_id": business_id, "domain": domain, "tier": tier, "tool_count": len(tools),
+						   "tool_names": [getattr(t, 'name', 'unknown') for t in tools]})
+
+		if not tools:
+			warnings.append(self._stage_warning("NO_TOOLS_AVAILABLE",
+				"No tools were available for this request context", "tool_discovery"))
+			return [], self._empty_stage_result(warnings)
+
+		return tools, None
+
+	@staticmethod
+	def _filter_tools_by_policy(tools: list, policy) -> list:
+		if not policy:
+			return tools
+		filtered=tools
+		if policy.allowed_tools is not None:
+			allowed=set(policy.allowed_tools)
+			filtered=[t for t in filtered if getattr(t, 'name', '') in allowed]
+		if policy.blocked_tools:
+			blocked=set(policy.blocked_tools)
+			filtered=[t for t in filtered if getattr(t, 'name', '') not in blocked]
+		return filtered
+
+	async def _select_tool_calls(self, *, query: str, tools: list, mcp_context, request, business_id: str,
+								 domain: str, active_tools, deadline: float, context_strategy) -> tuple:
+		"""Select tool calls through the correct request path."""
+		query_lower=(query or "").strip().lower()
+		generic_help_query=not active_tools and self._is_capability_help_query(query_lower)
+		if generic_help_query:
+			logger.info("Skipping tool selection for generic help query",
+						extra={"business_id": business_id, **query_log_meta(query)})
+			return None, [], True, [
+				self._stage_warning("CAPABILITY_HELP_NO_TOOLS",
+					"Skipped tool selection for a generic capability-help query", "tool_selection", "info")
+			]
+		query_type=getattr(context_strategy, "query_type", None) if context_strategy else None
+		if not active_tools and query_type == "conversational":
+			logger.info("Skipping tool selection for conversational query",
+						extra={"business_id": business_id, **query_log_meta(query)})
+			return None, [], False, []
+
+		if active_tools:
+			selection_message, tool_calls, warnings=self._select_explicit_tools(
+				query=query, active_tools=active_tools, tools=tools, business_id=business_id)
+			return selection_message, tool_calls, False, warnings
+
+		selection_message, tool_calls, warnings=await self._select_tools_with_llm(
+			query=query,
+			tools=tools,
+			mcp_context=mcp_context,
+			request=request,
+			business_id=business_id,
+			domain=domain,
+			deadline=deadline,
+			context_strategy=context_strategy,
+		)
+		return selection_message, tool_calls, False, warnings
+
+	def _select_explicit_tools(self, *, query: str, active_tools: list, tools: list,
+							   business_id: str) -> tuple:
+		"""Build tool calls for frontend-specified active_tools without LLM selection."""
+		available_tools_by_identifier=self._available_tools_by_identifier(tools)
+		valid_tool_objects=[]
+		invalid_tools=[]
+		seen_tool_names=set()
+		for identifier in active_tools:
+			tool=available_tools_by_identifier.get(identifier)
+			if not tool:
+				invalid_tools.append(identifier)
+				continue
+			tool_name=getattr(tool, "name", "")
+			if tool_name in seen_tool_names:
+				continue
+			seen_tool_names.add(tool_name)
+			valid_tool_objects.append(tool)
+
+		warnings=[]
+		if invalid_tools:
+			logger.warning("Some active_tools not found in available tools",
+						   extra={"business_id": business_id, "invalid_tools": invalid_tools})
+			warnings.append(self._stage_warning("INVALID_ACTIVE_TOOLS",
+				"Some explicitly selected tools were not available for this request", "tool_selection"))
+
+		base_args={"query": query} if query else {}
+		tool_calls=[
+			{"name": getattr(tool, "name", ""), "args": base_args.copy(), "id": str(uuid.uuid4())}
+			for tool in valid_tool_objects
+			if getattr(tool, "name", "")
+		]
+
+		logger.info("Using frontend-specified active_tools, skipping LLM selection",
+					extra={"business_id": business_id,
+						   "active_tools": [getattr(tool, "name", "") for tool in valid_tool_objects]})
+		return None, tool_calls, warnings
+
+	async def _select_tools_with_llm(self, *, query: str, tools: list, mcp_context, request,
+									 business_id: str, domain: str, deadline: float,
+									 context_strategy) -> tuple:
+		"""Run LLM tool selection with deadline-aware fail-open behavior."""
+		system_tools=[t for t in tools if self._is_auto_selectable_tool(t)]
+		preferred_categories=self._preferred_categories_for_strategy(context_strategy)
+		system_tools=self._rank_tools_for_strategy(system_tools, preferred_categories)
+		if not system_tools:
+			return None, [], [self._stage_warning("NO_SYSTEM_TOOLS_AVAILABLE",
+				"No system tools were available for automatic selection", "tool_selection")]
+
+		selection_timeout=self._bounded_timeout(deadline, self.tool_selection_timeout_seconds, min_required=0.75)
+		if selection_timeout is None:
+			return None, [], [self._stage_warning("TOOL_SELECTION_SKIPPED",
+				"Tool selection skipped because the request deadline was nearly exhausted", "tool_selection")]
+
+		try:
+			selection=await asyncio.wait_for(
+				self.tool_selector.select_tool(
+					query,
+					system_tools,
+					conversation_history=getattr(mcp_context, "history", None) or [],
+					conversation_summary=getattr(mcp_context, "summary_memory", None) or "",
+					config=getattr(mcp_context, "langchain_config", None),
+					business_id=business_id,
+					session_id=mcp_context.session_id,
+					conversation_id=mcp_context.conversation_id,
+					domain=domain,
+					document_filenames=getattr(request, 'document_filenames', None) or [],
+					tool_selection_hint=self._tool_selection_hint(context_strategy, preferred_categories),
+				),
+				timeout=selection_timeout,
+			)
+		except asyncio.TimeoutError:
+			return None, [], [self._stage_warning("TOOL_SELECTION_TIMEOUT",
+				f"Tool selection timed out after {selection_timeout:.1f}s", "tool_selection")]
+		except Exception as e:
+			logger.warning(f"Tool selection failed: {e}", extra={"business_id": business_id})
+			return None, [], [self._stage_warning("TOOL_SELECTION_FAILED",
+				f"Tool selection failed: {type(e).__name__}", "tool_selection")]
+
+		return selection.get("selection_message"), selection.get("tool_calls", []), []
+
+	def _prepare_tool_calls(self, *, query: str, tool_calls: list[dict], tools: list, tool_by_name: dict,
+							active_tools, request_filters: dict, policy, context_strategy, mcp_context,
+							business_id: str) -> tuple[list[dict], list[dict]]:
+		"""Normalize selected calls before execution while preserving the historical operation order."""
+		tool_calls=list(tool_calls or [])
+		tool_calls, warnings=self._apply_selection_safety_net(
+			query=query,
+			tool_calls=tool_calls,
+			tools=tools,
+			tool_by_name=tool_by_name,
+			active_tools=active_tools,
+			context_strategy=context_strategy,
+		)
+		self._ensure_tool_call_ids(tool_calls)
+		self._hydrate_tool_call_args(query, tool_calls, tool_by_name)
+		tool_calls=self._dedupe_identical_tool_calls(tool_calls, business_id)
+		tool_calls=self._collapse_duplicate_read_only_calls(tool_calls, tool_by_name, active_tools, business_id)
+		self._log_selected_tools(tool_calls, active_tools, request_filters, business_id)
+		tool_calls=self._cap_tool_calls_by_policy(tool_calls, policy, business_id)
+		self._inject_request_filters(tool_calls, request_filters)
+		self._apply_result_budget_hints(tool_calls, tools, mcp_context)
+		return tool_calls, warnings
+
+	def _dedupe_identical_tool_calls(self, tool_calls: list[dict], business_id: str) -> list[dict]:
+		if len(tool_calls) <= 1:
+			return tool_calls
+		seen=set()
+		deduped=[]
+		for tc in tool_calls:
+			key=(tc.get("name"), json.dumps(tc.get("args", {}), sort_keys=True))
+			if key not in seen:
+				seen.add(key)
+				deduped.append(tc)
+		if len(deduped) < len(tool_calls):
+			logger.info(f"Deduped tool calls: {len(tool_calls)} -> {len(deduped)}",
+						extra={"business_id": business_id,
+							   "original": [tc.get("name") for tc in tool_calls],
+							   "deduped": [tc.get("name") for tc in deduped]})
+		return deduped
+
+	def _collapse_duplicate_read_only_calls(self, tool_calls: list[dict], tool_by_name: dict,
+										   active_tools, business_id: str) -> list[dict]:
+		if len(tool_calls) <= 1:
+			return tool_calls
+		seen_names=set()
+		deduped_by_name=[]
+		collapsed=False
+		for tc in tool_calls:
+			name=tc.get("name")
+			tool=tool_by_name.get(name)
+			metadata=self._tool_metadata(tool)
+			side_effect=str(metadata.get("side_effect", "") or "read").lower()
+			allow_multi_select=bool(metadata.get("allow_multi_select", False))
+			if not active_tools and side_effect == "read" and not allow_multi_select:
+				if name in seen_names:
+					collapsed=True
+					continue
+				seen_names.add(name)
+			deduped_by_name.append(tc)
+		if collapsed:
+			logger.info(
+				f"Collapsed duplicate read-only tool selections: {len(tool_calls)} -> {len(deduped_by_name)}",
+				extra={
+					"business_id": business_id,
+					"original": [tc.get("name") for tc in tool_calls],
+					"deduped": [tc.get("name") for tc in deduped_by_name],
+				},
+			)
+		return deduped_by_name
+
+	@staticmethod
+	def _log_selected_tools(tool_calls: list[dict], active_tools, request_filters: dict, business_id: str) -> None:
+		logger.info("Tools selected", extra={"business_id": business_id, "selected_count": len(tool_calls),
+											 "selected_tools": [tc.get("name") for tc in tool_calls] if tool_calls else [],
+											 "selection_mode": "active_tools" if active_tools else "llm",
+											 "has_filters": bool(request_filters)})
+
+	@staticmethod
+	def _cap_tool_calls_by_policy(tool_calls: list[dict], policy, business_id: str) -> list[dict]:
+		if not policy or not tool_calls:
+			return tool_calls
+		max_calls=policy.max_tool_calls
+		if len(tool_calls) > max_calls:
+			logger.info(f"Policy capping tool calls: {len(tool_calls)} -> {max_calls}",
+						extra={"business_id": business_id})
+			return tool_calls[:max_calls]
+		return tool_calls
+
+	@staticmethod
+	def _inject_request_filters(tool_calls: list[dict], request_filters: dict) -> None:
+		"""Push request-level filters such as document_id/project_id into MCP tool args."""
+		if not request_filters:
+			return
+		for tc in tool_calls:
+			if tc.get("args") is None:
+				tc["args"]={}
+			tc["args"].update(request_filters)
+
+	@staticmethod
+	def _tool_latency_warnings(tool_result_messages: list) -> list[dict]:
+		warnings=[]
+		for message in tool_result_messages or []:
+			payload=MCPClient._parse_tool_result_payload(getattr(message, "content", None))
+			if not isinstance(payload, dict):
+				continue
+			latency_ms=payload.get("latency_ms")
+			try:
+				latency_ms=int(latency_ms)
+			except (TypeError, ValueError):
+				continue
+			if latency_ms < 8000:
+				continue
+			tool_name=getattr(message, "name", None) or payload.get("tool") or "tool"
+			severity="degraded" if latency_ms >= 25000 else "warning"
+			warnings.append({
+				"code": "TOOL_EXECUTION_SLOW",
+				"message": f"{tool_name} took {latency_ms / 1000:.1f}s to complete",
+				"stage": "tool_execution",
+				"severity": severity,
+			})
+		return warnings
+
+	@staticmethod
+	def _parse_tool_result_payload(content) -> Optional[dict]:
+		if isinstance(content, dict):
+			return content
+		if not isinstance(content, str):
+			return None
+		try:
+			parsed=json.loads(content)
+		except (TypeError, json.JSONDecodeError):
+			return None
+		return parsed if isinstance(parsed, dict) else None
+
+	async def _execute_selected_tools(self, *, tool_calls: list[dict], tools: list, mcp_context,
+									  business_id: str, deadline: float) -> tuple[list, list[dict], list[dict]]:
+		execution_timeout=self._bounded_timeout(deadline, self.tool_execution_timeout_seconds, min_required=1.0)
+		if tool_calls and execution_timeout is None:
+			return [], tool_calls, [self._stage_warning("TOOL_EXECUTION_SKIPPED",
+				"Tool execution skipped because the request deadline was nearly exhausted", "tool_execution")]
+
+		tool_result_messages, artifact_warnings, executed_tool_calls=await self._execute_with_artifact_board(
+			tool_calls=tool_calls, tools=tools, mcp_context=mcp_context,
+			business_id=business_id, deadline=deadline, timeout_override=execution_timeout)
+		latency_warnings=self._tool_latency_warnings(tool_result_messages)
+		return tool_result_messages, executed_tool_calls, [*artifact_warnings, *latency_warnings]
+
+	async def _maybe_recover_retrieval(self, *, query: str, tool_result_messages: list, tool_calls: list[dict],
+									   tools: list, mcp_context, business_id: str, request_filters: dict,
+									   active_tools, generic_help_query: bool, deadline: float) -> tuple[list, list[dict], list[dict]]:
+		"""Attempt the bounded single-turn retrieval recovery path when selected tools returned no evidence."""
+		query_type=getattr(getattr(mcp_context, "context_strategy", None), "query_type", None)
+		if (
+			not self._are_all_results_empty(tool_result_messages)
+			or active_tools
+			or generic_help_query
+			or query_type == "conversational"
+		):
+			return tool_result_messages, tool_calls, []
+
+		retrieval_tool_name=self._resolve_retrieval_tool_name(tools)
+		if not retrieval_tool_name:
+			return tool_result_messages, tool_calls, [self._stage_warning("RETRIEVAL_RECOVERY_SKIPPED",
+				"Retrieval recovery skipped because no retrieval tool was available", "tool_execution")]
+
+		if self._remaining_seconds(deadline) < self.min_recovery_budget_seconds:
+			return tool_result_messages, tool_calls, [self._stage_warning("RETRIEVAL_RECOVERY_SKIPPED",
+				"Retrieval recovery skipped because the remaining request budget was too small", "tool_execution")]
+
+		recovered_results, recovery_calls, recovery_warnings=await self._attempt_retrieval_recovery(
+			original_query=query,
+			tools=tools,
+			mcp_context=mcp_context,
+			called_tool_names={tc.get("name") for tc in tool_calls},
+			business_id=business_id,
+			request_filters=request_filters,
+			deadline=deadline,
+			retrieval_tool_name=retrieval_tool_name,
+		)
+		if recovered_results:
+			return recovered_results, recovery_calls, recovery_warnings
+		return tool_result_messages, tool_calls, recovery_warnings
+
+	def _postprocess_tool_messages(self, tool_result_messages: list) -> list:
+		for postprocessor in self.postprocessors:
+			tool_result_messages=postprocessor.process_tool_messages(tool_result_messages)
+		return tool_result_messages
+
+	def _tool_metadata_by_name(self, tools: list) -> dict:
+		return {
+			name: self._tool_metadata(tool)
+			for name, tool in {getattr(tool, "name", ""): tool for tool in tools}.items()
+			if name
+		}
 
 	@staticmethod
 	def _remaining_seconds(deadline: float) -> float:
@@ -861,6 +992,11 @@ class MCPClient(ToolExecutorProtocol):
 			for key, value in request_filters.items():
 				if key and value is not None:
 					base_args.setdefault(key, value)
+		active_focus=(getattr(mcp_context, "memory", {}) or {}).get("active_focus")
+		if isinstance(active_focus, dict) and active_focus.get("focus_type") == "document":
+			focused_document=active_focus.get("document_id") or active_focus.get("document_filename")
+			if focused_document:
+				base_args.setdefault("document_id", focused_document)
 		return base_args
 
 	def _find_provider_tool(

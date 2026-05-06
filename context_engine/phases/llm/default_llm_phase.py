@@ -6,13 +6,15 @@ Handles language model invocation with timeout handling and token tracking.
 """
 
 import asyncio
-from typing import Any, List, Dict
+from typing import Any, List, Dict, Optional
 
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage
 
+from context_engine.core.interfaces import ModelSelectorProtocol
 from context_engine.core.phases import LLMPhaseProtocol
 from context_engine.exceptions.service import LLMInvocationError
+from context_engine.models.model_selection import ModelSelectionResult
 from context_engine.models.phase_results import LLMResult
 from shared_layer.logging import StructuredLogger
 
@@ -40,7 +42,8 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 				return LLMResult(response_text=response.content, token_usage=...)
 	"""
 	
-	def __init__(self, llm_model: BaseLanguageModel, timeout_seconds: int = 60):
+	def __init__(self, llm_model: BaseLanguageModel, timeout_seconds: int = 60,
+				 model_selector: Optional[ModelSelectorProtocol] = None):
 		"""
 		Initialize LLM phase.
 		
@@ -50,6 +53,7 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 		"""
 		self.llm_model=llm_model
 		self.timeout_seconds=timeout_seconds
+		self.model_selector=model_selector
 	
 	async def execute(self, messages: List[BaseMessage], context: Any, tracker: Any) -> LLMResult:
 		"""
@@ -67,26 +71,30 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 			LLMInvocationError: If LLM invocation fails or times out
 		"""
 		tracker.start_stage("llm_invocation")
+		selection=self._default_model_selection(None)
 		
 		try:
 			# Check if execution policy overrides max_tokens
 			policy=getattr(context, "policy", None)
-			llm=self.llm_model
+			selection=self._select_model(policy)
+			llm=selection.model
 			if policy and policy.max_response_tokens:
 				# Bind max_tokens override for this invocation only
-				llm=self.llm_model.bind(max_tokens=policy.max_response_tokens)
+				llm=llm.bind(max_tokens=policy.max_response_tokens)
+			self._record_model_selection(context, selection)
 			
 			# Invoke LLM with timeout (run in thread to not block event loop)
 			llm_response=await asyncio.wait_for(
 				asyncio.to_thread(llm.invoke, messages, config=getattr(context, "langchain_config", None)),
-				timeout=self.timeout_seconds)
+				timeout=selection.timeout_seconds)
 		except asyncio.TimeoutError:
-			logger.error(f"LLM invocation timed out after {self.timeout_seconds}s",
-						 extra={"timeout_seconds": self.timeout_seconds})
+			timeout_seconds=selection.timeout_seconds
+			logger.error(f"LLM invocation timed out after {timeout_seconds}s",
+						 extra={"timeout_seconds": timeout_seconds})
 			tracker.end_stage("llm_invocation", metadata={"error": "timeout"})
-			raise LLMInvocationError(message=f"LLM invocation timed out after {self.timeout_seconds}s",
+			raise LLMInvocationError(message=f"LLM invocation timed out after {timeout_seconds}s",
 									 stage="llm_invocation", component="DefaultLLMPhase",
-									 details={"timeout_seconds": self.timeout_seconds})
+									 details={"timeout_seconds": timeout_seconds})
 		except Exception as e:
 			logger.error(f"LLM invocation failed: {str(e)}", extra={"error_type": type(e).__name__})
 			tracker.end_stage("llm_invocation", metadata={"error": str(e)})
@@ -107,9 +115,35 @@ class DefaultLLMPhase(LLMPhaseProtocol):
 		tracker.record_metric("token_usage", token_usage)
 		
 		tracker.end_stage("llm_invocation", metadata={"response_length": len(response_text) if response_text else 0,
-													  "token_usage": token_usage})
+													  "token_usage": token_usage,
+													  "llm_tier": selection.tier,
+													  "llm_model_label": selection.label,
+													  "llm_timeout_seconds": selection.timeout_seconds})
 		
 		return LLMResult(response_text=response_text, token_usage=token_usage)
+
+	def _select_model(self, policy: Optional[Any]) -> ModelSelectionResult:
+		if self.model_selector:
+			return self.model_selector.select(policy)
+		return self._default_model_selection(policy)
+
+	def _default_model_selection(self, policy: Optional[Any]) -> ModelSelectionResult:
+		return ModelSelectionResult(
+			model=self.llm_model,
+			tier=str(getattr(policy, "llm_tier", None) or "standard"),
+			timeout_seconds=float(self.timeout_seconds),
+			label="default",
+		)
+
+	@staticmethod
+	def _record_model_selection(context: Any, selection: ModelSelectionResult) -> None:
+		strategy=getattr(context, "context_strategy", None)
+		if strategy and hasattr(strategy, "mark_actual"):
+			strategy.mark_actual(
+				llm_tier=selection.tier,
+				llm_model_label=selection.label,
+				llm_timeout_seconds=selection.timeout_seconds,
+			)
 	
 	def _extract_token_usage(self, llm_response: Any) -> Dict[str, int]:
 		"""Extract token usage from LLM response."""

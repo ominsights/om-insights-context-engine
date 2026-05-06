@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
 from context_engine.core.interfaces import MessageBuilderProtocol
 from context_engine.fusion.prompt_composer import PromptComposer
+from shared_layer.model.kb_contracts import ResolvedKBContext
 
 
 class DefaultMessageBuilder(MessageBuilderProtocol):
@@ -50,7 +51,6 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 		if kb_context:
 			# Only inject ambient entries (policies, style guides, terminology)
 			# Templates, exemplars, checklists go to Pass 2 refinement
-			from shared_layer.model.kb_contracts import ResolvedKBContext
 			ambient_only=ResolvedKBContext(policies=kb_context.policies, style_guides=kb_context.style_guides,
 										   terminologies=kb_context.terminologies,
 										   # Deliberately exclude: templates, exemplars, checklists

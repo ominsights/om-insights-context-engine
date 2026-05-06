@@ -88,7 +88,7 @@ class SessionSemanticCache:
 			return False
 
 	def _build_meta_key(self, scope: CacheScope) -> str:
-		return f"{self.cache_prefix}:{scope.business_id}:{scope.session_id}:meta"
+		return f"{self.cache_prefix}:{scope.business_id}:{scope.session_id}:{scope.response_signature.key_suffix}:meta"
 
 	def _build_payload_key(self, entry_id: str) -> str:
 		return f"{self.cache_prefix}:payload:{entry_id}"
@@ -330,6 +330,8 @@ class SessionSemanticCache:
 			meta_entry = {
 				**query_log_meta(request.query),
 				"query_constraints": sorted(extract_hard_constraints(request.query)),
+				"request_signature": scope.response_signature.signature_hash,
+				"request_signature_components": list(scope.response_signature.component_names),
 				"context_embedding": context_embedding,
 				"payload_key": payload_key,
 				"created_at": datetime.now(timezone.utc).isoformat(),

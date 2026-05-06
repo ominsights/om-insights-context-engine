@@ -36,6 +36,8 @@ from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable
 
 from langchain_core.messages import BaseMessage
 
+from context_engine.models.model_selection import ModelSelectionResult
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # CONTEXT LOADING PROTOCOLS
@@ -80,6 +82,19 @@ class ActiveFocusResolverProtocol(Protocol):
 	def resolve(self, *, request: Any, conversation_summary: str = "",
 				recent_messages: Optional[List[BaseMessage]] = None) -> Any:
 		"""Return a response-safe active focus object when one can be resolved."""
+		...
+
+
+@runtime_checkable
+class SessionMemoryStoreProtocol(Protocol):
+	"""Minimal session-memory store contract needed outside concrete memory modules."""
+
+	def load_context(self, business_id: str, session_id: str, user_id: Optional[str] = None) -> Optional[Any]:
+		"""Load last known session context, or None if not found/expired."""
+		...
+
+	def save_context(self, context: Any) -> None:
+		"""Persist a session context."""
 		...
 
 
@@ -155,6 +170,24 @@ class TurnSignalTrackerProtocol(Protocol):
 		Implementations should be fire-and-forget safe — failures must be
 		logged and swallowed, never propagated to the caller.
 		"""
+		...
+
+
+@runtime_checkable
+class PostTurnHookProtocol(Protocol):
+	"""Receives bounded post-turn events such as completed turns or served cache hits."""
+
+	async def handle(self, *, event_name: str, payload: Dict[str, Any]) -> None:
+		"""Handle a post-turn event. Implementations must fail open."""
+		...
+
+
+@runtime_checkable
+class ModelSelectorProtocol(Protocol):
+	"""Selects the synthesis model and timeout for a request policy."""
+
+	def select(self, policy: Optional[Any] = None) -> ModelSelectionResult:
+		"""Return the model selection for this request."""
 		...
 
 
