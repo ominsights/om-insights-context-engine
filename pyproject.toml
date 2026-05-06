@@ -14,6 +14,7 @@ dependencies = [
     "aws-lambda-powertools==3.28.0",
     "boto3==1.42.96",
     "botocore==1.42.96",
+    "cryptography==48.0.0",
     "dependency-injector==4.49.0",
     "fastapi==0.136.1",
     "hypothesis==6.152.2",
