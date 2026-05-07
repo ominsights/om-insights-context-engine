@@ -58,6 +58,17 @@ from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")
 
+_LOCAL_ENVIRONMENTS={"", "local", "dev", "development", "test", "testing"}
+
+
+def _is_local_environment(environment: str) -> bool:
+	return str(environment or "local").strip().lower() in _LOCAL_ENVIRONMENTS
+
+
+def _allow_local_provider_override() -> bool:
+	value=os.getenv("ALLOW_LOCAL_LLM_PROVIDER_FOR_TESTS", "")
+	return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # PROVIDER FUNCTIONS
@@ -152,6 +163,12 @@ def _create_llm_from_config(config, role: str = "synthesis"):
 			model_kwargs={"temperature": temperature},
 		)
 	if provider == "local":
+		environment=os.getenv("ENVIRONMENT", "local")
+		if not _is_local_environment(environment) and not _allow_local_provider_override():
+			raise ConfigurationError(
+				"LLM_PROVIDER=local is only allowed in local/dev/test environments",
+				details={"provider": provider, "environment": environment, "role": role},
+			)
 		logger.info("Using LocalDeterministicChatModel LLM", role=role)
 		return LocalDeterministicChatModel(role=role)
 	else:

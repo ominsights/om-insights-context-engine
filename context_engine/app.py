@@ -26,6 +26,21 @@ logger=StructuredLogger.get_logger("context-engine")
 
 app=FastAPI(title="OmInsights Context Engine", version="2.1.0", )
 
+_LOCAL_ENVIRONMENTS={"", "local", "dev", "development", "test", "testing"}
+
+
+def _is_local_environment(environment: str) -> bool:
+	"""Return whether startup may use local-dev security defaults."""
+	return str(environment or "local").strip().lower() in _LOCAL_ENVIRONMENTS
+
+
+def _enforce_startup_security(*, environment: str, ce_api_key: str) -> None:
+	"""Fail startup before serving an unauthenticated CE in deployed environments."""
+	if _is_local_environment(environment):
+		return
+	if not str(ce_api_key or "").strip():
+		raise RuntimeError("CE_API_KEY is required when ENVIRONMENT is not local/development/test")
+
 
 @app.on_event("startup")
 async def startup_event():
@@ -46,9 +61,12 @@ async def startup_event():
 	import os as _startup_os
 	_env = _startup_os.getenv("ENVIRONMENT", "local").lower()
 	_ce_key = _startup_os.getenv("CE_API_KEY", "")
-	if _env in ("prod", "production", "staging") and not _ce_key:
+	try:
+		_enforce_startup_security(environment=_env, ce_api_key=_ce_key)
+	except RuntimeError:
 		logger.critical("CE_API_KEY is empty in a non-dev environment — CE is running unauthenticated",
 						environment=_env)
+		raise
 
 	container = ContainerManager.get_container()
 

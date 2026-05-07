@@ -234,7 +234,6 @@ class CacheInterceptor:
 				async def _write_cache():
 					try:
 						scored_tool_results = self._score_tool_results(raw_tool_results, ai_response)
-						
 						await self.cache.set(
 							request=request,
 							scope=scope,
@@ -242,8 +241,9 @@ class CacheInterceptor:
 							response_mode=response_mode,
 							tool_results=scored_tool_results,
 							context_strategy=result.public.context_strategy,
-							grounding_guard_result=self._grounding_guard_result_from_strategy(
-								result.public.context_strategy
+							grounding_guard_result=(
+								result.grounding_guard_result
+								or self._grounding_guard_result_from_strategy(result.public.context_strategy)
 							),
 							metadata={
 								"business_id": request.business_id,
@@ -339,7 +339,10 @@ class CacheInterceptor:
 			"filters": dict(request.filters or {}),
 			"active_tools": list(request.active_tools or []),
 			"context_strategy": dict(response.context_strategy or {}),
-			"grounding_guard_result": self._grounding_guard_result_from_strategy(response.context_strategy),
+			"grounding_guard_result": self._cached_grounding_guard_result(
+				cached,
+				request=request,
+			).model_dump(mode="json"),
 			"tool_results": tool_results,
 			"tool_result_count": len(tool_results),
 		}

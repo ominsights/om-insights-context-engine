@@ -382,6 +382,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		trace_id=getattr(getattr(tracker, "context", None), "trace_id", None)
 		context_strategy=getattr(pre_llm_result.mcp_context, "context_strategy", None)
 		response_mode=getattr(pre_llm_result.mcp_context, "response_mode", None) or request.response_mode or "auto"
+		tool_results=self._serialize_tool_results_for_hooks(pre_llm_result)
+		grounding_guard_result=self._grounding_guard_result_for_hooks(pre_llm_result)
 		return {
 			"event_name": "turn_completed",
 			"request_id": request.request_id,
@@ -402,8 +404,45 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				else {}
 			),
 			"tool_stage": dict(getattr(pre_llm_result.mcp_context, "_tool_stage_summary", {}) or {}),
+			"tool_results": tool_results,
+			"tool_result_count": len(tool_results),
+			"grounding_guard_result": grounding_guard_result,
 			"stage_metadata": stage_metadata,
 		}
+
+	@staticmethod
+	def _serialize_tool_results_for_hooks(pre_llm_result: PreLLMResult) -> list[Dict[str, Any]]:
+		"""Snapshot ToolMessage-like evidence into JSON-safe hook payloads."""
+		tool_messages=list(getattr(getattr(pre_llm_result, "mcp_context", None), "tool_results", None) or [])
+		if not tool_messages:
+			tool_messages=[
+				message for message in (getattr(pre_llm_result, "final_messages", None) or [])
+				if hasattr(message, "content") and hasattr(message, "tool_call_id")
+			]
+		serialized=[]
+		for message in tool_messages:
+			if isinstance(message, dict):
+				serialized.append(dict(message))
+				continue
+			serialized.append({
+				"content": getattr(message, "content", "") or "",
+				"tool_name": getattr(message, "name", "") or "",
+				"tool_call_id": getattr(message, "tool_call_id", "") or "",
+			})
+		return serialized
+
+	@staticmethod
+	def _grounding_guard_result_for_hooks(pre_llm_result: PreLLMResult) -> Optional[Dict[str, Any]]:
+		context=getattr(pre_llm_result, "mcp_context", None)
+		if not context:
+			return None
+		result=getattr(context, "grounding_guard_result", None)
+		if isinstance(result, dict):
+			return dict(result)
+		memory=getattr(context, "memory", None)
+		if isinstance(memory, dict) and isinstance(memory.get("_grounding_guard_result"), dict):
+			return dict(memory["_grounding_guard_result"])
+		return None
 
 	async def _track_post_turn_hooks(self, *, request: Request, tracker: Any,
 									 hook_payload: Optional[Dict[str, Any]],

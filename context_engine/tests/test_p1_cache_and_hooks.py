@@ -7,6 +7,7 @@ from context_engine.cache.dedup.cache_interceptor import CacheInterceptor
 from context_engine.cache.session.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.grounding import GroundingAction, GroundingGuardResult, GroundingMode
 from context_engine.models.mcp_response import CEResponseData
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
@@ -152,6 +153,45 @@ async def test_cache_hit_hook_uses_lightweight_event():
 	assert hook.events
 	assert hook.events[0][0] == "cache_hit_served"
 	assert hook.events[0][1]["cache_tier"] == "exact"
+
+
+def test_post_llm_hook_payload_includes_tool_results_and_full_guard_result():
+	phase=DefaultPostLLMPhase(persistence_coordinator=_Persistence())
+	request=_request()
+	strategy=ContextStrategyTrace(is_document_scoped=True)
+	guard_result=GroundingGuardResult(
+		grounding_mode=GroundingMode.DOCUMENT_GROUNDED,
+		grounding_passed=True,
+		grounding_action=GroundingAction.PASS,
+		grounding_reason="document_grounded_evidence_present",
+		observed_checks={"zero_evidence": {"usable_evidence_count": 1}},
+	)
+	pre_llm=PreLLMResult(
+		final_messages=[],
+		mcp_context=SimpleNamespace(
+			response_mode="auto",
+			context_strategy=strategy,
+			_tool_stage_summary={"selected_tools": ["document_search"]},
+			tool_results=[{
+				"tool_name": "document_search",
+				"content": "Evidence content",
+				"tool_call_id": "call-1",
+			}],
+			grounding_guard_result=guard_result.model_dump(mode="json"),
+		),
+		langchain_memory=None,
+	)
+
+	payload=phase._build_post_turn_hook_payload(
+		request=request,
+		llm_result=LLMResult(response_text="Answer"),
+		pre_llm_result=pre_llm,
+		tracker=_Tracker(),
+	)
+
+	assert payload["tool_result_count"] == 1
+	assert payload["tool_results"][0]["tool_name"] == "document_search"
+	assert payload["grounding_guard_result"]["observed_checks"]["zero_evidence"]["usable_evidence_count"] == 1
 
 
 async def asyncio_gather(tasks):

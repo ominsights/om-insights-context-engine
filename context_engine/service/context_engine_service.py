@@ -131,33 +131,22 @@ class ContextEngineService:
 		"""
 		with self.telemetry.track_request(request, trace_id=trace_id) as tracker:
 			try:
-				# ───────────────────────────────────────────────────────────────
-				# CHECK: Session cache hit? Skip Phase 1, use cached context.
-				# The CacheInterceptor attaches cached tool results + response
-				# to request.metadata["session_cache_payload"] on a Tier 2 hit.
-				# We skip the expensive Phase 1 (context loading, tool execution,
-				# prompt assembly) and go straight to LLM with cached context.
-				# ───────────────────────────────────────────────────────────────
 				session_payload = (getattr(request, "metadata", None) or {}).get("session_cache_payload")
 				
 				if session_payload:
 					tracker.start_stage("session_cache_prompt")
-					
-					# Build lightweight prompt from cached context
 					from langchain_core.messages import SystemMessage, HumanMessage
 					
 					cached_response = session_payload.get("response", "")
 					cached_tools = session_payload.get("tool_results", [])
 					
-					# Format cached tool results as context
 					context_parts = []
 					for chunk in cached_tools:
 						content = chunk.get("content", "") if isinstance(chunk, dict) else str(chunk)
 						if content:
 							context_parts.append(content)
 					
-					context_block = "\n\n".join(context_parts[:20])  # Cap at 20 chunks
-					
+					context_block = "\n\n".join(context_parts[:20])
 					messages = [
 						SystemMessage(content=(
 							"You are a professional AI assistant. The user is continuing a conversation. "
@@ -183,9 +172,8 @@ class ContextEngineService:
 						langchain_config=None,
 					)
 
-					# Go directly to LLM phase (skip Phase 1 entirely)
 					llm_result = await self.llm_phase.execute(messages, semantic_cache_context, tracker)
-					await self._run_grounding_guard(
+					grounding_result=await self._run_grounding_guard(
 						request=request,
 						llm_result=llm_result,
 						context_strategy=cache_strategy,
@@ -198,9 +186,6 @@ class ContextEngineService:
 						cache_tier="semantic",
 					)
 
-					# Session semantic-cache turns still deserve the normal post-LLM
-					# bookkeeping lane so analytics, turn_signals, and Mongo checkpoints
-					# remain truthful on the highest-reuse paths.
 					try:
 						cache_memory=None
 						if request.session_id and self.session_memory_store and self.summarization_language_model:
@@ -228,6 +213,7 @@ class ContextEngineService:
 							response_mode=session_payload.get("response_mode", "auto"),
 							_tool_stage_summary={},
 							policy=semantic_cache_context.policy,
+							grounding_guard_result=self._grounding_result_to_dict(grounding_result),
 						)
 						synthetic_pre_llm=PreLLMResult(
 							final_messages=[],
@@ -254,27 +240,17 @@ class ContextEngineService:
 						tool_results=cached_tools,
 						combined_token_usage=llm_result.token_usage,
 					)
-					return InternalResponseBundle(public=public, tool_messages=[])
+					return InternalResponseBundle(
+						public=public,
+						tool_messages=[],
+						grounding_guard_result=self._grounding_result_to_dict(grounding_result),
+					)
 				
-				# ───────────────────────────────────────────────────────────────
-				# FULL PIPELINE (no session cache hit)
-				# ───────────────────────────────────────────────────────────────
-				
-				# PRE-LLM PHASE
 				pre_llm_result=await self.pre_llm_phase.execute(request, tracker)
-				
-				# ───────────────────────────────────────────────────────────────
-				# LLM PHASE
-				# ───────────────────────────────────────────────────────────────
 				llm_result=await self.llm_phase.execute(pre_llm_result.final_messages, pre_llm_result.mcp_context,
 														tracker)
 				pass1_response_text=llm_result.response_text
 				
-				# ───────────────────────────────────────────────────────────────
-				# KB REFINEMENT PHASE (conditional — two-pass architecture)
-				# Only runs when user selected KB templates/exemplars/checklists.
-				# Takes Pass 1 output and reformats it using the KB template.
-				# ───────────────────────────────────────────────────────────────
 				kb_context=getattr(pre_llm_result.mcp_context, "kb_context", None)
 				response_mode=getattr(pre_llm_result.mcp_context, "response_mode", None) or "auto"
 				evidence_messages=self._extract_tool_messages(pre_llm_result.final_messages)
@@ -302,12 +278,8 @@ class ContextEngineService:
 					)
 					tracker.record_metric("token_usage", llm_result.token_usage)
 					
-					# Populate KB refinement metrics in context_strategy trace
 					if context_strategy and hasattr(context_strategy, "mark_actual"):
-						# Check if refinement was accepted (response changed)
 						refinement_accepted = llm_result.response_text != original_response
-						
-						# Extract metrics from tracker's last stage metadata
 						kb_stage_meta = {}
 						for stage in getattr(tracker, "_stages", []):
 							if stage.get("name") == "kb_refinement":
@@ -324,7 +296,7 @@ class ContextEngineService:
 							kb_refinement_pass2_tokens=kb_stage_meta.get("pass2_token_usage", {}).get("total", 0),
 						)
 
-				await self._run_grounding_guard(
+				grounding_result=await self._run_grounding_guard(
 					request=request,
 					llm_result=llm_result,
 					context_strategy=context_strategy,
@@ -337,14 +309,7 @@ class ContextEngineService:
 					cache_tier=None,
 				)
 				
-				# ───────────────────────────────────────────────────────────────
-				# POST-LLM PHASE (async, non-blocking)
-				# ───────────────────────────────────────────────────────────────
 				await self.post_llm_phase.execute(request, llm_result, pre_llm_result, tracker)
-				
-				# ───────────────────────────────────────────────────────────────
-				# RETURN RESPONSE
-				# ───────────────────────────────────────────────────────────────
 				tracker.complete(response=llm_result.response_text, status="success",
 								 metadata={"response_mode": response_mode})
 				
@@ -364,14 +329,16 @@ class ContextEngineService:
 						"selected_tools", []
 					),
 				)
-				return InternalResponseBundle(public=public, tool_messages=tool_messages)
+				return InternalResponseBundle(
+					public=public,
+					tool_messages=tool_messages,
+					grounding_guard_result=self._grounding_result_to_dict(grounding_result),
+				)
 			
 			except ContextEngineException:
-				# Re-raise domain exceptions (already have context)
 				tracker.complete(status="error")
 				raise
 			except Exception as e:
-				# Wrap unexpected exceptions
 				tracker.log_error(e, stage="request_processing")
 				tracker.complete(status="error")
 				raise ContextEngineException(message=f"Request processing failed: {str(e)}", stage="request_processing",
@@ -427,6 +394,7 @@ class ContextEngineService:
 			)
 			result=await self.grounding_guard.evaluate(evaluation_input)
 			self._mark_grounding_result(context_strategy=context_strategy, result=result)
+			self._attach_grounding_result(mcp_context=mcp_context, result=result)
 			tracker.end_stage("grounding_guard", metadata={
 				"grounding_mode": result.grounding_mode.value,
 				"grounding_passed": result.grounding_passed,
@@ -471,6 +439,21 @@ class ContextEngineService:
 			grounding_reason=result.grounding_reason,
 			guard_schema_version=result.guard_schema_version,
 		)
+
+	@staticmethod
+	def _attach_grounding_result(*, mcp_context: Any, result: GroundingGuardResult) -> None:
+		if not mcp_context or not result:
+			return
+		result_dict=result.model_dump(mode="json")
+		try:
+			setattr(mcp_context, "grounding_guard_result", result_dict)
+		except Exception:
+			if hasattr(mcp_context, "memory") and isinstance(getattr(mcp_context, "memory", None), dict):
+				mcp_context.memory["_grounding_guard_result"]=result_dict
+
+	@staticmethod
+	def _grounding_result_to_dict(result: Optional[GroundingGuardResult]) -> Optional[Dict[str, Any]]:
+		return result.model_dump(mode="json") if result else None
 
 	@staticmethod
 	def _strategy_to_dict(strategy: Any) -> Dict[str, Any]:
@@ -528,6 +511,7 @@ class ContextEngineService:
 				tool_names=tools_used[:8],
 				source_count=0,
 			)
+
 		return CEResponseData(
 			request_id=getattr(request, "request_id", None),
 			trace_id=trace_id,

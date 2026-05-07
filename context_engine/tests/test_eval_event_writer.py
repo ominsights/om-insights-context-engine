@@ -64,6 +64,36 @@ async def test_eval_event_writer_handles_turn_completed():
 
 
 @pytest.mark.asyncio
+async def test_eval_event_writer_uses_explicit_guard_result_and_tool_evidence_counts():
+	store=_Store()
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "Grounded answer",
+		"grounding_guard_result": {
+			"grounding_mode": "document_grounded",
+			"grounding_passed": True,
+			"grounding_action": "pass",
+			"grounding_reason": "document_grounded_evidence_present",
+			"guard_schema_version": "grounding_guard.v1",
+			"observed_checks": {"zero_evidence": {"usable_evidence_count": 2}},
+		},
+		"tool_results": [
+			{"tool_name": "document_search", "content": "Evidence A"},
+			{"tool_name": "document_search", "content": "Evidence B"},
+		],
+	})
+
+	event=store.events[0]
+	assert event.evidence_counts["tool_result_count"] == 2
+	assert event.evidence_counts["usable_evidence_count"] == 2
+	assert event.evidence_excerpt == "Evidence A\n\nEvidence B"
+	assert event.tools["executed_tools"] == ["document_search"]
+
+
+@pytest.mark.asyncio
 async def test_eval_event_writer_handles_cache_hit_served():
 	store=_Store()
 	writer=EvalEventWriter(event_store=store)
@@ -86,6 +116,32 @@ async def test_eval_event_writer_handles_cache_hit_served():
 	assert store.events[0].event_name == "cache_hit_served"
 	assert store.events[0].cache_tier == "exact"
 	assert store.events[0].guard_result.grounding_action == "would_revalidate_cache"
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_reconstructs_cache_hit_guard_result_from_context_strategy():
+	store=_Store()
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="cache_hit_served", payload={
+		"request_id": "req-cache",
+		"business_id": "biz-1",
+		"cache_tier": "exact",
+		"context_strategy": {
+			"actual": {
+				"grounding_mode": "document_grounded",
+				"grounding_passed": True,
+				"grounding_action": "pass",
+				"grounding_reason": "document_grounded_evidence_present",
+				"guard_schema_version": "grounding_guard.v1",
+			}
+		},
+	})
+
+	event=store.events[0]
+	assert event.guard_result is not None
+	assert event.guard_result.grounding_mode == "document_grounded"
+	assert event.guard_result.grounding_passed is True
 
 
 @pytest.mark.asyncio
@@ -125,4 +181,3 @@ async def test_mongo_eval_event_store_fail_open():
 
 	# No exception is the contract; store failure is swallowed.
 	assert True
-
