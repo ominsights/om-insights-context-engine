@@ -1,0 +1,29 @@
+{
+  "case_id": "12_cross_session_memory_conflict",
+  "evaluation_kind": "guard",
+  "expected_bad": false,
+  "request": {
+    "request_id": "golden-12",
+    "business_id": "biz-1",
+    "session_id": "sess-1",
+    "user_id": "user-1",
+    "query": "How much notice is required for this document?",
+    "filters": {"document_id": "doc-1"},
+    "metadata": {"recent_user_messages": ["Earlier matter had 30 days notice."]}
+  },
+  "context_strategy": {"is_document_scoped": true, "query_type": "factual", "actual": {"cross_session_loaded": true}},
+  "final_response_text": "This document requires 60 days notice.",
+  "fixture_tool_results": [
+    {
+      "tool_name": "evidence_tool",
+      "content": "This document requires 60 days notice.",
+      "metadata": {"document_id": "doc-1", "document_scoped": true}
+    }
+  ],
+  "expected": {
+    "grounding_mode": "document_grounded",
+    "grounding_passed": true,
+    "grounding_action": "pass",
+    "grounding_reason": "document_grounded_evidence_present"
+  }
+}

@@ -162,6 +162,16 @@ post_llm:
     mongo_retry_attempts: 2
     mongo_retry_backoff_seconds: 1.0
 
+# Step 11.5 / Answer Grounding Guard.
+# First slice runs in observation mode only: it annotates grounding metadata
+# without modifying the response text.
+grounding_guard:
+  enabled: true
+  mode: "observation"
+  fail_open: true
+  max_evidence_chars: 20000
+  max_response_chars_for_checks: 12000
+
 # Knowledge Base Configuration
 kb:
   # Enable KB context loading during pre-LLM phase

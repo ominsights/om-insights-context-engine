@@ -32,11 +32,14 @@ Architecture:
 └─────────────────────────────────────────────────────────────────────┘
 """
 
-from typing import Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable, Literal
+from typing import TYPE_CHECKING, Protocol, Dict, List, Any, Optional, Tuple, runtime_checkable, Literal
 
 from langchain_core.messages import BaseMessage
 
 from context_engine.models.model_selection import ModelSelectionResult
+
+if TYPE_CHECKING:
+	from context_engine.models.grounding import EvalEvent, GroundingEvaluationInput, GroundingGuardResult
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -188,6 +191,47 @@ class ModelSelectorProtocol(Protocol):
 
 	def select(self, policy: Optional[Any] = None) -> ModelSelectionResult:
 		"""Return the model selection for this request."""
+		...
+
+
+@runtime_checkable
+class AnswerGroundingGuardProtocol(Protocol):
+	"""Evaluates the final answer against already-available grounding evidence."""
+
+	async def evaluate(self, evaluation_input: "GroundingEvaluationInput") -> "GroundingGuardResult":
+		"""Return the deterministic grounding decision for a response."""
+		...
+
+
+@runtime_checkable
+class GroundingModeDeriverProtocol(Protocol):
+	"""Derives the request grounding mode from existing CE signals."""
+
+	def derive(self, request: Any, context_strategy: Any = None, mcp_context: Any = None) -> Any:
+		"""Return a GroundingMode-compatible value."""
+		...
+
+
+@runtime_checkable
+class GroundingEvidenceExtractorProtocol(Protocol):
+	"""Extracts a reusable evidence snapshot from tool messages or cached results."""
+
+	def extract(
+		self,
+		tool_messages: Optional[Any] = None,
+		tool_stage_summary: Optional[Dict[str, Any]] = None,
+		request_filters: Optional[Dict[str, Any]] = None,
+	) -> Any:
+		"""Return a GroundingEvidenceSnapshot-compatible value."""
+		...
+
+
+@runtime_checkable
+class EvalEventStoreProtocol(Protocol):
+	"""Stores versioned evaluation events outside the response path."""
+
+	async def write_event(self, event: "EvalEvent") -> bool:
+		"""Persist an eval event. Implementations must fail open."""
 		...
 
 

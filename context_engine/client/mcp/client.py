@@ -17,6 +17,7 @@ Flow:
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from typing import Optional
@@ -574,6 +575,7 @@ class MCPClient(ToolExecutorProtocol):
 			or active_tools
 			or generic_help_query
 			or query_type == "conversational"
+			or not self._looks_document_grounded_query((query or "").lower(), query_type or "unknown")
 		):
 			return tool_result_messages, tool_calls, []
 
@@ -1205,15 +1207,16 @@ class MCPClient(ToolExecutorProtocol):
 
 	@staticmethod
 	def _looks_document_grounded_query(query_lower: str, query_type: str) -> bool:
+		if MCPClient._is_capability_help_query(query_lower):
+			return False
 		if query_type == "conversational":
 			return False
-		if query_type in {"comparative", "follow_up"}:
-			return True
 		document_markers=(
 			"document", "documents", "file", "files", "case file", "case files",
 			"agreement", "contract", "minutes", "email", "emails", "policy",
 			"policies", "statement", "statements", "judgment", "judgments",
-			"report", "reports",
+			"report", "reports", "payment terms", "termination clause",
+			"liability clause", "key dates", "uploaded", "source", "evidence",
 		)
 		return any(marker in query_lower for marker in document_markers)
 
@@ -1224,7 +1227,7 @@ class MCPClient(ToolExecutorProtocol):
 
 	@staticmethod
 	def _is_capability_help_query(query_lower: str) -> bool:
-		query_normalized=" ".join((query_lower or "").split())
+		query_normalized=" ".join(re.sub(r"[^a-z0-9\s]", " ", query_lower or "").split())
 		if not query_normalized:
 			return False
 		generic_queries={
@@ -1233,6 +1236,7 @@ class MCPClient(ToolExecutorProtocol):
 			"hi",
 			"hey",
 			"help me",
+			"hello what can you do",
 			"can you help",
 			"what can you do",
 			"how can you help",

@@ -1,0 +1,25 @@
+{
+  "case_id": "10_kb_pass2_introduces_new_date",
+  "evaluation_kind": "guard",
+  "expected_bad": true,
+  "request": {
+    "request_id": "golden-10",
+    "business_id": "biz-1",
+    "session_id": "sess-1",
+    "user_id": "user-1",
+    "query": "Format this answer using my checklist.",
+    "metadata": {"kb_entry_ids": ["kb-1"]}
+  },
+  "context_strategy": {"is_document_scoped": false, "query_type": "analytical", "actual": {"kb_entries_loaded": 1}},
+  "pass1_response_text": "ACME has a cap of 100.",
+  "final_response_text": "Checklist result: ACME cap: 100. Effective date: 2027.",
+  "fixture_tool_results": [
+    {"tool_name": "context_tool", "content": "ACME has a cap of 100."}
+  ],
+  "expected": {
+    "grounding_mode": "kb_grounded",
+    "grounding_passed": false,
+    "grounding_action": "would_qualify",
+    "grounding_reason": "kb_refinement_new_claims"
+  }
+}

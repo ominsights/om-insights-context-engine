@@ -153,3 +153,20 @@ def test_auto_materialization_base_args_uses_active_document_focus():
 
 	assert args["query"] == "summarize payment impact"
 	assert args["document_id"] == "02_Vendor_Services_Agreement_and_Change_Orders.docx"
+
+
+def test_retrieval_fallback_does_not_treat_generic_help_as_document_grounded():
+	assert MCPClient._is_capability_help_query("hello, what can you do?")
+	assert not MCPClient._looks_document_grounded_query("hello, what can you do?", "comparative")
+
+
+def test_retrieval_fallback_does_not_treat_general_comparison_as_document_grounded():
+	query="what is the difference between an llc and a partnership?"
+
+	assert not MCPClient._looks_document_grounded_query(query, "comparative")
+
+
+def test_retrieval_fallback_keeps_document_comparison_coverage():
+	query="compare the payment terms across my uploaded contracts"
+
+	assert MCPClient._looks_document_grounded_query(query, "comparative")

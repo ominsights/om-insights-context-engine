@@ -29,6 +29,7 @@ from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.dedup.tiered_cache import TieredCache
 from context_engine.core.interfaces import PostTurnHookProtocol
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.grounding import GroundingAction, GroundingGuardResult, GroundingMode
 from context_engine.models.mcp_response import (
 	CacheMetadata,
 	CEResponseData,
@@ -161,6 +162,8 @@ class CacheInterceptor:
 									cache_tier=tier,
 									cache_hit=True,
 									base=cached.get("context_strategy"),
+									request=request,
+									cached=cached,
 								),
 								execution_warnings=[],
 								debug_logs=["Exact cache hit - full pipeline skipped"] if request.debug else [],
@@ -239,6 +242,9 @@ class CacheInterceptor:
 							response_mode=response_mode,
 							tool_results=scored_tool_results,
 							context_strategy=result.public.context_strategy,
+							grounding_guard_result=self._grounding_guard_result_from_strategy(
+								result.public.context_strategy
+							),
 							metadata={
 								"business_id": request.business_id,
 								"session_id": request.session_id,
@@ -269,9 +275,20 @@ class CacheInterceptor:
 
 	@staticmethod
 	def _cache_context_strategy(*, cache_tier: str, cache_hit: bool,
-								base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+								base: Optional[Dict[str, Any]] = None,
+								request: Optional[Request] = None,
+								cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 		trace=ContextStrategyTrace(**base) if isinstance(base, dict) else ContextStrategyTrace()
 		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
+		grounding_result=CacheInterceptor._cached_grounding_guard_result(cached or {}, request=request)
+		if grounding_result:
+			trace.mark_actual(
+				grounding_mode=grounding_result.grounding_mode.value,
+				grounding_passed=grounding_result.grounding_passed,
+				grounding_action=grounding_result.grounding_action.value,
+				grounding_reason=grounding_result.grounding_reason,
+				guard_schema_version=grounding_result.guard_schema_version,
+			)
 		return trace.to_response_dict()
 
 	@staticmethod
@@ -322,9 +339,56 @@ class CacheInterceptor:
 			"filters": dict(request.filters or {}),
 			"active_tools": list(request.active_tools or []),
 			"context_strategy": dict(response.context_strategy or {}),
+			"grounding_guard_result": self._grounding_guard_result_from_strategy(response.context_strategy),
 			"tool_results": tool_results,
 			"tool_result_count": len(tool_results),
 		}
+
+	@staticmethod
+	def _cached_grounding_guard_result(cached: Dict[str, Any], *, request: Optional[Request]) -> GroundingGuardResult:
+		explicit=cached.get("grounding_guard_result")
+		if isinstance(explicit, GroundingGuardResult):
+			return explicit
+		if isinstance(explicit, dict):
+			try:
+				return GroundingGuardResult(**explicit)
+			except Exception:
+				pass
+		from_strategy=CacheInterceptor._grounding_guard_result_from_strategy(cached.get("context_strategy"))
+		if from_strategy:
+			try:
+				return GroundingGuardResult(**from_strategy)
+			except Exception:
+				pass
+		return GroundingGuardResult(
+			grounding_mode=CacheInterceptor._grounding_mode_for_request(request),
+			grounding_passed=False,
+			grounding_action=GroundingAction.WOULD_REVALIDATE_CACHE,
+			grounding_reason="cache_entry_missing_guard_metadata",
+		)
+
+	@staticmethod
+	def _grounding_guard_result_from_strategy(context_strategy: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+		if not isinstance(context_strategy, dict):
+			return None
+		actual=context_strategy.get("actual") or {}
+		required=("grounding_mode", "grounding_passed", "grounding_action", "grounding_reason", "guard_schema_version")
+		if not isinstance(actual, dict) or not all(actual.get(key) is not None for key in required):
+			return None
+		return {
+			"grounding_mode": actual.get("grounding_mode"),
+			"grounding_passed": actual.get("grounding_passed"),
+			"grounding_action": actual.get("grounding_action"),
+			"grounding_reason": actual.get("grounding_reason"),
+			"guard_schema_version": actual.get("guard_schema_version"),
+		}
+
+	@staticmethod
+	def _grounding_mode_for_request(request: Optional[Request]) -> GroundingMode:
+		filters=dict(getattr(request, "filters", None) or {}) if request else {}
+		if any(filters.get(key) for key in ("document_id", "document_ids", "project_id")):
+			return GroundingMode.DOCUMENT_GROUNDED
+		return GroundingMode.GENERAL_REASONING
 
 	async def _run_cache_hit_hooks(self, *, payload: Dict[str, Any]) -> None:
 		results=await asyncio.gather(

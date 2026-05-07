@@ -24,11 +24,14 @@ from context_engine.models.context_loading import ParallelLoadResult
 from context_engine.models.context_needs import ContextNeeds
 from context_engine.models.context_strategy import (ContextPlan, ContextPlanRefinement, ContextStrategyActual,
 												   ContextStrategyTrace)
+from context_engine.models.grounding import (EvalEvent, GroundingAction, GroundingEvaluationInput,
+											 GroundingEvidenceSnapshot, GroundingGuardResult, GroundingMode)
 # Phase Results
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 
 __all__=["ToolCacheEntry", "CompressedHistory", "OptimizedContext", "ParallelLoadResult", "ContextNeeds",
 		 "ContextPlan", "ContextStrategyActual", "ContextStrategyTrace", "BusinessContext",
-		 "ContextPlanRefinement",
+		 "ContextPlanRefinement", "GroundingMode", "GroundingAction", "GroundingGuardResult",
+		 "GroundingEvidenceSnapshot", "GroundingEvaluationInput", "EvalEvent",
 		 # Phase results
 		 "PreLLMResult", "LLMResult", ]

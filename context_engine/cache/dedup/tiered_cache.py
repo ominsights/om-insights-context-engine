@@ -136,7 +136,8 @@ class TieredCache:
 	async def set(self, request: Any, scope: CacheScope, response: str, response_mode: str = None,
 				  metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None,
 				  tool_results: Optional[Any] = None,
-				  context_strategy: Optional[Dict[str, Any]] = None) -> None:
+				  context_strategy: Optional[Dict[str, Any]] = None,
+				  grounding_guard_result: Optional[Dict[str, Any]] = None) -> None:
 		"""
 		Write response to both tiers.
 
@@ -158,6 +159,7 @@ class TieredCache:
 			"response_mode": response_mode,
 			"tool_results": tool_results,
 			"context_strategy": context_strategy,
+			"grounding_guard_result": grounding_guard_result,
 			"request_signature": scope.response_signature.signature_hash,
 		}
 		await self.exact.set(request.query, scope, cache_data, ttl=ttl)
@@ -173,6 +175,7 @@ class TieredCache:
 				"response_mode": response_mode,
 				"tool_results": tool_results,
 				"context_strategy": context_strategy,
+				"grounding_guard_result": grounding_guard_result,
 			}
 			await self.semantic.set_payload(request, scope, payload)
 	

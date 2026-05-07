@@ -142,6 +142,8 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 		
 		# Step 3: Execute MCP Tools
 		tool_result=await self._execute_tools(mcp_context, tracker)
+		mcp_context.tool_results=list(getattr(tool_result, "tool_result_messages", None) or [])
+		mcp_context.tool_metadata_by_name=getattr(tool_result, "tool_metadata_by_name", {}) or {}
 		if getattr(mcp_context, "context_strategy", None):
 			mcp_context.context_strategy.mark_actual(
 				tool_calls_count=len(tool_result.tool_calls) if tool_result.tool_calls else 0,
@@ -197,6 +199,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
 					empty_tools.append(name)
 		return {
 			"selected_tools": list(dict.fromkeys(selected_tools)),
+			"executed_tools": list(dict.fromkeys(selected_tools)),
 			"tool_selection_source": (
 				"user" if bool(getattr(request, "active_tools", None))
 				else ("llm" if selected_tools else "none")

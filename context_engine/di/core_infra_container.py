@@ -41,6 +41,7 @@ import os
 from typing import Any, Dict
 
 from dependency_injector import containers, providers
+from context_engine.memory.local_llm import LocalDeterministicChatModel
 from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
 
 # Bedrock is imported lazily to avoid hard dep in dev environments
@@ -128,6 +129,7 @@ def _create_llm_from_config(config, role: str = "synthesis"):
 	Provider selection (via config.llm.roles.<role>.provider or config.llm.provider):
 	  - "openai" (default): TokenAwareChatOpenAI — works with GPT-5, gpt-4o, etc.
 	  - "bedrock": ChatBedrock from langchain_aws — uses AWS Bedrock runtime.
+	  - "local": deterministic local model for dev/integration validation only.
 	"""
 	provider = os.getenv("LLM_PROVIDER") or _get_role_config_value(config, role, "provider", "openai") or "openai"
 	provider = str(provider).lower().strip()
@@ -149,6 +151,9 @@ def _create_llm_from_config(config, role: str = "synthesis"):
 			region_name=region,
 			model_kwargs={"temperature": temperature},
 		)
+	if provider == "local":
+		logger.info("Using LocalDeterministicChatModel LLM", role=role)
+		return LocalDeterministicChatModel(role=role)
 	else:
 		# Default: OpenAI via TokenAwareChatOpenAI
 		model = os.getenv("CONTEXT_ENGINE_MODEL") or _get_role_config_value(config, role, "model", "gpt-4.1")

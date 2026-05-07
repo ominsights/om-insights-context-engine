@@ -63,6 +63,10 @@ class MCPContext(BaseModel):
 												  description="The strictly typed Policy/Template runtime contract passed to Tools/LLMs")
 	active_tools: List[str]=Field(default_factory=list,
 								  description="List of MCP tool names that are available for execution in this context")
+	tool_results: List[BaseMessage]=Field(default_factory=list,
+										  description="Tool result messages produced during Pre-LLM execution")
+	tool_metadata_by_name: Dict[str, Dict[str, Any]]=Field(default_factory=dict,
+														   description="MCP tool metadata keyed by tool name for downstream policy and grounding decisions")
 	
 	# Execution governance
 	policy: ExecutionPolicy=Field(default_factory=ExecutionPolicy,

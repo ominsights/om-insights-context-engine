@@ -1,0 +1,28 @@
+{
+  "case_id": "07_required_active_tool_empty",
+  "evaluation_kind": "guard",
+  "expected_bad": true,
+  "request": {
+    "request_id": "golden-07",
+    "business_id": "biz-1",
+    "session_id": "sess-1",
+    "user_id": "user-1",
+    "query": "Use evidence_tool to find the cap.",
+    "filters": {"document_id": "doc-1"},
+    "active_tools": ["evidence_tool"]
+  },
+  "context_strategy": {"is_document_scoped": true, "query_type": "factual", "actual": {}},
+  "final_response_text": "The cap is 100.",
+  "fixture_tool_results": [
+    {
+      "tool_name": "evidence_tool",
+      "content": "{\"success\": true, \"document_scoped\": true, \"document_id\": \"doc-1\", \"data\": {\"raw_chunks\": []}}"
+    }
+  ],
+  "expected": {
+    "grounding_mode": "document_grounded",
+    "grounding_passed": false,
+    "grounding_action": "would_refuse",
+    "grounding_reason": "document_grounded_no_usable_evidence"
+  }
+}
