@@ -58,3 +58,9 @@ Thumbs.db
 *~
 
 .kiro
+
+# Mypy cache
+.mypy_cache/
+
+# IDE settings
+.vscode/
