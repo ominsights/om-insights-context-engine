@@ -63,12 +63,20 @@ class MCPContext(BaseModel):
 												  description="The strictly typed Policy/Template runtime contract passed to Tools/LLMs")
 	active_tools: List[str]=Field(default_factory=list,
 								  description="List of MCP tool names that are available for execution in this context")
+	tool_results: List[BaseMessage]=Field(default_factory=list,
+										  description="Tool result messages produced during Pre-LLM execution")
+	tool_metadata_by_name: Dict[str, Dict[str, Any]]=Field(default_factory=dict,
+														   description="MCP tool metadata keyed by tool name for downstream policy and grounding decisions")
 	
 	# Execution governance
 	policy: ExecutionPolicy=Field(default_factory=ExecutionPolicy,
 								  description="Execution policy governing tool selection, caching, and output behavior")
 	context_strategy: Optional[ContextStrategyTrace]=Field(default=None,
 														   description="Response-safe strategy trace for context planning and execution")
+	grounding_guard_result: Optional[Dict[str, Any]]=Field(
+		default=None,
+		description="Internal full Step 11.5 guard result for cache/eval sinks; public response uses context_strategy.actual",
+	)
 	
 	# Final output
 	response: Optional[str]=Field(None, description="Final generated response from the LLM")

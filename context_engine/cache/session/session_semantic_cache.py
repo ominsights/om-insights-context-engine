@@ -88,7 +88,7 @@ class SessionSemanticCache:
 			return False
 
 	def _build_meta_key(self, scope: CacheScope) -> str:
-		return f"{self.cache_prefix}:{scope.business_id}:{scope.session_id}:{scope.response_signature.key_suffix}:meta"
+		return f"{self.cache_prefix}:{scope.scope_key}:meta"
 
 	def _build_payload_key(self, entry_id: str) -> str:
 		return f"{self.cache_prefix}:payload:{entry_id}"

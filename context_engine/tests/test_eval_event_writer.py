@@ -1,0 +1,183 @@
+import pytest
+
+from context_engine.evaluation.event_store import MongoEvalEventStore
+from context_engine.evaluation.event_writer import EvalEventWriter
+
+
+class _Store:
+	def __init__(self, fail=False):
+		self.fail=fail
+		self.events=[]
+
+	async def write_event(self, event):
+		if self.fail:
+			raise RuntimeError("store down")
+		self.events.append(event)
+		return True
+
+
+class _Mongo:
+	def __init__(self, fail=False):
+		self.fail=fail
+		self.inserted=[]
+
+	def insert_one(self, collection_name, document):
+		if self.fail:
+			raise RuntimeError("mongo down")
+		self.inserted.append((collection_name, document))
+		return "inserted-1"
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_handles_turn_completed():
+	store=_Store()
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"trace_id": "trace-1",
+		"business_id": "biz-1",
+		"session_id": "sess-1",
+		"query": "Question",
+		"response_text": "Answer",
+		"response_mode": "auto",
+		"filters": {"project_id": "project-a"},
+		"context_strategy": {
+			"actual": {
+				"grounding_mode": "document_grounded",
+				"grounding_passed": True,
+				"grounding_action": "pass",
+				"grounding_reason": "document_grounded_evidence_present",
+				"guard_schema_version": "grounding_guard.v1",
+				"tool_result_count": 1,
+			}
+		},
+		"tool_stage": {"selected_tools": ["evidence_tool"]},
+	})
+
+	assert len(store.events) == 1
+	event=store.events[0]
+	assert event.eval_schema_version == "eval.v1"
+	assert event.event_name == "turn_completed"
+	assert event.guard_result.grounding_passed is True
+	assert event.request_scope["project_id"] == "project-a"
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_uses_explicit_guard_result_and_tool_evidence_counts():
+	store=_Store()
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "Grounded answer",
+		"grounding_guard_result": {
+			"grounding_mode": "document_grounded",
+			"grounding_passed": True,
+			"grounding_action": "pass",
+			"grounding_reason": "document_grounded_evidence_present",
+			"guard_schema_version": "grounding_guard.v1",
+			"observed_checks": {"zero_evidence": {"usable_evidence_count": 2}},
+		},
+		"tool_results": [
+			{"tool_name": "document_search", "content": "Evidence A"},
+			{"tool_name": "document_search", "content": "Evidence B"},
+		],
+	})
+
+	event=store.events[0]
+	assert event.evidence_counts["tool_result_count"] == 2
+	assert event.evidence_counts["usable_evidence_count"] == 2
+	assert event.evidence_excerpt == "Evidence A\n\nEvidence B"
+	assert event.tools["executed_tools"] == ["document_search"]
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_handles_cache_hit_served():
+	store=_Store()
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="cache_hit_served", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "Cached",
+		"cache_tier": "exact",
+		"grounding_guard_result": {
+			"grounding_mode": "general_reasoning",
+			"grounding_passed": False,
+			"grounding_action": "would_revalidate_cache",
+			"grounding_reason": "cache_entry_missing_guard_metadata",
+			"guard_schema_version": "grounding_guard.v1",
+		},
+	})
+
+	assert len(store.events) == 1
+	assert store.events[0].event_name == "cache_hit_served"
+	assert store.events[0].cache_tier == "exact"
+	assert store.events[0].guard_result.grounding_action == "would_revalidate_cache"
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_reconstructs_cache_hit_guard_result_from_context_strategy():
+	store=_Store()
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="cache_hit_served", payload={
+		"request_id": "req-cache",
+		"business_id": "biz-1",
+		"cache_tier": "exact",
+		"context_strategy": {
+			"actual": {
+				"grounding_mode": "document_grounded",
+				"grounding_passed": True,
+				"grounding_action": "pass",
+				"grounding_reason": "document_grounded_evidence_present",
+				"guard_schema_version": "grounding_guard.v1",
+			}
+		},
+	})
+
+	event=store.events[0]
+	assert event.guard_result is not None
+	assert event.guard_result.grounding_mode == "document_grounded"
+	assert event.guard_result.grounding_passed is True
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_disabled_skips():
+	store=_Store()
+	writer=EvalEventWriter(event_store=store, enabled=False)
+
+	await writer.handle(event_name="turn_completed", payload={"business_id": "biz-1"})
+
+	assert store.events == []
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_fail_open_does_not_log_raw_answer(caplog):
+	store=_Store(fail=True)
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "SECRET RAW ANSWER",
+	})
+
+	assert "SECRET RAW ANSWER" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_mongo_eval_event_store_fail_open():
+	store=MongoEvalEventStore(mongo_adapter=_Mongo(fail=True), collection_name="eval_events")
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "Answer",
+	})
+
+	# No exception is the contract; store failure is swallowed.
+	assert True

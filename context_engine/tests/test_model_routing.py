@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.execution_policy import ExecutionPolicy
+from context_engine.memory.local_llm import LocalDeterministicChatModel
 from context_engine.phases.llm.default_llm_phase import DefaultLLMPhase
 from context_engine.phases.llm.model_selector import DefaultModelSelector
 
@@ -67,3 +68,39 @@ async def test_llm_phase_routes_by_policy_and_records_selection():
 	assert strategy.actual.llm_timeout_seconds == 10
 	assert tracker.metadata["llm_invocation"]["llm_model_label"] == "gpt-fast"
 
+
+@pytest.mark.asyncio
+async def test_local_deterministic_model_selects_document_search_without_vendor_key():
+	model=LocalDeterministicChatModel()
+	tool=SimpleNamespace(name="document_search")
+
+	result=await model.bind_tools([tool]).ainvoke([HumanMessage(content="Find the payment clause in my contract")])
+
+	assert result.tool_calls[0]["name"] == "document_search"
+
+
+@pytest.mark.asyncio
+async def test_local_deterministic_model_returns_refinement_json_for_context_plan_prompt():
+	model=LocalDeterministicChatModel()
+
+	result=await model.ainvoke([
+		SystemMessage(content='Return valid JSON only. JSON schema: {"effective_query": "", "confidence": 0.0, "layout_hint": "standard"}'),
+		HumanMessage(content="Refine this query:\nTell me more about that last point."),
+	])
+
+	assert '"effective_query"' in result.content
+	assert '"confidence"' in result.content
+
+
+@pytest.mark.asyncio
+async def test_local_deterministic_model_does_not_echo_raw_tool_evidence():
+	model=LocalDeterministicChatModel()
+
+	result=await model.ainvoke([
+		HumanMessage(content="What are the payment terms?"),
+		ToolMessage(content='{"results": [{"content": "Payment is due in 60 days."}]}', tool_call_id="call_1"),
+	])
+
+	assert "relevant source material" in result.content
+	assert "60 days" not in result.content
+	assert '{"results"' not in result.content

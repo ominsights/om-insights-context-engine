@@ -80,7 +80,11 @@ def test_prepare_tool_calls_caps_before_injecting_document_and_project_filters()
 	tools=[
 		SimpleNamespace(
 			name="document_search",
-			metadata={"mcp_tool": {"category": "search", "side_effect": "read", "input_schema": {"properties": {}}}},
+			metadata={"mcp_tool": {
+				"category": "search",
+				"side_effect": "read",
+				"input_schema": {"properties": {"query": {}, "document_id": {}, "project_id": {}}},
+			}},
 		),
 		SimpleNamespace(
 			name="risk_review",
@@ -113,6 +117,191 @@ def test_prepare_tool_calls_caps_before_injecting_document_and_project_filters()
 	assert prepared[0]["name"] == "document_search"
 	assert prepared[0]["args"]["document_id"] == "doc-123"
 	assert prepared[0]["args"]["project_id"] == "project-456"
+
+
+def test_prepare_tool_calls_does_not_inject_request_filters_into_undeclared_schema():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="generic_analysis",
+		metadata={"mcp_tool": {
+			"category": "analysis",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+
+	prepared, warnings=client._prepare_tool_calls(
+		query="analyze this",
+		tool_calls=[{"name": "generic_analysis", "args": {"query": "analyze this"}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={"document_id": "doc-123", "project_id": "project-456"},
+		policy=None,
+		context_strategy=None,
+		mcp_context=SimpleNamespace(context_strategy=None),
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert prepared[0]["args"] == {"query": "analyze this"}
+
+
+def test_prepare_tool_calls_injects_uploaded_document_list_scope_for_retrieval_tool():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=None,
+		request=SimpleNamespace(
+			document_filenames=["General Packet.pdf", "Evidence Notes.txt", "General Packet.pdf"]
+		),
+		memory={},
+	)
+
+	prepared, warnings=client._prepare_tool_calls(
+		query="summarize my docs",
+		tool_calls=[{"name": "document_search", "args": {"query": "summarize my docs"}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={"document_search": tool},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=None,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert prepared[0]["args"]["document_ids"] == ["General Packet.pdf", "Evidence Notes.txt"]
+
+
+def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_document_overview():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tools=[
+		SimpleNamespace(
+			name="evidence_finder",
+			metadata={"mcp_tool": {
+				"category": "search",
+				"side_effect": "read",
+				"provides": ["evidence_chunks"],
+				"contract_role": "evidence_provider",
+				"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+			}},
+		),
+		SimpleNamespace(
+			name="document_analyzer",
+			metadata={"mcp_tool": {
+				"category": "analysis",
+				"side_effect": "read",
+				"requires": ["evidence_chunks"],
+				"input_schema": {"properties": {"query": {}, "document_id": {}}},
+			}},
+		),
+	]
+	mcp_context=SimpleNamespace(
+		context_strategy=None,
+		request=SimpleNamespace(
+			document_filenames=["General A.pdf", "General B.pdf", "Project Scope.txt"]
+		),
+		memory={},
+	)
+
+	prepared, warnings=client._prepare_tool_calls(
+		query="I also have other docs can you summarize them as well",
+		tool_calls=[
+			{"name": "document_analyzer", "args": {"query": "summarize General A.pdf"}, "id": "call-1"},
+			{"name": "document_analyzer", "args": {"query": "summarize General B.pdf"}, "id": "call-2"},
+		],
+		tools=tools,
+		tool_by_name={tool.name: tool for tool in tools},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=None,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert [call["name"] for call in prepared] == ["evidence_finder"]
+	assert prepared[0]["args"]["query"] == "I also have other docs can you summarize them as well"
+	assert prepared[0]["args"]["document_ids"] == ["General A.pdf", "General B.pdf", "Project Scope.txt"]
+
+
+def test_prepare_tool_calls_does_not_inject_document_ids_into_undeclared_schema():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tool=SimpleNamespace(
+		name="retrieval_without_scope",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=None,
+		request=SimpleNamespace(document_filenames=["A.pdf", "B.pdf"]),
+		memory={},
+	)
+
+	prepared, warnings=client._prepare_tool_calls(
+		query="summarize these docs",
+		tool_calls=[{"name": "retrieval_without_scope", "args": {"query": "summarize these docs"}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=None,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert "document_ids" not in prepared[0]["args"]
+
+
+def test_prepare_tool_calls_injects_single_document_id_only_when_declared():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="single_doc_tool",
+		metadata={"mcp_tool": {
+			"category": "analysis",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "document_id": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=None,
+		request=SimpleNamespace(document_filenames=["Only.pdf"]),
+		memory={},
+	)
+
+	prepared, warnings=client._prepare_tool_calls(
+		query="summarize this file",
+		tool_calls=[{"name": "single_doc_tool", "args": {"query": "summarize this file"}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=None,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert prepared[0]["args"]["document_id"] == "Only.pdf"
 
 
 @pytest.mark.asyncio
@@ -153,3 +342,51 @@ def test_auto_materialization_base_args_uses_active_document_focus():
 
 	assert args["query"] == "summarize payment impact"
 	assert args["document_id"] == "02_Vendor_Services_Agreement_and_Change_Orders.docx"
+
+
+def test_auto_materialization_base_args_uses_uploaded_document_list_scope_for_provider():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(
+			query="summarize the other docs",
+			filters={},
+			document_filenames=["General A.pdf", "General B.pdf"],
+		),
+		memory={},
+	)
+
+	args=client._auto_materialization_base_args(mcp_context, [], provider)
+
+	assert args["query"] == "summarize the other docs"
+	assert args["document_ids"] == ["General A.pdf", "General B.pdf"]
+
+
+def test_retrieval_fallback_does_not_treat_generic_help_as_document_grounded():
+	assert MCPClient._is_capability_help_query("hello, what can you do?")
+	assert not MCPClient._looks_document_grounded_query("hello, what can you do?", "comparative")
+
+
+def test_retrieval_fallback_does_not_treat_general_comparison_as_document_grounded():
+	query="what is the difference between an llc and a partnership?"
+
+	assert not MCPClient._looks_document_grounded_query(query, "comparative")
+
+
+def test_retrieval_fallback_keeps_document_comparison_coverage():
+	query="compare the payment terms across my uploaded contracts"
+
+	assert MCPClient._looks_document_grounded_query(query, "comparative")
+
+
+def test_draft_arg_inference_stays_domain_neutral():
+	assert MCPClient._infer_draft_tool_args("draft a notice")["document_type"] == "notice"
+	assert MCPClient._infer_draft_tool_args("prepare a reply")["document_type"] == "reply"

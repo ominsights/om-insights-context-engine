@@ -245,7 +245,6 @@ async def run_redis_mongodb_verification_test():
 	try:
 		container=ContainerManager.initialize()
 		service=container.context_engine_service()
-		session_store=container.session_memory_store()
 		
 		# Run a 10-turn session to trigger MongoDB persistence at turn 5 and 10
 		session_id=f"verify_test_{uuid.uuid4().hex[:6]}"
@@ -254,7 +253,7 @@ async def run_redis_mongodb_verification_test():
 		print("\n" + "=" * 70)
 		print("🔍 REDIS & MONGODB VERIFICATION TEST")
 		print("=" * 70)
-		print(f"\nRunning 10-turn session to trigger MongoDB persistence...")
+		print("\nRunning 10-turn session to trigger MongoDB persistence...")
 		print(f"Business: {business_id}")
 		print(f"Session: {session_id}")
 		print("=" * 70)

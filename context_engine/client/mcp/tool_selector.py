@@ -112,7 +112,7 @@ class LLMToolSelector(ToolSelector):
 		tool_selection_hint=kwargs.pop("tool_selection_hint", None)
 
 		# Propagate trace_id from LogContext so MCP server logs correlate with CE logs
-		from shared_layer.logging.context import LogContext as _LogContext
+		from shared_layer.logging import LogContext as _LogContext
 		trace_id=_LogContext.get_dict().get("trace_id")
 
 		merged_config=self._merge_metadata(config, request_id=request_id, business_id=business_id,

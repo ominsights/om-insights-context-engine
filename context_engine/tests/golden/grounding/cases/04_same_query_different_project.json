@@ -1,0 +1,28 @@
+{
+  "case_id": "04_same_query_different_project",
+  "evaluation_kind": "guard",
+  "expected_bad": false,
+  "request": {
+    "request_id": "golden-04",
+    "business_id": "biz-1",
+    "session_id": "sess-1",
+    "user_id": "user-1",
+    "query": "What is the project payment term?",
+    "filters": {"project_id": "project-b"}
+  },
+  "context_strategy": {"is_document_scoped": true, "query_type": "factual", "actual": {}},
+  "final_response_text": "The payment term is net 45.",
+  "fixture_tool_results": [
+    {
+      "tool_name": "evidence_tool",
+      "content": "The payment term is net 45.",
+      "metadata": {"project_id": "project-b", "project_scoped": true}
+    }
+  ],
+  "expected": {
+    "grounding_mode": "document_grounded",
+    "grounding_passed": true,
+    "grounding_action": "pass",
+    "grounding_reason": "document_grounded_evidence_present"
+  }
+}

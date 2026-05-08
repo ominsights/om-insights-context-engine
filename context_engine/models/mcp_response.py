@@ -87,6 +87,7 @@ class InternalResponseBundle:
 
 	public: CEResponseData
 	tool_messages: List[Any]=field(default_factory=list)
+	grounding_guard_result: Optional[Dict[str, Any]]=None
 
 
 class ContextEngineQueryResponse(BaseModel):

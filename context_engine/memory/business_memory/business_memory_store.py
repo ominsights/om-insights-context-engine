@@ -1,4 +1,4 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from shared_layer.logging import StructuredLogger
 
@@ -23,7 +23,13 @@ class BusinessSummaryStore:
 		logger.info(f"[BusinessSummaryStore] Initialized with repository={repository.__class__.__name__}, "
 					f"collection={collection_name}")
 	
-	def get_summaries(self, business_id: str, data_type: str, session_id: str = None) -> Dict[str, Any]:
+	def get_summaries(
+		self,
+		business_id: str,
+		data_type: str,
+		session_id: str = None,
+		user_id: Optional[str] = None,
+	) -> Dict[str, Any]:
 		"""
 		Fetch summaries for a given business and data_type.
 		
@@ -36,9 +42,15 @@ class BusinessSummaryStore:
 			Dictionary containing summary data, or empty dict if not found
 		"""
 		try:
-			summaries=self.repository.get_summary(self.collection_name, business_id, data_type, session_id)
-			logger.info(f"[AI Summaries] Retrieved summary for {business_id}/{data_type}" + (
-				f"/{session_id}" if session_id else ""))
+			try:
+				summaries=self.repository.get_summary(
+					self.collection_name, business_id, data_type, session_id, user_id=user_id)
+			except TypeError:
+				summaries=self.repository.get_summary(self.collection_name, business_id, data_type, session_id)
+			logger.info(
+				f"[AI Summaries] Retrieved summary for {business_id}/{data_type}" + (
+					f"/{user_id or 'nouser'}" if session_id else "") + (
+					f"/{session_id}" if session_id else ""))
 			return summaries
 		except Exception as e:
 			logger.warning(
@@ -71,7 +83,7 @@ class BusinessSummaryStore:
 			return []
 
 	def get_recent_session_summaries(self, business_id: str, data_type: str, *, current_session_id: str = None,
-									 limit: int = 3) -> List[Dict[str, Any]]:
+									 user_id: Optional[str] = None, limit: int = 3) -> List[Dict[str, Any]]:
 		"""
 		Fetch a bounded cross-session summary slice for context loading.
 
@@ -82,6 +94,8 @@ class BusinessSummaryStore:
 		try:
 			capped_limit=max(1, min(int(limit or 3), 10))
 			match={"business_id": business_id, "data_type": data_type}
+			if user_id:
+				match["user_id"]=user_id
 			session_filter={"$exists": True}
 			if current_session_id:
 				session_filter["$ne"]=current_session_id
@@ -101,6 +115,8 @@ class BusinessSummaryStore:
 				# Fallback for test doubles or alternate repositories.
 				all_summaries=self.repository.get_all_session_summaries(self.collection_name, business_id, data_type)
 				summaries=[s for s in all_summaries if s.get("session_id") and s.get("session_id") != current_session_id]
+				if user_id:
+					summaries=[s for s in summaries if s.get("user_id") == user_id]
 
 				def _sort_key(session_doc):
 					ts=session_doc.get("last_updated")
@@ -134,6 +150,7 @@ class BusinessSummaryStore:
 		try:
 			business_id=mcp_context.request.business_id
 			data_type=mcp_context.request.data_type
+			user_id=getattr(mcp_context.request, "user_id", None)
 			session_id=mcp_context.session_id
 			new_memory=mcp_context.response  # expected to be a dict with user_intent_summary
 			
@@ -144,7 +161,8 @@ class BusinessSummaryStore:
 				return False
 			
 			# Add session_id to the summary document for per-session tracking
-			summary_doc={"business_id": business_id, "data_type": data_type, "session_id": session_id, **new_memory
+			summary_doc={"business_id": business_id, "data_type": data_type, "user_id": user_id,
+						 "session_id": session_id, **new_memory
 						 # Includes user_intent_summary, turn_count, last_updated
 						 }
 			

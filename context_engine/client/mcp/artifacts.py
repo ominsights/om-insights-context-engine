@@ -14,16 +14,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
+from context_engine.client.mcp.prompt_safety import sanitize_artifact_payload_for_prompt
+from shared_layer.utils import estimate_payload_tokens
+
 _INTRINSIC_CONTEXT_ARTIFACTS = {"request_context"}
-
-
-def estimate_tokens(value: Any) -> int:
-	"""Cheap, dependency-free token estimate for budgeting decisions."""
-	try:
-		text=json.dumps(value, ensure_ascii=False, default=str)
-	except TypeError:
-		text=str(value)
-	return max(1, len(text) // 4)
 
 
 def get_path(data: Any, path: Optional[str]) -> Any:
@@ -89,7 +83,7 @@ class ToolArtifact:
 
 	def __post_init__(self) -> None:
 		if not self.token_estimate:
-			self.token_estimate=estimate_tokens(self.payload)
+			self.token_estimate=estimate_payload_tokens(self.payload, json_serialize=True)
 
 	def item_count(self) -> Optional[int]:
 		if isinstance(self.payload, list):
@@ -117,7 +111,9 @@ class ToolArtifact:
 			payload, item_truncated=_limit_items(payload, max_items, self.rank_by, prefer)
 			truncated=truncated or item_truncated
 
-		if max_tokens and estimate_tokens(payload) > max_tokens:
+		payload=sanitize_artifact_payload_for_prompt(self.artifact_type, payload)
+
+		if max_tokens and estimate_payload_tokens(payload, json_serialize=True) > max_tokens:
 			payload, token_truncated=_limit_tokens(payload, max_tokens, self.rank_by, prefer)
 			truncated=truncated or token_truncated
 
@@ -319,14 +315,14 @@ def _limit_items(payload: Any, max_items: int, rank_by: Optional[str], prefer: s
 
 
 def _limit_tokens(payload: Any, max_tokens: int, rank_by: Optional[str], prefer: str) -> tuple[Any, bool]:
-	if estimate_tokens(payload) <= max_tokens:
+	if estimate_payload_tokens(payload, json_serialize=True) <= max_tokens:
 		return payload, False
 	if isinstance(payload, list):
 		items=_ranked_items(payload, rank_by, prefer)
 		selected=[]
 		for item in items:
 			candidate=selected + [item]
-			if estimate_tokens(candidate) > max_tokens:
+			if estimate_payload_tokens(candidate, json_serialize=True) > max_tokens:
 				break
 			selected=candidate
 		return selected, len(selected) < len(items)

@@ -207,7 +207,7 @@ class MCPToolLoader(ToolLoader):
 
 		async def execute_via_gateway(**kwargs) -> str:
 			try:
-				from shared_layer.logging.context import LogContext as _LogContext
+				from shared_layer.logging import LogContext as _LogContext
 
 				log_context=_LogContext.get_dict()
 				trace_id=kwargs.pop("_mcp_trace_id", None) or log_context.get("trace_id")

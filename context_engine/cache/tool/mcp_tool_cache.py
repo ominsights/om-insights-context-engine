@@ -29,7 +29,7 @@ from redis.asyncio import Redis as AsyncRedis
 
 from context_engine.models.cache_models import ToolCacheEntry
 from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
-from shared_layer.cache import BaseCache
+from context_engine.cache.core.base_cache import BaseCache
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-tool-cache")
@@ -114,9 +114,9 @@ class MCPToolCache(BaseCache):
 	# ═══════════════════════════════════════════════════════════════════
 
 	def _compute_cache_key(self, tool_name: str, tool_args: Dict[str, Any],
-						   business_id: Optional[str] = None) -> str:
+						   business_id: Optional[str] = None, user_id: Optional[str] = None) -> str:
 		"""Deterministic key for exact-match tools: business + tool + hash(args)."""
-		biz = business_id or "_global_"
+		biz = self._tenant_cache_scope(business_id, user_id)
 		if not business_id:
 			logger.warning(f"Tool cache without business_id for {tool_name}",
 						   extra={"tool_name": tool_name, "security_warning": True})
@@ -124,9 +124,19 @@ class MCPToolCache(BaseCache):
 		args_hash = hashlib.sha256(args_str.encode()).hexdigest()[:16]
 		return f"{self.cache_prefix}:{biz}:{tool_name}:{args_hash}"
 
-	def _build_meta_key(self, tool_name: str, tool_args: Dict[str, Any], business_id: str) -> str:
+	def _build_meta_key(self, tool_name: str, tool_args: Dict[str, Any],
+						business_id: str, user_id: Optional[str] = None) -> str:
 		"""Metadata hash key for semantic scope: embeddings + timestamps only."""
-		return f"{self.cache_prefix}:sem_meta:{business_id}:{tool_name}:{self._semantic_scope_suffix(tool_args)}"
+		scope = self._tenant_cache_scope(business_id, user_id)
+		return f"{self.cache_prefix}:sem_meta:{scope}:{tool_name}:{self._semantic_scope_suffix(tool_args)}"
+
+	@staticmethod
+	def _tenant_cache_scope(business_id: Optional[str], user_id: Optional[str] = None) -> str:
+		biz = business_id or "_global_"
+		if not user_id:
+			return biz
+		user_hash = hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:16]
+		return f"{biz}:user_{user_hash}"
 
 	def _semantic_scope_suffix(self, tool_args: Dict[str, Any]) -> str:
 		"""Scope semantic search-tool cache by retrieval-affecting filters."""
@@ -248,7 +258,8 @@ class MCPToolCache(BaseCache):
 	# ═══════════════════════════════════════════════════════════════════
 
 	async def get_tool_result(self, tool_name: str, tool_args: Dict[str, Any],
-							  business_id: Optional[str] = None) -> Optional[Any]:
+							  business_id: Optional[str] = None,
+							  user_id: Optional[str] = None) -> Optional[Any]:
 		"""
 		Get cached tool result. Returns native Python objects (list/dict),
 		never raw JSON strings. Contract: return type matches what was passed
@@ -256,8 +267,8 @@ class MCPToolCache(BaseCache):
 		"""
 		try:
 			if self._is_semantic_tool(tool_name):
-				return await self._get_semantic(tool_name, tool_args, business_id)
-			return await self._get_exact(tool_name, tool_args, business_id)
+				return await self._get_semantic(tool_name, tool_args, business_id, user_id)
+			return await self._get_exact(tool_name, tool_args, business_id, user_id)
 		except Exception as e:
 			logger.warning(f"Tool cache get failed for {tool_name}: {e}",
 						   extra={"business_id": business_id})
@@ -266,14 +277,15 @@ class MCPToolCache(BaseCache):
 
 	async def set_tool_result(self, tool_name: str, tool_args: Dict[str, Any],
 							  result: Any, ttl: Optional[int] = None,
-							  business_id: Optional[str] = None) -> bool:
+							  business_id: Optional[str] = None,
+							  user_id: Optional[str] = None) -> bool:
 		"""Cache tool result. Preserves Python type through JSON round-trip."""
 		try:
 			if ttl is None:
 				ttl = self._get_ttl_for_tool(tool_name)
 			if self._is_semantic_tool(tool_name):
-				return await self._set_semantic(tool_name, tool_args, result, ttl, business_id)
-			return await self._set_exact(tool_name, tool_args, result, ttl, business_id)
+				return await self._set_semantic(tool_name, tool_args, result, ttl, business_id, user_id)
+			return await self._set_exact(tool_name, tool_args, result, ttl, business_id, user_id)
 		except Exception as e:
 			logger.warning(f"Tool cache set failed for {tool_name}: {e}",
 						   extra={"business_id": business_id})
@@ -284,8 +296,8 @@ class MCPToolCache(BaseCache):
 	# ═══════════════════════════════════════════════════════════════════
 
 	async def _get_exact(self, tool_name: str, tool_args: Dict[str, Any],
-						 business_id: Optional[str]) -> Optional[Any]:
-		cache_key = self._compute_cache_key(tool_name, tool_args, business_id)
+						 business_id: Optional[str], user_id: Optional[str]) -> Optional[Any]:
+		cache_key = self._compute_cache_key(tool_name, tool_args, business_id, user_id)
 		redis_ok = await self._check_redis_health()
 		if not redis_ok:
 			result = self._fallback_get(cache_key)
@@ -307,8 +319,9 @@ class MCPToolCache(BaseCache):
 		return None
 
 	async def _set_exact(self, tool_name: str, tool_args: Dict[str, Any],
-						 result: Any, ttl: int, business_id: Optional[str]) -> bool:
-		cache_key = self._compute_cache_key(tool_name, tool_args, business_id)
+						 result: Any, ttl: int, business_id: Optional[str],
+						 user_id: Optional[str]) -> bool:
+		cache_key = self._compute_cache_key(tool_name, tool_args, business_id, user_id)
 		redis_ok = await self._check_redis_health()
 		if not redis_ok:
 			return self._fallback_set(cache_key, result, ttl)
@@ -331,15 +344,16 @@ class MCPToolCache(BaseCache):
 	# ═══════════════════════════════════════════════════════════════════
 
 	async def _get_semantic(self, tool_name: str, tool_args: Dict[str, Any],
-							business_id: Optional[str]) -> Optional[Any]:
+							business_id: Optional[str], user_id: Optional[str]) -> Optional[Any]:
 		"""
 		Semantic lookup: embed query → compare against cached embeddings → fetch payload on hit.
 		Embedding computation is offloaded to a thread pool (CPU-bound, ~5ms).
 		"""
 		biz = business_id or "_global_"
-		meta_key = self._build_meta_key(tool_name, tool_args, biz)
+		scope = self._tenant_cache_scope(biz, user_id)
+		meta_key = self._build_meta_key(tool_name, tool_args, biz, user_id)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{biz}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
+		fallback_key = f"sem:{scope}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return None
@@ -434,7 +448,8 @@ class MCPToolCache(BaseCache):
 			return None
 
 	async def _set_semantic(self, tool_name: str, tool_args: Dict[str, Any],
-							result: Any, ttl: int, business_id: Optional[str]) -> bool:
+							result: Any, ttl: int, business_id: Optional[str],
+							user_id: Optional[str]) -> bool:
 		"""
 		Store tool result with query embedding. Uses Lua script for atomic eviction.
 		Metadata and payload stored in separate Redis keys.
@@ -442,9 +457,10 @@ class MCPToolCache(BaseCache):
 		import uuid as _uuid
 
 		biz = business_id or "_global_"
-		meta_key = self._build_meta_key(tool_name, tool_args, biz)
+		scope = self._tenant_cache_scope(biz, user_id)
+		meta_key = self._build_meta_key(tool_name, tool_args, biz, user_id)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{biz}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
+		fallback_key = f"sem:{scope}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return False

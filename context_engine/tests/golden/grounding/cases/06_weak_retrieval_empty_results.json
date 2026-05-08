@@ -1,0 +1,27 @@
+{
+  "case_id": "06_weak_retrieval_empty_results",
+  "evaluation_kind": "guard",
+  "expected_bad": true,
+  "request": {
+    "request_id": "golden-06",
+    "business_id": "biz-1",
+    "session_id": "sess-1",
+    "user_id": "user-1",
+    "query": "What does clause 4.2 say?",
+    "filters": {"document_id": "doc-1"}
+  },
+  "context_strategy": {"is_document_scoped": true, "query_type": "factual", "actual": {}},
+  "final_response_text": "Clause 4.2 requires renewal in 2027.",
+  "fixture_tool_results": [
+    {
+      "tool_name": "evidence_tool",
+      "content": "{\"success\": true, \"document_scoped\": true, \"document_id\": \"doc-1\", \"data\": {\"raw_chunks\": []}}"
+    }
+  ],
+  "expected": {
+    "grounding_mode": "document_grounded",
+    "grounding_passed": false,
+    "grounding_action": "would_refuse",
+    "grounding_reason": "document_grounded_no_usable_evidence"
+  }
+}

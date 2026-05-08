@@ -41,6 +41,7 @@ import os
 from typing import Any, Dict
 
 from dependency_injector import containers, providers
+from context_engine.memory.local_llm import LocalDeterministicChatModel
 from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
 
 # Bedrock is imported lazily to avoid hard dep in dev environments
@@ -54,8 +55,43 @@ from context_engine.observability import TelemetryCoordinator
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.core_container import CoreContainer
 from shared_layer.logging import StructuredLogger
+from shared_layer.utils import allow_local_provider_override, is_local_environment
 
 logger=StructuredLogger.get_logger("context-engine")
+
+_CONTEXT_ENGINE_DATABASE_NAME="context-engine"
+_DEFAULT_BUSINESS_DATABASE_NAME="business-service"
+
+
+def _allow_cross_service_mongo_database_override() -> bool:
+	value=os.getenv("ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS", "")
+	return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _validate_context_engine_mongo_database(db_name: Any) -> str:
+	"""Reject Business Service as the Context Engine MongoDB target.
+
+	CE-owned collections such as longterm_summaries and eval_events must not
+	land in the business-service database. Test harnesses can opt out
+	explicitly when they intentionally use shared fake DB names.
+	"""
+	normalized=str(db_name or "").strip()
+	business_db=str(os.getenv("BUSINESS_DATABASE", _DEFAULT_BUSINESS_DATABASE_NAME) or "").strip()
+	blocked_names={_DEFAULT_BUSINESS_DATABASE_NAME}
+	if business_db:
+		blocked_names.add(business_db)
+
+	if normalized in blocked_names and not _allow_cross_service_mongo_database_override():
+		raise ConfigurationError(
+			"Context Engine MongoDB database must not point at the Business Service database",
+			config_key="mongo.db_name",
+			details={
+				"configured_database": normalized,
+				"expected_database": _CONTEXT_ENGINE_DATABASE_NAME,
+				"override": "ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS",
+			},
+		)
+	return normalized
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -128,6 +164,7 @@ def _create_llm_from_config(config, role: str = "synthesis"):
 	Provider selection (via config.llm.roles.<role>.provider or config.llm.provider):
 	  - "openai" (default): TokenAwareChatOpenAI — works with GPT-5, gpt-4o, etc.
 	  - "bedrock": ChatBedrock from langchain_aws — uses AWS Bedrock runtime.
+	  - "local": deterministic local model for dev/integration validation only.
 	"""
 	provider = os.getenv("LLM_PROVIDER") or _get_role_config_value(config, role, "provider", "openai") or "openai"
 	provider = str(provider).lower().strip()
@@ -149,6 +186,15 @@ def _create_llm_from_config(config, role: str = "synthesis"):
 			region_name=region,
 			model_kwargs={"temperature": temperature},
 		)
+	if provider == "local":
+		environment=os.getenv("ENVIRONMENT", "local")
+		if not is_local_environment(environment) and not allow_local_provider_override():
+			raise ConfigurationError(
+				"LLM_PROVIDER=local is only allowed in local/dev/test environments",
+				details={"provider": provider, "environment": environment, "role": role},
+			)
+		logger.info("Using LocalDeterministicChatModel LLM", role=role)
+		return LocalDeterministicChatModel(role=role)
 	else:
 		# Default: OpenAI via TokenAwareChatOpenAI
 		model = os.getenv("CONTEXT_ENGINE_MODEL") or _get_role_config_value(config, role, "model", "gpt-4.1")
@@ -229,7 +275,7 @@ def load_runtime_overrides() -> Dict[str, Any]:
 	if os.getenv("MONGODB_URI"):
 		overrides.setdefault("mongo", {})["uri"]=os.getenv("MONGODB_URI")
 	if os.getenv("MONGODB_DATABASE"):
-		overrides.setdefault("mongo", {})["db_name"]=os.getenv("MONGODB_DATABASE")
+		overrides.setdefault("mongo", {})["db_name"]=_validate_context_engine_mongo_database(os.getenv("MONGODB_DATABASE"))
 	if os.getenv("BUSINESS_SERVICE_URL"):
 		overrides.setdefault("kb", {})["business_service_url"]=os.getenv("BUSINESS_SERVICE_URL")
 	if os.getenv("INTERNAL_SERVICE_API_KEY"):
@@ -253,7 +299,8 @@ def validate_core_configuration(container: containers.DeclarativeContainer) -> N
 	
 	try:
 		llm_config = container.config.llm()
-		config_dict={'mongo': {'uri': container.config.mongo.uri(), 'db_name': container.config.mongo.db_name(),
+		mongo_db_name=_validate_context_engine_mongo_database(container.config.mongo.db_name())
+		config_dict={'mongo': {'uri': container.config.mongo.uri(), 'db_name': mongo_db_name,
 							   'collection_name': container.config.mongo.collection_name(), },
 					 'llm': llm_config,
 					 'session_memory': {'use_inmemory_store': container.config.session_memory.use_inmemory_store(),

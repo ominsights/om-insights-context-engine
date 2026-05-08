@@ -44,6 +44,8 @@ from context_engine.di.core_infra_container import (CoreInfraContainer, validate
 # MCP
 from context_engine.di.mcp_client_container import MCPClientContainer
 from context_engine.exceptions.configuration import ConfigurationError
+from context_engine.evaluation.event_store import MongoEvalEventStore
+from context_engine.evaluation.event_writer import EvalEventWriter
 # Fusion (context assembly)
 from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembler
 from context_engine.fusion.message_builder import DefaultMessageBuilder
@@ -53,6 +55,9 @@ from context_engine.fusion.active_focus_resolver import ActiveFocusResolver
 from context_engine.fusion.prompt_builder import PromptBuilder
 from context_engine.fusion.prompt_composer import PromptComposer
 from context_engine.fusion.smart_context_manager import SmartContextManager
+from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
+from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
+from context_engine.grounding.mode_deriver import GroundingModeDeriver
 # Context components
 from context_engine.memory.context_loader import ContextLoader
 from context_engine.memory.kb_context_loader import KBContextLoader
@@ -158,6 +163,22 @@ def provide_model_selector(config, default_model, fast_model, strong_model):
 		default_timeout_seconds=default_timeout,
 		tier_timeouts=tier_timeouts,
 		model_labels=model_labels,
+	)
+
+
+def provide_grounding_guard(config):
+	"""Create the optional answer grounding guard from YAML-backed config."""
+	enabled=_as_bool(_get_config_value(config, "grounding_guard.enabled", True), True)
+	if not enabled:
+		return None
+	return DefaultAnswerGroundingGuard(
+		mode=str(_get_config_value(config, "grounding_guard.mode", "observation") or "observation"),
+		fail_open=_as_bool(_get_config_value(config, "grounding_guard.fail_open", True), True),
+		max_response_chars=int(_get_config_value(
+			config,
+			"grounding_guard.max_response_chars_for_checks",
+			12000,
+		) or 12000),
 	)
 
 
@@ -287,7 +308,8 @@ class ContextEngineContainer(CoreInfraContainer):
 										  timeout=CoreInfraContainer.config.kb.resolve_timeout,
 										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget,
 										  auto_apply_token_budget=CoreInfraContainer.config.kb.auto_apply_token_budget,
-										  auto_apply_max_entries=CoreInfraContainer.config.kb.auto_apply_max_entries, )
+										  auto_apply_max_entries=CoreInfraContainer.config.kb.auto_apply_max_entries,
+										  turn_signal_timeout=CoreInfraContainer.config.post_llm.turn_signal_timeout_seconds, )
 	
 	parallel_context_loader=providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
 												kb_loader=kb_context_loader, timeout=2.0,
@@ -355,7 +377,24 @@ class ContextEngineContainer(CoreInfraContainer):
 	)
 	
 	style_extractor=providers.Singleton(StyleExtractor, llm_model=CoreInfraContainer.llm, )
-	post_turn_hooks=providers.List()
+	eval_event_store=providers.Singleton(
+		MongoEvalEventStore,
+		mongo_adapter=CoreInfraContainer.mongo_adapter,
+		collection_name="eval_events",
+	)
+	eval_event_writer=providers.Singleton(
+		EvalEventWriter,
+		event_store=eval_event_store,
+		enabled=CoreInfraContainer.config.grounding_guard.enabled,
+	)
+	post_turn_hooks=providers.List(eval_event_writer)
+
+	grounding_mode_deriver=providers.Singleton(GroundingModeDeriver)
+	grounding_evidence_extractor=providers.Singleton(
+		GroundingEvidenceExtractor,
+		max_evidence_chars=CoreInfraContainer.config.grounding_guard.max_evidence_chars,
+	)
+	grounding_guard=providers.Singleton(provide_grounding_guard, config=CoreInfraContainer.config)
 	
 	post_llm_phase=providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
 									   timeout_seconds=CoreInfraContainer.config.post_llm.timeout_seconds,
@@ -375,7 +414,10 @@ class ContextEngineContainer(CoreInfraContainer):
 											   telemetry=CoreInfraContainer.telemetry_coordinator,
 											   kb_refinement_phase=kb_refinement_phase,
 											   session_memory_store=CoreInfraContainer.session_memory_store,
-											   summarization_language_model=CoreInfraContainer.summarization_llm, )
+											   summarization_language_model=CoreInfraContainer.summarization_llm,
+											   grounding_guard=grounding_guard,
+											   grounding_mode_deriver=grounding_mode_deriver,
+											   grounding_evidence_extractor=grounding_evidence_extractor, )
 	
 	cache_interceptor=providers.Singleton(CacheInterceptor, service=context_engine_service, tiered_cache=tiered_cache,
 										  enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,

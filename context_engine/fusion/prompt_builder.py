@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 
 from langchain_core.messages import BaseMessage, HumanMessage
 
+from context_engine.client.mcp.prompt_safety import prompt_safe_tool_message
 from context_engine.core.interfaces import PromptBuilderProtocol
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.smart_context_manager import SmartContextManager
@@ -228,6 +229,10 @@ class PromptBuilder(PromptBuilderProtocol):
 		"""
 		variable_context_resources=self._build_variable_context_resources(mcp_context)
 		selected_variable_context=variable_context_resources
+		prompt_tool_result_messages=[
+			prompt_safe_tool_message(message)
+			for message in (tool_result_messages or [])
+		]
 
 		# Optimize context if context manager is available
 		if self.context_manager:
@@ -245,19 +250,20 @@ class PromptBuilder(PromptBuilderProtocol):
 			
 			optimized=await self.context_manager.optimize_context(query=mcp_context.request.query,
 																  chat_history=chat_history, summaries=summary_memory,
-																  tool_results=tool_result_messages,
+																  tool_results=prompt_tool_result_messages,
 																  resources=variable_context_resources,
 																  kb_entries=kb_entries_for_budget,
-																  context_strategy=getattr(mcp_context, "context_strategy", None),
-																  tool_metadata_by_name=tool_metadata_by_name,
-																  evidence_brief_token_reserve=(
-																  	self._evidence_brief_token_reserve if tool_result_messages else 0
-																  ), )
+																	  context_strategy=getattr(mcp_context, "context_strategy", None),
+																	  tool_metadata_by_name=tool_metadata_by_name,
+																	  evidence_brief_token_reserve=(
+																		  self._evidence_brief_token_reserve
+																		  if prompt_tool_result_messages else 0
+																	  ), )
 			
 			# Use optimized context
 			chat_history=optimized.selected_messages
 			summary_memory=optimized.selected_summaries or ""
-			tool_result_messages=optimized.selected_tool_results
+			prompt_tool_result_messages=optimized.selected_tool_results
 			selected_variable_context=optimized.selected_resources
 			
 			# Log optimization metrics for monitoring
@@ -292,7 +298,7 @@ class PromptBuilder(PromptBuilderProtocol):
 		# Build the system prefix from MCP context
 		# Domain-specific instructions + business description are handled by message_builder
 		system_prefix=self.message_builder.build_system_prefix(mcp_context)
-		evidence_brief=self._build_evidence_brief(tool_result_messages, tool_metadata_by_name)
+		evidence_brief=self._build_evidence_brief(prompt_tool_result_messages, tool_metadata_by_name)
 		evidence_brief_tokens=0
 		if evidence_brief:
 			if self.context_manager:
@@ -316,7 +322,7 @@ class PromptBuilder(PromptBuilderProtocol):
 		messages=self.message_builder.assemble_final(system_prefix=system_prefix, chat_history=chat_history,
 													 current_user_turn=HumanMessage(content=current_user_content),
 													 tool_selection_message=selection_message,
-													 tool_result_messages=tool_result_messages,
+													 tool_result_messages=prompt_tool_result_messages,
 													 summary_memory=summary_memory,
 													 variable_context_blocks=self._format_variable_context_blocks(
 														 selected_variable_context), )

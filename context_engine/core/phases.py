@@ -10,7 +10,7 @@ These define contracts for the three main processing phases:
 Each phase is injectable, allowing for easy extension and testing.
 """
 
-from typing import Protocol, List, Any, Optional, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, List, Any, Optional, runtime_checkable
 
 from langchain_core.messages import BaseMessage
 
@@ -163,10 +163,6 @@ class MCPContextAssemblerProtocol(Protocol):
 		"""
 		...
 
-
-# Import result types for type hints (defined in models/phase_results.py)
-# Using forward references to avoid circular imports
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
 	from context_engine.models.phase_results import PreLLMResult, LLMResult

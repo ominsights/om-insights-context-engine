@@ -3,6 +3,7 @@
 FastAPI application for Context Engine.
 """
 
+import os
 import uuid
 
 from fastapi import FastAPI, Request as FastAPIRequest
@@ -21,10 +22,18 @@ from context_engine.di.container_manager import ContainerManager
 from context_engine.exceptions import register_context_engine_errors
 from shared_layer.exceptions import register_exception_handlers
 from shared_layer.logging import StructuredLogger, LoggingMiddleware, DevLoggingMiddleware
+from shared_layer.utils import is_local_environment
 
 logger=StructuredLogger.get_logger("context-engine")
 
 app=FastAPI(title="OmInsights Context Engine", version="2.1.0", )
+
+def _enforce_startup_security(*, environment: str, ce_api_key: str) -> None:
+	"""Fail startup before serving an unauthenticated CE in deployed environments."""
+	if is_local_environment(environment):
+		return
+	if not str(ce_api_key or "").strip():
+		raise RuntimeError("CE_API_KEY is required when ENVIRONMENT is not local/development/test")
 
 
 @app.on_event("startup")
@@ -46,9 +55,12 @@ async def startup_event():
 	import os as _startup_os
 	_env = _startup_os.getenv("ENVIRONMENT", "local").lower()
 	_ce_key = _startup_os.getenv("CE_API_KEY", "")
-	if _env in ("prod", "production", "staging") and not _ce_key:
+	try:
+		_enforce_startup_security(environment=_env, ce_api_key=_ce_key)
+	except RuntimeError:
 		logger.critical("CE_API_KEY is empty in a non-dev environment — CE is running unauthenticated",
 						environment=_env)
+		raise
 
 	container = ContainerManager.get_container()
 
@@ -86,7 +98,7 @@ async def startup_event():
 
 			if tier2_enabled:
 				# Just check if it initializes
-				sem_cache = container.session_semantic_cache()
+				container.session_semantic_cache()
 				logger.info("Tier 2 (session semantic) cache ready")
 			else:
 				logger.info("Tier 2 (session semantic) disabled by feature flag — Tier 1 only")
@@ -150,9 +162,7 @@ async def add_trace_id(request: FastAPIRequest, call_next):
 app.add_middleware(LoggingMiddleware, service="context-engine")
 
 # Dev request/response logging (local only — logs full bodies)
-import os as _os
-
-if _os.getenv("ENVIRONMENT", "local").lower() not in {"prod", "production"}:
+if is_local_environment(os.getenv("ENVIRONMENT", "local")):
 	app.add_middleware(DevLoggingMiddleware, service_name="context-engine")
 
 # Include routers

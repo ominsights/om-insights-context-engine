@@ -17,7 +17,13 @@ async def process_request(request: Request, trace_id: str = None) -> InternalRes
 
 	Sets up logging context and delegates to service.
 	"""
-	setup_request_context(trace_id=trace_id, business_id=request.business_id, session_id=request.session_id, )
+	setup_request_context(
+		trace_id=trace_id,
+		business_id=request.business_id,
+		session_id=request.session_id,
+		user_id=request.user_id,
+		request_id=request.request_id,
+	)
 	
 	container=ContainerManager.get_container()
 	# Use cache_interceptor to wrap service with semantic caching

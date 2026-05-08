@@ -265,7 +265,7 @@ Summary:"""
 				summary=str(response)
 			
 			return summary.strip()
-		except Exception as e:
+		except Exception:
 			# Fallback: create a simple concatenated summary if LLM fails
 			fallback_summary=f"Previous conversation covered: {entities_list}. "
 			fallback_summary+=" ".join(

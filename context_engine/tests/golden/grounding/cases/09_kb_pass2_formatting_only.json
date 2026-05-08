@@ -1,0 +1,25 @@
+{
+  "case_id": "09_kb_pass2_formatting_only",
+  "evaluation_kind": "guard",
+  "expected_bad": false,
+  "request": {
+    "request_id": "golden-09",
+    "business_id": "biz-1",
+    "session_id": "sess-1",
+    "user_id": "user-1",
+    "query": "Format this answer using my checklist.",
+    "metadata": {"kb_entry_ids": ["kb-1"]}
+  },
+  "context_strategy": {"is_document_scoped": false, "query_type": "analytical", "actual": {"kb_entries_loaded": 1}},
+  "pass1_response_text": "ACME has a cap of 100.",
+  "final_response_text": "Checklist result: ACME cap: 100.",
+  "fixture_tool_results": [
+    {"tool_name": "context_tool", "content": "ACME has a cap of 100."}
+  ],
+  "expected": {
+    "grounding_mode": "kb_grounded",
+    "grounding_passed": true,
+    "grounding_action": "pass",
+    "grounding_reason": "kb_grounded_no_failures"
+  }
+}

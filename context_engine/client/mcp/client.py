@@ -17,6 +17,7 @@ Flow:
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from typing import Optional
@@ -434,9 +435,13 @@ class MCPClient(ToolExecutorProtocol):
 		self._hydrate_tool_call_args(query, tool_calls, tool_by_name)
 		tool_calls=self._dedupe_identical_tool_calls(tool_calls, business_id)
 		tool_calls=self._collapse_duplicate_read_only_calls(tool_calls, tool_by_name, active_tools, business_id)
+		tool_calls=self._prefer_evidence_provider_for_multi_document_overview(
+			query, tool_calls, tools, active_tools, mcp_context, business_id
+		)
 		self._log_selected_tools(tool_calls, active_tools, request_filters, business_id)
 		tool_calls=self._cap_tool_calls_by_policy(tool_calls, policy, business_id)
-		self._inject_request_filters(tool_calls, request_filters)
+		self._inject_request_filters(tool_calls, tool_by_name, request_filters)
+		self._inject_request_document_scope(tool_calls, tool_by_name, mcp_context, business_id)
 		self._apply_result_budget_hints(tool_calls, tools, mcp_context)
 		return tool_calls, warnings
 
@@ -487,6 +492,72 @@ class MCPClient(ToolExecutorProtocol):
 			)
 		return deduped_by_name
 
+	def _prefer_evidence_provider_for_multi_document_overview(
+		self,
+		query: str,
+		tool_calls: list[dict],
+		tools: list,
+		active_tools,
+		mcp_context,
+		business_id: str,
+	) -> list[dict]:
+		if active_tools or not tool_calls:
+			return tool_calls
+		if not self._is_request_multi_document_overview(query, mcp_context):
+			return tool_calls
+		provider=self._find_scoped_evidence_provider_tool(tools)
+		if not provider:
+			return tool_calls
+		provider_name=getattr(provider, "name", "")
+		if [call.get("name") for call in tool_calls] == [provider_name]:
+			return tool_calls
+		logger.info(
+			"Using scoped evidence provider only for multi-document overview",
+			extra={
+				"business_id": business_id,
+				"provider_tool": provider_name,
+				"original_tools": [call.get("name") for call in tool_calls],
+				"document_count": len(self._request_document_scope_values(mcp_context)),
+			},
+		)
+		return [{"name": provider_name, "args": {"query": query}, "id": str(uuid.uuid4())}]
+
+	def _find_scoped_evidence_provider_tool(self, tools: list):
+		"""Select a list-scoped evidence provider from tool metadata, not tool names."""
+		candidates=[]
+		for index, tool in enumerate(tools or []):
+			name=getattr(tool, "name", "")
+			if not name or not self._is_auto_selectable_tool(tool):
+				continue
+			if not self._supports_document_list_scope(tool):
+				continue
+			metadata=self._tool_metadata(tool)
+			side_effect=str(metadata.get("side_effect", "") or "read").lower()
+			if side_effect not in {"", "none", "read"}:
+				continue
+			provides=set(provided_artifacts(metadata))
+			contract_role=str(metadata.get("contract_role") or "").lower()
+			category=self._tool_category(tool)
+			is_evidence_provider=(
+				"evidence_chunks" in provides
+				or contract_role in {"evidence_provider", "evidence-producer", "producer"}
+				or category in self.retrieval_tool_categories
+			)
+			if not is_evidence_provider:
+				continue
+			score=0
+			if "evidence_chunks" in provides:
+				score-=3
+			if contract_role in {"evidence_provider", "evidence-producer"}:
+				score-=2
+			if category in self.retrieval_tool_categories:
+				score-=1
+			candidates.append((score, index, tool))
+		if not candidates:
+			return None
+		candidates.sort(key=lambda item: (item[0], item[1]))
+		return candidates[0][2]
+
 	@staticmethod
 	def _log_selected_tools(tool_calls: list[dict], active_tools, request_filters: dict, business_id: str) -> None:
 		logger.info("Tools selected", extra={"business_id": business_id, "selected_count": len(tool_calls),
@@ -505,15 +576,65 @@ class MCPClient(ToolExecutorProtocol):
 			return tool_calls[:max_calls]
 		return tool_calls
 
-	@staticmethod
-	def _inject_request_filters(tool_calls: list[dict], request_filters: dict) -> None:
+	def _inject_request_filters(self, tool_calls: list[dict], tool_by_name: dict, request_filters: dict) -> None:
 		"""Push request-level filters such as document_id/project_id into MCP tool args."""
 		if not request_filters:
 			return
 		for tc in tool_calls:
+			tool=tool_by_name.get(tc.get("name"))
+			properties=self._tool_input_properties(tool)
+			if not properties:
+				continue
+			declared_filters={key: value for key, value in request_filters.items() if key in properties}
+			if not declared_filters:
+				continue
 			if tc.get("args") is None:
 				tc["args"]={}
-			tc["args"].update(request_filters)
+			tc["args"].update(declared_filters)
+
+	def _inject_request_document_scope(
+		self,
+		tool_calls: list[dict],
+		tool_by_name: dict,
+		mcp_context,
+		business_id: str,
+	) -> None:
+		"""
+		Push the request's trusted document list into tools that declare list scope.
+
+		The UI/BS boundary often knows filenames before canonical document IDs.
+		MCP's document search resolver accepts either value, so CE can preserve
+		the user-selected scope without doing a cross-service DB lookup here.
+		"""
+		document_values=self._request_document_scope_values(mcp_context)
+		if not document_values:
+			return
+		injected_tools=[]
+		for call in tool_calls:
+			tool=tool_by_name.get(call.get("name"))
+			properties=self._tool_input_properties(tool)
+			if not properties:
+				continue
+			args=call.get("args") or {}
+			if args.get("document_id") or args.get("document_ids") or args.get("project_id"):
+				continue
+			if "document_ids" in properties:
+				args["document_ids"]=list(document_values)
+				call["args"]=args
+				injected_tools.append({"name": call.get("name"), "scope_field": "document_ids"})
+			elif len(document_values) == 1 and "document_id" in properties:
+				args["document_id"]=document_values[0]
+				call["args"]=args
+				injected_tools.append({"name": call.get("name"), "scope_field": "document_id"})
+		if injected_tools:
+			logger.info(
+				"Injected request document scope into schema-declared tool calls",
+				extra={
+					"business_id": business_id,
+					"document_count": len(document_values),
+					"selected_tools": injected_tools,
+				},
+			)
 
 	@staticmethod
 	def _tool_latency_warnings(tool_result_messages: list) -> list[dict]:
@@ -574,6 +695,7 @@ class MCPClient(ToolExecutorProtocol):
 			or active_tools
 			or generic_help_query
 			or query_type == "conversational"
+			or not self._looks_document_grounded_query((query or "").lower(), query_type or "unknown")
 		):
 			return tool_result_messages, tool_calls, []
 
@@ -725,6 +847,7 @@ class MCPClient(ToolExecutorProtocol):
 				tool_calls, tools, config=getattr(mcp_context, "langchain_config", None),
 				business_id=business_id, session_id=mcp_context.session_id,
 				conversation_id=mcp_context.conversation_id, timeout_override=timeout_override,
+				user_id=getattr(mcp_context.request, "user_id", None),
 				idempotency_key=self._request_idempotency_key(mcp_context))
 			return results, warnings, tool_calls
 
@@ -780,6 +903,7 @@ class MCPClient(ToolExecutorProtocol):
 				ready, tools, config=getattr(mcp_context, "langchain_config", None),
 				business_id=business_id, session_id=mcp_context.session_id,
 				conversation_id=mcp_context.conversation_id, timeout_override=min(timeout_override, phase_timeout),
+				user_id=getattr(mcp_context.request, "user_id", None),
 				idempotency_key=self._request_idempotency_key(mcp_context))
 
 			for call, message in zip(ready, batch_results):
@@ -939,7 +1063,7 @@ class MCPClient(ToolExecutorProtocol):
 				continue
 
 			provider_name = getattr(provider, "name", "")
-			base_args = self._auto_materialization_base_args(mcp_context, tool_calls)
+			base_args = self._auto_materialization_base_args(mcp_context, tool_calls, provider)
 
 			auto_call = {
 				"name": provider_name,
@@ -968,7 +1092,7 @@ class MCPClient(ToolExecutorProtocol):
 
 		return tool_calls, auto_inserted, warnings
 
-	def _auto_materialization_base_args(self, mcp_context, tool_calls: list[dict]) -> dict:
+	def _auto_materialization_base_args(self, mcp_context, tool_calls: list[dict], provider=None) -> dict:
 		"""
 		Build generic provider args from request context.
 
@@ -989,15 +1113,58 @@ class MCPClient(ToolExecutorProtocol):
 					break
 		request_filters=getattr(request, "filters", None) or {}
 		if isinstance(request_filters, dict):
+			properties=self._tool_input_properties(provider) if provider else set()
 			for key, value in request_filters.items():
-				if key and value is not None:
+				if key and value is not None and (not provider or key in properties):
 					base_args.setdefault(key, value)
 		active_focus=(getattr(mcp_context, "memory", {}) or {}).get("active_focus")
 		if isinstance(active_focus, dict) and active_focus.get("focus_type") == "document":
 			focused_document=active_focus.get("document_id") or active_focus.get("document_filename")
 			if focused_document:
 				base_args.setdefault("document_id", focused_document)
+		if provider and not base_args.get("document_id") and not base_args.get("document_ids") and not base_args.get("project_id"):
+			properties=self._tool_input_properties(provider)
+			document_values=self._request_document_scope_values(mcp_context)
+			if self._supports_document_list_scope(provider) and document_values:
+				base_args["document_ids"]=document_values
+			elif "document_id" in properties and len(document_values) == 1:
+				base_args["document_id"]=document_values[0]
 		return base_args
+
+	@staticmethod
+	def _request_document_scope_values(mcp_context) -> list[str]:
+		request=getattr(mcp_context, "request", None)
+		values=[]
+		active_focus=(getattr(mcp_context, "memory", {}) or {}).get("active_focus")
+		if isinstance(active_focus, dict) and active_focus.get("focus_type") == "multi_document":
+			values.extend(active_focus.get("document_ids") or [])
+			values.extend(active_focus.get("document_filenames") or [])
+		values.extend(getattr(request, "document_filenames", None) or [])
+		normalized=[]
+		seen=set()
+		for value in values:
+			text=str(value or "").strip()
+			if not text or text in seen:
+				continue
+			seen.add(text)
+			normalized.append(text)
+		return normalized
+
+	def _is_request_multi_document_overview(self, query: str, mcp_context) -> bool:
+		document_values=self._request_document_scope_values(mcp_context)
+		if len(document_values) <= 1:
+			return False
+		words=set(re.findall(r"\w+", (query or "").lower()))
+		actions={"summarize", "summary", "overview", "explain", "describe"}
+		referents={"all", "each", "every", "other", "them", "these", "those", "documents", "docs", "files"}
+		has_document_reference=bool(words & referents) or any(word.startswith("doc") for word in words)
+		has_overview_action=bool(words & actions)
+		has_plural_reference=bool(words & referents)
+		return has_document_reference and (has_overview_action or has_plural_reference)
+
+	def _supports_document_list_scope(self, tool) -> bool:
+		properties=self._tool_input_properties(tool)
+		return "document_ids" in properties
 
 	def _find_provider_tool(
 		self, artifact_type: str, tools: list,
@@ -1205,15 +1372,15 @@ class MCPClient(ToolExecutorProtocol):
 
 	@staticmethod
 	def _looks_document_grounded_query(query_lower: str, query_type: str) -> bool:
+		if MCPClient._is_capability_help_query(query_lower):
+			return False
 		if query_type == "conversational":
 			return False
-		if query_type in {"comparative", "follow_up"}:
-			return True
 		document_markers=(
-			"document", "documents", "file", "files", "case file", "case files",
+			"document", "documents", "file", "files", "uploaded",
 			"agreement", "contract", "minutes", "email", "emails", "policy",
-			"policies", "statement", "statements", "judgment", "judgments",
-			"report", "reports",
+			"policies", "statement", "statements", "report", "reports",
+			"terms", "clause", "clauses", "key dates", "source", "evidence",
 		)
 		return any(marker in query_lower for marker in document_markers)
 
@@ -1224,7 +1391,7 @@ class MCPClient(ToolExecutorProtocol):
 
 	@staticmethod
 	def _is_capability_help_query(query_lower: str) -> bool:
-		query_normalized=" ".join((query_lower or "").split())
+		query_normalized=" ".join(re.sub(r"[^a-z0-9\s]", " ", query_lower or "").split())
 		if not query_normalized:
 			return False
 		generic_queries={
@@ -1233,6 +1400,7 @@ class MCPClient(ToolExecutorProtocol):
 			"hi",
 			"hey",
 			"help me",
+			"hello what can you do",
 			"can you help",
 			"what can you do",
 			"how can you help",
@@ -1245,11 +1413,11 @@ class MCPClient(ToolExecutorProtocol):
 		query_lower=(query or "").lower()
 		document_type="draft"
 		if "notice" in query_lower:
-			document_type="legal_notice"
+			document_type="notice"
 		elif "letter" in query_lower:
 			document_type="letter"
 		elif "reply" in query_lower:
-			document_type="reply_notice"
+			document_type="reply"
 		elif "memo" in query_lower:
 			document_type="memo"
 		elif "agreement" in query_lower:
@@ -1315,13 +1483,17 @@ class MCPClient(ToolExecutorProtocol):
 					"stage": "tool_execution", "severity": "warning"})
 				return [], [], warnings
 
-			original_call = [{"name": retrieval_tool_name, "args": {"query": original_query, **request_filters},
+			original_call = [{"name": retrieval_tool_name, "args": {"query": original_query},
 							  "id": str(uuid.uuid4())}]
+			tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
+			self._inject_request_filters(original_call, tool_by_name, request_filters)
+			self._inject_request_document_scope(original_call, tool_by_name, mcp_context, business_id)
 			self._apply_result_budget_hints(original_call, tools, mcp_context)
 			original_results = await self.tool_executor.execute(
 				original_call, tools, config=getattr(mcp_context, "langchain_config", None),
 				business_id=business_id, session_id=mcp_context.session_id,
 				conversation_id=mcp_context.conversation_id, timeout_override=execution_timeout,
+				user_id=getattr(mcp_context.request, "user_id", None),
 				idempotency_key=self._request_idempotency_key(mcp_context))
 
 			# Check if original query found something
@@ -1371,17 +1543,21 @@ class MCPClient(ToolExecutorProtocol):
 				"stage": "tool_execution", "severity": "warning"})
 			return [], [], warnings
 
-		recovery_calls = [
-			{"name": retrieval_tool_name, "args": {"query": alt, **request_filters},
-			 "id": str(uuid.uuid4())}
-			for alt in alternatives
-		]
+			recovery_calls = [
+				{"name": retrieval_tool_name, "args": {"query": alt},
+				 "id": str(uuid.uuid4())}
+				for alt in alternatives
+			]
+			tool_by_name={getattr(tool, "name", ""): tool for tool in tools}
+			self._inject_request_filters(recovery_calls, tool_by_name, request_filters)
+			self._inject_request_document_scope(recovery_calls, tool_by_name, mcp_context, business_id)
 		self._apply_result_budget_hints(recovery_calls, tools, mcp_context)
 
 		recovery_results = await self.tool_executor.execute(
 			recovery_calls, tools, config=getattr(mcp_context, "langchain_config", None),
 			business_id=business_id, session_id=mcp_context.session_id,
 			conversation_id=mcp_context.conversation_id, timeout_override=execution_timeout,
+			user_id=getattr(mcp_context.request, "user_id", None),
 			idempotency_key=self._request_idempotency_key(mcp_context))
 
 		# Step 4: Check if any alternative found results
@@ -1399,7 +1575,7 @@ class MCPClient(ToolExecutorProtocol):
 				"message": "Original search returned empty. Found results using an alternative query",
 				"stage": "tool_execution", "severity": "info"})
 
-			logger.info(f"Retrieval recovery succeeded with alternative query",
+			logger.info("Retrieval recovery succeeded with alternative query",
 						extra={"business_id": business_id, **query_log_meta(original_query),
 							   **text_log_meta("successful_alternative", alt_query)})
 

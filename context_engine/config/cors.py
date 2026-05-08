@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import os
 
+from shared_layer.utils import is_local_environment
 
-def _parse_csv_env(name: str, default: list[str]) -> list[str]:
+
+def _default_allowed_origins() -> tuple[str, ...]:
+	if is_local_environment(os.getenv("ENVIRONMENT", "local")):
+		return ("*",)
+	return ()
+
+
+def _parse_csv_env(name: str, default: tuple[str, ...]) -> list[str]:
 	value = os.getenv(name, "")
 	if not value.strip():
-		return default
+		return list(default)
 	return [item.strip() for item in value.split(",") if item.strip()]
 
 
-DEFAULT_ALLOWED_ORIGINS = ("*",)
+DEFAULT_ALLOWED_ORIGINS = _default_allowed_origins()
 DEFAULT_ALLOWED_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 DEFAULT_ALLOWED_HEADERS = ("authorization", "content-type", "x-api-key")
 DEFAULT_EXPOSE_HEADERS = ("x-trace-id",)

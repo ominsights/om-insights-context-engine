@@ -418,11 +418,12 @@ class _FakeSummaryStore:
 		self.summaries=summaries or []
 		self.calls=[]
 
-	def get_recent_session_summaries(self, business_id, data_type, *, current_session_id=None, limit=3):
+	def get_recent_session_summaries(self, business_id, data_type, *, current_session_id=None, user_id=None, limit=3):
 		self.calls.append({
 			"business_id": business_id,
 			"data_type": data_type,
 			"current_session_id": current_session_id,
+			"user_id": user_id,
 			"limit": limit,
 		})
 		return self.summaries
@@ -472,6 +473,7 @@ def test_parallel_loader_loads_bounded_cross_session_context_when_needed():
 		"business_id": "biz-123",
 		"data_type": "general",
 		"current_session_id": "session-current",
+		"user_id": "user-123",
 		"limit": 2,
 	}]
 	assert result.business_summary["session_count"] == 1
@@ -607,3 +609,19 @@ def test_business_summary_store_uses_mongo_projection_sort_limit():
 		{"$sort": {"last_updated": -1}},
 		{"$limit": 3},
 	]
+
+
+def test_business_summary_store_scopes_recent_summaries_by_user_when_available():
+	repository=_AggregateRepository()
+	store=BusinessSummaryStore(repository=repository, collection_name="longterm_summaries")
+
+	store.get_recent_session_summaries(
+		"biz-123",
+		"general",
+		current_session_id="session-current",
+		user_id="user-123",
+		limit=3,
+	)
+
+	_, pipeline=repository.calls[0]
+	assert pipeline[0]["$match"]["user_id"] == "user-123"

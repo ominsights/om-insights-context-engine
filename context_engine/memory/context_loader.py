@@ -189,7 +189,13 @@ class ContextLoader(ContextLoaderProtocol):
 		"""
 		try:
 			# Query MongoDB for this specific session
-			mongo_summary=await asyncio.to_thread(self.summary_store.get_summaries, business_id, data_type, session_id)
+			mongo_summary=await asyncio.to_thread(
+				self.summary_store.get_summaries,
+				business_id,
+				data_type,
+				session_id,
+				user_id,
+			)
 			
 			# Check if MongoDB has a valid session summary
 			session_summary=mongo_summary.get("session_summary") if mongo_summary else None
@@ -201,9 +207,9 @@ class ContextLoader(ContextLoaderProtocol):
 			# MongoDB has data! Restore the session
 			restored_turn_count=mongo_summary.get("turn_count", 0)
 			
-			logger.info(f"Restoring session from MongoDB (Redis TTL expired)",
-						extra={"business_id": business_id, "session_id": session_id,
-							   "restored_turn_count": restored_turn_count, "summary_length": len(session_summary)})
+			logger.info("Restoring session from MongoDB (Redis TTL expired)",
+							extra={"business_id": business_id, "session_id": session_id,
+								   "restored_turn_count": restored_turn_count, "summary_length": len(session_summary)})
 			
 			# Restore recent messages if available (Enhancement 3)
 			# These provide specific recall instead of just vague summary context
@@ -232,9 +238,9 @@ class ContextLoader(ContextLoaderProtocol):
 			# Also update meta separately to ensure all fields are set
 			await asyncio.to_thread(self.store.update_meta, business_id, session_id, restored_context.meta, user_id)
 			
-			logger.info(f"Session restored successfully from MongoDB",
-						extra={"business_id": business_id, "session_id": session_id,
-							   "restored_turn_count": restored_turn_count})
+			logger.info("Session restored successfully from MongoDB",
+							extra={"business_id": business_id, "session_id": session_id,
+								   "restored_turn_count": restored_turn_count})
 			
 			return restored_context
 		

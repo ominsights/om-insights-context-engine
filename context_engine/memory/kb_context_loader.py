@@ -48,7 +48,7 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL,
 				 internal_service_api_key: str = "", timeout: float = 2.0,
 				 default_token_budget: int = 2000, auto_apply_token_budget: int = 900,
-				 auto_apply_max_entries: int = 3, ):
+				 auto_apply_max_entries: int = 3, turn_signal_timeout: Optional[float] = None, ):
 		"""
 		Initialize the KB context loader.
 
@@ -59,10 +59,12 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 			default_token_budget: Default max tokens for KB context
 			auto_apply_token_budget: Token budget for detector-triggered ambient KB
 			auto_apply_max_entries: Max auto-apply ambient entries to load
+			turn_signal_timeout: Separate timeout for post-turn analytics writes
 		"""
 		self.business_service_url=business_service_url.rstrip("/")
 		self.internal_service_api_key=(internal_service_api_key or "").strip()
 		self.timeout=timeout
+		self.turn_signal_timeout=float(turn_signal_timeout or timeout)
 		self.default_token_budget=default_token_budget
 		self.auto_apply_token_budget=auto_apply_token_budget
 		self.auto_apply_max_entries=max(1, min(int(auto_apply_max_entries or 3), 3))
@@ -110,7 +112,7 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 		retry_delay=0.5
 
 		# Propagate trace_id for cross-service log correlation
-		from shared_layer.logging.context import LogContext as _LogCtx
+		from shared_layer.logging import LogContext as _LogCtx
 		trace_id = _LogCtx.get_dict().get("trace_id")
 		outbound_headers = self._outbound_headers(trace_id=trace_id)
 
@@ -210,9 +212,9 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 		track_url=f"{self.business_service_url}/v1/business/{business_id}/turn-signals"
 
 		try:
-			from shared_layer.logging.context import LogContext as _LogCtx
+			from shared_layer.logging import LogContext as _LogCtx
 			trace_id = _LogCtx.get_dict().get("trace_id")
-			async with httpx.AsyncClient(timeout=self.timeout) as client:
+			async with httpx.AsyncClient(timeout=self.turn_signal_timeout) as client:
 				response=await client.post(track_url, json=payload, headers=self._outbound_headers(trace_id=trace_id))
 				if response.status_code!=200:
 					logger.warning(
@@ -231,7 +233,7 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 		"""Build outbound headers for CE -> Business Service internal KB calls."""
 		headers: Dict[str, str]={}
 		if trace_id:
-			from shared_layer.logging.middleware import TRACE_ID_HEADER
+			from shared_layer.logging import TRACE_ID_HEADER
 			headers[TRACE_ID_HEADER]=trace_id
 		if self.internal_service_api_key:
 			headers[_INTERNAL_SERVICE_KEY_HEADER]=self.internal_service_api_key

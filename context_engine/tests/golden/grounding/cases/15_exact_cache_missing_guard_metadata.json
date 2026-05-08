@@ -1,0 +1,20 @@
+{
+  "case_id": "15_exact_cache_missing_guard_metadata",
+  "evaluation_kind": "exact_cache",
+  "expected_bad": true,
+  "request": {
+    "request_id": "golden-15",
+    "business_id": "biz-1",
+    "session_id": "sess-1",
+    "user_id": "user-1",
+    "query": "What is the cap?",
+    "filters": {"document_id": "doc-1"}
+  },
+  "cached": {},
+  "expected": {
+    "grounding_mode": "document_grounded",
+    "grounding_passed": false,
+    "grounding_action": "would_revalidate_cache",
+    "grounding_reason": "cache_entry_missing_guard_metadata"
+  }
+}

@@ -15,7 +15,7 @@ from typing import Any, List, Optional
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from context_engine.models.context_strategy import (ActiveFocus, ContextPlan, ContextPlanRefinement, LayoutHint,
+from context_engine.models.context_strategy import (ActiveFocus, ContextPlan, ContextPlanRefinement,
 													QueryType)
 from context_engine.observability.safe_payloads import text_log_meta
 from shared_layer.logging import StructuredLogger
