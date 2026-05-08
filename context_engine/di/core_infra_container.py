@@ -59,6 +59,8 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("context-engine")
 
 _LOCAL_ENVIRONMENTS={"", "local", "dev", "development", "test", "testing"}
+_CONTEXT_ENGINE_DATABASE_NAME="context-engine"
+_DEFAULT_BUSINESS_DATABASE_NAME="business-service"
 
 
 def _is_local_environment(environment: str) -> bool:
@@ -68,6 +70,37 @@ def _is_local_environment(environment: str) -> bool:
 def _allow_local_provider_override() -> bool:
 	value=os.getenv("ALLOW_LOCAL_LLM_PROVIDER_FOR_TESTS", "")
 	return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _allow_cross_service_mongo_database_override() -> bool:
+	value=os.getenv("ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS", "")
+	return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _validate_context_engine_mongo_database(db_name: Any) -> str:
+	"""Reject Business Service as the Context Engine MongoDB target.
+
+	CE-owned collections such as longterm_summaries and eval_events must not
+	land in the business-service database. Test harnesses can opt out
+	explicitly when they intentionally use shared fake DB names.
+	"""
+	normalized=str(db_name or "").strip()
+	business_db=str(os.getenv("BUSINESS_DATABASE", _DEFAULT_BUSINESS_DATABASE_NAME) or "").strip()
+	blocked_names={_DEFAULT_BUSINESS_DATABASE_NAME}
+	if business_db:
+		blocked_names.add(business_db)
+
+	if normalized in blocked_names and not _allow_cross_service_mongo_database_override():
+		raise ConfigurationError(
+			"Context Engine MongoDB database must not point at the Business Service database",
+			config_key="mongo.db_name",
+			details={
+				"configured_database": normalized,
+				"expected_database": _CONTEXT_ENGINE_DATABASE_NAME,
+				"override": "ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS",
+			},
+		)
+	return normalized
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -251,7 +284,7 @@ def load_runtime_overrides() -> Dict[str, Any]:
 	if os.getenv("MONGODB_URI"):
 		overrides.setdefault("mongo", {})["uri"]=os.getenv("MONGODB_URI")
 	if os.getenv("MONGODB_DATABASE"):
-		overrides.setdefault("mongo", {})["db_name"]=os.getenv("MONGODB_DATABASE")
+		overrides.setdefault("mongo", {})["db_name"]=_validate_context_engine_mongo_database(os.getenv("MONGODB_DATABASE"))
 	if os.getenv("BUSINESS_SERVICE_URL"):
 		overrides.setdefault("kb", {})["business_service_url"]=os.getenv("BUSINESS_SERVICE_URL")
 	if os.getenv("INTERNAL_SERVICE_API_KEY"):
@@ -275,7 +308,8 @@ def validate_core_configuration(container: containers.DeclarativeContainer) -> N
 	
 	try:
 		llm_config = container.config.llm()
-		config_dict={'mongo': {'uri': container.config.mongo.uri(), 'db_name': container.config.mongo.db_name(),
+		mongo_db_name=_validate_context_engine_mongo_database(container.config.mongo.db_name())
+		config_dict={'mongo': {'uri': container.config.mongo.uri(), 'db_name': mongo_db_name,
 							   'collection_name': container.config.mongo.collection_name(), },
 					 'llm': llm_config,
 					 'session_memory': {'use_inmemory_store': container.config.session_memory.use_inmemory_store(),

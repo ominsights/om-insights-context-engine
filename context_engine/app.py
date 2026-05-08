@@ -3,6 +3,7 @@
 FastAPI application for Context Engine.
 """
 
+import os
 import uuid
 
 from fastapi import FastAPI, Request as FastAPIRequest
@@ -104,7 +105,7 @@ async def startup_event():
 
 			if tier2_enabled:
 				# Just check if it initializes
-				sem_cache = container.session_semantic_cache()
+				container.session_semantic_cache()
 				logger.info("Tier 2 (session semantic) cache ready")
 			else:
 				logger.info("Tier 2 (session semantic) disabled by feature flag — Tier 1 only")
@@ -168,9 +169,7 @@ async def add_trace_id(request: FastAPIRequest, call_next):
 app.add_middleware(LoggingMiddleware, service="context-engine")
 
 # Dev request/response logging (local only — logs full bodies)
-import os as _os
-
-if _os.getenv("ENVIRONMENT", "local").lower() not in {"prod", "production"}:
+if _is_local_environment(os.getenv("ENVIRONMENT", "local")):
 	app.add_middleware(DevLoggingMiddleware, service_name="context-engine")
 
 # Include routers

@@ -3,7 +3,7 @@
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict, Iterable
 
 
 _RESPONSE_POLICY_KEYS=frozenset({
@@ -110,4 +110,3 @@ def _normalize_value(value: Any) -> Any:
 
 def _is_empty(value: Any) -> bool:
 	return value is None or value == "" or value == [] or value == {}
-

@@ -378,7 +378,7 @@ class SmartContextManager:
 					ranking_scores[f"tool_result_{i + 1}"]=0.9 - (i * 0.05)  # Decay score for older results
 			else:
 				# If truncation wasn't perfect, remove tool results
-				logger.warning(f"Tool results truncation exceeded budget, skipping tool results")
+				logger.warning("Tool results truncation exceeded budget, skipping tool results")
 				dropped_elements["tool_results"]=len(tool_results)
 				selected_tool_results=[]
 				tool_results_tokens=0

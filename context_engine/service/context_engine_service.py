@@ -19,6 +19,7 @@ from context_engine.core.interfaces import (AnswerGroundingGuardProtocol, Ground
 											TelemetryProtocol)
 from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
 										KBRefinementPhaseProtocol, )
+from context_engine.client.mcp.prompt_safety import prompt_safe_tool_result_text
 from context_engine.exceptions.base import ContextEngineException
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.execution_policy import ExecutionPolicy
@@ -142,7 +143,7 @@ class ContextEngineService:
 					
 					context_parts = []
 					for chunk in cached_tools:
-						content = chunk.get("content", "") if isinstance(chunk, dict) else str(chunk)
+						content = prompt_safe_tool_result_text(chunk)
 						if content:
 							context_parts.append(content)
 					
@@ -253,7 +254,7 @@ class ContextEngineService:
 				
 				kb_context=getattr(pre_llm_result.mcp_context, "kb_context", None)
 				response_mode=getattr(pre_llm_result.mcp_context, "response_mode", None) or "auto"
-				evidence_messages=self._extract_tool_messages(pre_llm_result.final_messages)
+				evidence_messages=self._internal_tool_messages(pre_llm_result)
 				context_strategy = getattr(pre_llm_result.mcp_context, "context_strategy", None)
 				
 				kb_refinement_triggered = (
@@ -313,7 +314,7 @@ class ContextEngineService:
 				tracker.complete(response=llm_result.response_text, status="success",
 								 metadata={"response_mode": response_mode})
 				
-				tool_messages=self._extract_tool_messages(pre_llm_result.final_messages)
+				tool_messages=self._internal_tool_messages(pre_llm_result)
 				public=self._build_public_response(
 					request=request,
 					tracker=tracker,
@@ -351,6 +352,15 @@ class ContextEngineService:
 		if not messages:
 			return []
 		return [m for m in messages if isinstance(m, ToolMessage)]
+
+	@staticmethod
+	def _internal_tool_messages(pre_llm_result: PreLLMResult) -> list:
+		"""Return full internal tool messages, falling back to prompt messages for legacy tests."""
+		context=getattr(pre_llm_result, "mcp_context", None)
+		internal=list(getattr(context, "tool_results", None) or [])
+		if internal:
+			return internal
+		return ContextEngineService._extract_tool_messages(getattr(pre_llm_result, "final_messages", None))
 
 	async def _run_grounding_guard(self, *, request: Request, llm_result: Any, context_strategy: Any,
 								   mcp_context: Any, tool_messages: Sequence[Any],

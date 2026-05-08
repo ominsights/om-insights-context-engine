@@ -14,6 +14,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
+from context_engine.client.mcp.prompt_safety import sanitize_artifact_payload_for_prompt
+
 _INTRINSIC_CONTEXT_ARTIFACTS = {"request_context"}
 
 
@@ -116,6 +118,8 @@ class ToolArtifact:
 		if max_items:
 			payload, item_truncated=_limit_items(payload, max_items, self.rank_by, prefer)
 			truncated=truncated or item_truncated
+
+		payload=sanitize_artifact_payload_for_prompt(self.artifact_type, payload)
 
 		if max_tokens and estimate_tokens(payload) > max_tokens:
 			payload, token_truncated=_limit_tokens(payload, max_tokens, self.rank_by, prefer)

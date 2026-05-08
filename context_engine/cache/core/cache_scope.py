@@ -2,7 +2,7 @@
 """
 Cache Scope — deterministic scope key for multi-tenant cache isolation.
 
-Layer 2 (Dedup Guard) scope: business_id + session_id.
+Layer 2 (Dedup Guard) scope: business_id + user_id + session_id.
 This is intentionally minimal. Tier 1 exact-match cache is a dedup guard
 for page refreshes, double-submits, and browser back/forward — not an
 intelligence layer. The intelligence lives in the retrieval cache (Layer 1)
@@ -13,6 +13,7 @@ but those are almost always empty at cache-check time (user rarely selects
 tools/documents explicitly). The over-scoped key produced near-zero hit rates.
 
 Multi-tenant safety: business_id ensures no cross-business data leakage.
+User scoping: prevents cross-user cache hits when two users share a business.
 Session scoping: prevents stale responses from a different conversation context.
 """
 
@@ -28,12 +29,13 @@ class CacheScope:
 	Immutable scope key for dedup cache isolation.
 
 	Two requests produce the same scope only when they share
-	business and session context. This is correct for dedup
+	business, user, and session context. This is correct for dedup
 	because the same user in the same session asking the same
 	question should get the same response (page refresh scenario).
 	"""
 
 	business_id: str
+	user_id: str
 	session_id: str
 	response_signature: RequestExecutionSignature=field(default_factory=lambda:
 		RequestExecutionSignature.from_components({"response_mode": "auto"}))
@@ -51,6 +53,7 @@ class CacheScope:
 		"""
 		return cls(
 			business_id=request.business_id,
+			user_id=request.user_id or "anonymous_user",
 			session_id=request.session_id or "anonymous",
 			response_signature=RequestExecutionSignature.for_response_cache(request),
 		)
@@ -58,7 +61,7 @@ class CacheScope:
 	@property
 	def scope_key(self) -> str:
 		"""Deterministic string for cache key construction."""
-		return f"{self.business_id}:{self.session_id}:{self.response_signature.key_suffix}"
+		return f"{self.business_id}:{self.user_id}:{self.session_id}:{self.response_signature.key_suffix}"
 
 	@property
 	def tag_safe_scope_key(self) -> str:
@@ -68,4 +71,4 @@ class CacheScope:
 		Uses double-underscore delimiter to avoid collision with single
 		underscores in business IDs (e.g., kumar_law_firm).
 		"""
-		return f"{self.business_id}__{self.session_id}__{self.response_signature.key_suffix}"
+		return f"{self.business_id}__{self.user_id}__{self.session_id}__{self.response_signature.key_suffix}"

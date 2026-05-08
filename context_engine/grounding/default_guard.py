@@ -1,7 +1,7 @@
 """Deterministic answer grounding guard."""
 
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List
 
 from context_engine.core.interfaces import AnswerGroundingGuardProtocol
 from context_engine.grounding.constraints import extract_grounding_constraints

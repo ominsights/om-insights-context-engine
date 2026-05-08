@@ -40,6 +40,7 @@ class ToolInvoker(ToolExecutor):
 		"""
 		tool_map={tool.name: tool for tool in tools}
 		business_id=kwargs.get("business_id")
+		user_id=kwargs.get("user_id")
 		timeout_override=kwargs.get("timeout_override")
 		idempotency_key=kwargs.get("idempotency_key")
 		
@@ -48,7 +49,7 @@ class ToolInvoker(ToolExecutor):
 		
 		# Execute all tools concurrently
 		tasks=[self._execute_single_tool(tc, tool_map, config, business_id, timeout_override=timeout_override,
-										  idempotency_key=idempotency_key)
+										  idempotency_key=idempotency_key, user_id=user_id)
 			   for tc in tool_calls]
 		results=await asyncio.gather(*tasks, return_exceptions=False)
 		
@@ -57,7 +58,8 @@ class ToolInvoker(ToolExecutor):
 	async def _execute_single_tool(self, tool_call: Dict[str, Any], tool_map: Dict[str, BaseTool],
 								   config: Dict[str, Any] | None, business_id: Optional[str],
 								   timeout_override: Optional[float] = None,
-								   idempotency_key: Optional[str] = None, ) -> ToolMessage:
+								   idempotency_key: Optional[str] = None,
+								   user_id: Optional[str] = None, ) -> ToolMessage:
 		"""
 		Execute a single tool call with caching and timeout.
 		
@@ -83,10 +85,11 @@ class ToolInvoker(ToolExecutor):
 		# Check cache
 		if self.tool_cache and not has_runtime_artifacts:
 			try:
-				cached_result=await self.tool_cache.get_tool_result(tool_name, cache_arguments, business_id=business_id)
+				cached_result=await self.tool_cache.get_tool_result(
+					tool_name, cache_arguments, business_id=business_id, user_id=user_id)
 				if cached_result is not None:
 					logger.info(f"Using cached result for tool {tool_name}", extra={"business_id": business_id})
-					content=cached_result if isinstance(cached_result, str) else str(cached_result)
+					content=self._tool_message_content(cached_result)
 					return ToolMessage(content=content, tool_call_id=tool_call["id"], name=tool_name)
 			except Exception as e:
 				logger.warning(f"Tool cache read failed for {tool_name}: {e}", extra={"business_id": business_id})
@@ -123,14 +126,15 @@ class ToolInvoker(ToolExecutor):
 				result=await asyncio.wait_for(coroutine(**arguments), timeout=timeout)
 			else:
 				result=await asyncio.wait_for(tool_function.ainvoke(arguments, **invoke_kwargs), timeout=timeout, )
-			content=result if isinstance(result, str) else str(result)
+			content=self._tool_message_content(result)
 			
 			# Cache only genuinely successful results. MCP gateway errors are
 			# returned as structured payloads, and caching them would poison
 			# future semantic lookups for the same query family.
 			if self.tool_cache and not has_runtime_artifacts and self._is_cacheable_result(result):
 				try:
-					await self.tool_cache.set_tool_result(tool_name, cache_arguments, result, business_id=business_id)
+					await self.tool_cache.set_tool_result(
+						tool_name, cache_arguments, result, business_id=business_id, user_id=user_id)
 				except Exception as e:
 					logger.warning(f"Tool cache write failed for {tool_name}: {e}", extra={"business_id": business_id})
 			
@@ -151,6 +155,16 @@ class ToolInvoker(ToolExecutor):
 	def _cache_arguments(arguments: Dict[str, Any]) -> Dict[str, Any]:
 		"""Remove transport-only metadata from tool cache keys."""
 		return {k: v for k, v in arguments.items() if not str(k).startswith("_mcp_")}
+
+	@staticmethod
+	def _tool_message_content(result: Any) -> str:
+		"""Serialize structured results as JSON so downstream prompt guards can parse them."""
+		if isinstance(result, str):
+			return result
+		try:
+			return json.dumps(result, ensure_ascii=False, default=str)
+		except (TypeError, ValueError):
+			return str(result)
 
 	@staticmethod
 	def _is_cacheable_result(result: Any) -> bool:

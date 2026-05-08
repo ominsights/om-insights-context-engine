@@ -80,9 +80,9 @@ class TieredCache:
 			result["cache_tier"]="exact"
 			elapsed_ms=(time.time() - start) * 1000
 			await self.stats.record_hit("exact", scope.business_id)
-			logger.debug(f"Tier 1 (exact) cache hit",
-					   business_id=scope.business_id, session_id=scope.session_id,
-					   elapsed_ms=round(elapsed_ms, 1))
+			logger.debug("Tier 1 (exact) cache hit",
+						   business_id=scope.business_id, session_id=scope.session_id,
+						   elapsed_ms=round(elapsed_ms, 1))
 			return result
 		
 		# ── Tier 2: Session Semantic Match ───────────────────────

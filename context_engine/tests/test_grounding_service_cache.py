@@ -88,8 +88,10 @@ class _PreLLM:
 class _LLM:
 	def __init__(self, text):
 		self.text=text
+		self.calls=[]
 
 	async def execute(self, messages, context, tracker):
+		self.calls.append(messages)
 		return LLMResult(response_text=self.text, token_usage={"input": 1, "output": 2, "total": 3})
 
 
@@ -108,9 +110,10 @@ class _FailingGuard:
 
 def _service(*, pre_llm=None, llm_text="The payment cap is 100.", guard=None, post=None, telemetry=None):
 	post=post or _Post()
+	llm=_LLM(llm_text)
 	return ContextEngineService(
 		pre_llm_phase=_PreLLM(pre_llm) if pre_llm else None,
-		llm_phase=_LLM(llm_text),
+		llm_phase=llm,
 		post_llm_phase=post,
 		telemetry=telemetry or _Telemetry(),
 		grounding_guard=guard if guard is not None else DefaultAnswerGroundingGuard(),
@@ -176,7 +179,17 @@ async def test_service_semantic_cache_path_runs_guard_with_cached_evidence():
 			"tool_results": [
 				{
 					"tool_name": "cached_evidence",
-					"content": "The payment cap is 100.",
+					"content": (
+						'{"tool_name": "document_search", "status": "success", '
+						'"summary": "Found 1 relevant document chunk.", '
+						'"chunk_count": 1, "retrieval_mode": "vector", '
+						'"data": {"success": true, "data": {"results": [{'
+						'"content": "The payment cap is 100.", '
+						'"filename": "Payment Terms.pdf", "page_number": 3, '
+						'"document_id": "doc-1", "chunk_id": "chunk-3", '
+						'"chunk_index": 3, "score": 0.9, '
+						'"metadata": {"source_id": "src-1"}}]}}}'
+					),
 					"metadata": {"document_id": "doc-1", "document_scoped": True},
 				}
 			],
@@ -189,6 +202,13 @@ async def test_service_semantic_cache_path_runs_guard_with_cached_evidence():
 	assert actual["cache_hit"] is True
 	assert actual["grounding_action"] == "pass"
 	assert actual["grounding_passed"] is True
+	prompt_text="\n".join(str(message.content) for message in service.llm_phase.calls[0])
+	assert "The payment cap is 100." in prompt_text
+	assert "Payment Terms.pdf" in prompt_text
+	assert "chunk_id" not in prompt_text
+	assert "chunk_index" not in prompt_text
+	assert "retrieval_mode" not in prompt_text
+	assert "score" not in prompt_text
 
 
 def test_exact_cache_hit_missing_guard_metadata_marks_revalidate():
@@ -241,4 +261,3 @@ def test_exact_cache_hit_reuses_stored_guard_metadata_in_hook_payload():
 
 	assert payload["grounding_guard_result"]["grounding_passed"] is True
 	assert payload["grounding_guard_result"]["grounding_action"] == "pass"
-

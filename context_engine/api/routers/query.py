@@ -113,7 +113,7 @@ async def extract_style(body: StyleExtractionRequest):
 
 @router.get("/v1/context-engine/session/{session_id}/summary", dependencies=[Depends(_verify_api_key)])
 @api_handler(debug=False)
-async def get_session_summary(session_id: str, business_id: str = None):
+async def get_session_summary(session_id: str, business_id: str = None, user_id: str = None):
 	"""
 	Get the AI-generated session summary from longterm_summaries.
 
@@ -132,19 +132,17 @@ async def get_session_summary(session_id: str, business_id: str = None):
 		# Session summaries are uniquely identified by (business_id, session_id).
 		# The data_type field may be None for older sessions, so we query without
 		# it first and fall back to the typed query for forward compatibility.
-		doc = await asyncio.to_thread(
-			summary_store.get_summaries,
-			business_id=business_id or "unknown",
-			data_type=None,
-			session_id=session_id,
-		)
+		summary_kwargs={
+			"business_id": business_id or "unknown",
+			"data_type": None,
+			"session_id": session_id,
+		}
+		if user_id:
+			summary_kwargs["user_id"]=user_id
+		doc = await asyncio.to_thread(summary_store.get_summaries, **summary_kwargs)
 		if not doc:
-			doc = await asyncio.to_thread(
-				summary_store.get_summaries,
-				business_id=business_id or "unknown",
-				data_type="general",
-				session_id=session_id,
-			)
+			summary_kwargs["data_type"]="general"
+			doc = await asyncio.to_thread(summary_store.get_summaries, **summary_kwargs)
 
 		if not doc:
 			return MCPResponse(success=True, data={

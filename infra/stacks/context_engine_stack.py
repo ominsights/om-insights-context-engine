@@ -95,8 +95,18 @@ class ContextEngineStack(Stack):
             "TaskRole",
             assumed_by=iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
         )
-        task_role.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("AmazonBedrockFullAccess"))
-        task_role.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("SecretsManagerReadWrite"))
+        bedrock_model_resources = [
+            f"arn:{self.partition}:bedrock:{self.region}::foundation-model/*",
+            f"arn:{self.partition}:bedrock:{self.region}:{self.account}:custom-model-deployment/*",
+            f"arn:{self.partition}:bedrock:{self.region}:{self.account}:inference-profile/*",
+            f"arn:{self.partition}:bedrock:{self.region}:{self.account}:provisioned-model/*",
+        ]
+        task_role.add_to_policy(
+            iam.PolicyStatement(
+                actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                resources=bedrock_model_resources,
+            )
+        )
 
         execution_role = iam.Role(
             self,
@@ -106,7 +116,8 @@ class ContextEngineStack(Stack):
         execution_role.add_managed_policy(
             iam.ManagedPolicy.from_aws_managed_policy_name("service-role/AmazonECSTaskExecutionRolePolicy")
         )
-        execution_role.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("SecretsManagerReadWrite"))
+        for secret in (mongodb_secret, openai_secret, ce_api_key_secret, internal_service_api_key_secret):
+            secret.grant_read(execution_role)
 
         task_def = ecs.FargateTaskDefinition(
             self,
@@ -143,7 +154,7 @@ class ContextEngineStack(Stack):
                 "MCP_SERVER_URL": "http://localhost:8001/mcp",
                 "MCP_TRANSPORT": "http",
                 "REDIS_URL": f"rediss://{redis_endpoint}:6379",
-                "CORS_ALLOWED_ORIGINS": "*",
+                "CORS_ALLOWED_ORIGINS": "",
                 "CORS_ALLOWED_HEADERS": "authorization,content-type,x-api-key",
                 "CORS_ALLOWED_METHODS": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
                 "CORS_EXPOSE_HEADERS": "x-trace-id",

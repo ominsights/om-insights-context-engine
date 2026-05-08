@@ -33,9 +33,11 @@ def test_cache_scope_changes_with_filters_and_model_policy():
 		filters={"project_id": "project-a"},
 		metadata={"execution_policy": {"llm_tier": "strong"}},
 	))
+	other_user=CacheScope.from_request(_request(filters={"project_id": "project-a"}, user_id="user-2"))
 
 	assert base.scope_key != other_project.scope_key
 	assert base.scope_key != strong.scope_key
+	assert base.scope_key != other_user.scope_key
 
 
 def test_tool_semantic_cache_scope_includes_project_id():
@@ -54,6 +56,23 @@ def test_tool_semantic_cache_scope_includes_project_id():
 	}, "biz-1")
 
 	assert project_a != project_b
+
+
+def test_tool_semantic_cache_scope_includes_user_id():
+	cache=object.__new__(MCPToolCache)
+	cache.cache_prefix="tool_cache"
+
+	user_a=cache._build_meta_key("document_search", {
+		"query": "payment clause",
+		"document_id": "doc-1",
+	}, "biz-1", user_id="user-1")
+	user_b=cache._build_meta_key("document_search", {
+		"query": "payment clause",
+		"document_id": "doc-1",
+	}, "biz-1", user_id="user-2")
+
+	assert user_a != user_b
+	assert "user-1" not in user_a
 
 
 def test_session_semantic_cache_meta_key_includes_response_signature():

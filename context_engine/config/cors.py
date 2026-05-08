@@ -5,14 +5,25 @@ from __future__ import annotations
 import os
 
 
-def _parse_csv_env(name: str, default: list[str]) -> list[str]:
+def _is_local_environment() -> bool:
+	environment = os.getenv("ENVIRONMENT", "local").strip().lower()
+	return environment in {"local", "dev", "development", "test", "testing"}
+
+
+def _default_allowed_origins() -> tuple[str, ...]:
+	if _is_local_environment():
+		return ("*",)
+	return ()
+
+
+def _parse_csv_env(name: str, default: tuple[str, ...]) -> list[str]:
 	value = os.getenv(name, "")
 	if not value.strip():
-		return default
+		return list(default)
 	return [item.strip() for item in value.split(",") if item.strip()]
 
 
-DEFAULT_ALLOWED_ORIGINS = ("*",)
+DEFAULT_ALLOWED_ORIGINS = _default_allowed_origins()
 DEFAULT_ALLOWED_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 DEFAULT_ALLOWED_HEADERS = ("authorization", "content-type", "x-api-key")
 DEFAULT_EXPOSE_HEADERS = ("x-trace-id",)

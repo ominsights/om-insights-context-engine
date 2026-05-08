@@ -1,7 +1,7 @@
 """Internal eval-event storage implementations."""
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from context_engine.core.interfaces import EvalEventStoreProtocol

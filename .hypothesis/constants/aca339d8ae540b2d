@@ -1,4 +1,0 @@
-# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/cache/mcp_tool_cache.py
-# hypothesis_version: 6.148.7
-
-[0.0, 300, 86400, 'Cleared tool cache', 'current_size', 'hit_rate', 'timestamp', 'tool_cache', 'tool_cache_hits', 'tool_cache_misses', 'utf-8']

@@ -65,6 +65,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			ParallelLoadResult containing loaded data, timing info, and any errors
 		"""
 		business_id=request.business_id
+		user_id=getattr(request, "user_id", None)
 		session_id=getattr(request, "session_id", "none")
 		data_type=getattr(request, "data_type", None)
 		
@@ -78,6 +79,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 				business_id=business_id,
 				data_type=data_type,
 				current_session_id=session_id,
+				user_id=user_id,
 			)
 		else:
 			logger.debug("Skipping cross-session summaries for request",
@@ -165,7 +167,8 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			return name, None, elapsed, f"{name} failed: {str(e)}"
 	
 	async def _load_business_summaries(self, business_id: str, data_type: str,
-									   current_session_id: str = None) -> Optional[Dict[str, str]]:
+									   current_session_id: str = None,
+									   user_id: str = None) -> Optional[Dict[str, str]]:
 		"""
 		Load cross-session business memory from MongoDB.
 
@@ -186,6 +189,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 				business_id,
 				data_type,
 				current_session_id=current_session_id,
+				user_id=user_id,
 				limit=self.max_cross_session_summaries,
 			)
 			

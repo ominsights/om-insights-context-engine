@@ -1,4 +1,0 @@
-# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/cache/semantic_cache.py
-# hypothesis_version: 6.148.7
-
-[0.0, 0.1, ':', 'enabled', 'max_entries', 'semantic_cache:entry', 'semantic_cache:lru', 'similarity_threshold', 'total_entries', 'ttl_seconds', 'utf-8', 'utilization']

@@ -1,4 +1,0 @@
-# file: /Users/yaswanthmuppala/om-insights-context-engine/shared_layer/logging/logger.py
-# hypothesis_version: 6.148.7
-
-['error', 'location', 'logger_formatter', 'msg', 'om_service_name', 'service']

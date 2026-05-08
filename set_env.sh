@@ -1,20 +1,21 @@
-# Langfuse Observability
-export LANGFUSE_PUBLIC_KEY="${LANGFUSE_PUBLIC_KEY:-}"
-export LANGFUSE_SECRET_KEY="${LANGFUSE_SECRET_KEY:-}"
-export LANGFUSE_HOST="${LANGFUSE_HOST:-https://us.cloud.langfuse.com}"
+#!/usr/bin/env bash
+# Context Engine service-local env loader.
+#
+# The tracked template is .env.example. Copy it to .env and fill local/test
+# values there. This script exports .env values for commands that do not load
+# dotenv automatically.
 
-# OpenAI API
-export OPENAI_API_KEY="${OPENAI_API_KEY:-}"
+set -euo pipefail
 
-# AWS Configuration
-# Uncomment and set these after running ./scripts/aws_setup.sh
-# export AWS_ACCOUNT_ID="491269583535"
-# export AWS_REGION="us-east-1"
-# export AWS_ACCESS_KEY_ID="<your-access-key>"
-# export AWS_SECRET_ACCESS_KEY="<your-secret-key>"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="$SCRIPT_DIR/.env"
 
-# AWS Services (set after running setup scripts)
-# export S3_BUCKET="context-engine-resources-491269583535"
-# export DYNAMODB_TABLE_PREFIX="context-engine"
-# export AOSS_ENDPOINT="<your-aoss-endpoint>"
-# export REDIS_URL="redis://localhost:6379/0"
+if [ ! -f "$ENV_FILE" ]; then
+  echo "Missing $ENV_FILE. Copy .env.example to .env and fill local/test values." >&2
+  return 1 2>/dev/null || exit 1
+fi
+
+set -a
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+set +a

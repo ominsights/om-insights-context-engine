@@ -326,7 +326,6 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			
 			if should_compress:
 				# Use compression strategy for unified compress+rollup
-				compress_start=time.time()
 				keep_count=min(self.compression_keep_recent, self.keep_last_messages)
 				
 				result=self.compression_strategy.compress_and_rollup(messages=langchain_messages,

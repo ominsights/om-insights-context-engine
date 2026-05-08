@@ -1,4 +1,0 @@
-# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/cache/semantic_cache.py
-# hypothesis_version: 6.148.7
-
-[0.0, 0.92, 1.0, 100, 3600, 10000, 86400, 'avg_similarity_score', 'current_size', 'eviction_count', 'hit_rate', 'max_size', 'semantic_cache', 'semantic_cache_hits', 'timestamp', 'utf-8']

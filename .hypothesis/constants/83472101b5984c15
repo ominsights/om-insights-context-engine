@@ -1,4 +1,0 @@
-# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/exceptions/external.py
-# hypothesis_version: 6.148.7
-
-['AWS Bedrock', 'MongoDB', 'Redis', 'model_id', 'operation', 'service_name']

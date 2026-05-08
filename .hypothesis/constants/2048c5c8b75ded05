@@ -1,4 +1,0 @@
-# file: /Users/yaswanthmuppala/om-insights-context-engine/context_engine/fusion/parallel_context_loader.py
-# hypothesis_version: 6.148.7
-
-[2.0, '"([^"]*)"', '.,!?;:', 'How', 'That', 'The', 'This', 'What', 'When', 'Where', 'Why', '\\d{4}-\\d{2}-\\d{2}', 'about', 'analysis', 'analyze', 'brief', 'business_summaries', 'compare', 'default', 'detail', 'details', 'detected_patterns', 'entity_count', 'find', 'get', 'information', 'look for', 'metrics', 'overview', 'performance', 'prefetch_context', 'prefetch_timestamp', 'search', 'session_memory', 'show me', 'summarize', 'summary', 'tell me', 'trend']
