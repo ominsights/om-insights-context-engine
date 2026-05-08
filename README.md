@@ -5,6 +5,8 @@
 > **Port:** 8000  
 > **Status:** Production Ready
 
+For first-run setup, CodeArtifact access, local commands, and shared-layer override instructions, see `CONTRIBUTING.md`.
+
 ---
 
 ## What This Is
