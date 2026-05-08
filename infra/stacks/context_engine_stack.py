@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 
 from aws_cdk import (
+    DockerBuildSecret,
     Duration,
     Fn,
     Stack,
@@ -15,12 +17,27 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+SHARED_LAYER_VERSION = "0.6.2"
+
 
 class ContextEngineStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs):
         super().__init__(scope, construct_id, **kwargs)
 
         workspace_root = Path(__file__).resolve().parents[3]
+        shared_build_secret = os.environ.get("PIP_INDEX_URL_SECRET_FILE")
+        docker_asset_defaults = {
+            "build_args": {
+                "OMINSIGHTS_SHARED_VERSION": os.environ.get(
+                    "OMINSIGHTS_SHARED_VERSION", SHARED_LAYER_VERSION
+                ),
+            },
+            "exclude": ["**/cdk.out", "**/cdk.out/**", "**/cdk.out.*", "**/cdk.out.*/**"],
+        }
+        if shared_build_secret:
+            docker_asset_defaults["build_secrets"] = {
+                "pip_index_url": DockerBuildSecret.from_src(shared_build_secret),
+            }
 
         vpc_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/vpc-id")
         private_subnet_ids = Fn.split(
@@ -137,7 +154,7 @@ class ContextEngineStack(Stack):
             image=ecs.ContainerImage.from_asset(
                 str(workspace_root),
                 file="om-insights-context-engine/Dockerfile",
-                exclude=["**/cdk.out", "**/cdk.out/**", "**/cdk.out.*", "**/cdk.out.*/**"],
+                **docker_asset_defaults,
             ),
             cpu=256,
             memory_limit_mib=512,
@@ -184,7 +201,7 @@ class ContextEngineStack(Stack):
             image=ecs.ContainerImage.from_asset(
                 str(workspace_root),
                 file="om-insights-mcp-servers/Dockerfile",
-                exclude=["**/cdk.out", "**/cdk.out/**", "**/cdk.out.*", "**/cdk.out.*/**"],
+                **docker_asset_defaults,
             ),
             cpu=256,
             memory_limit_mib=512,

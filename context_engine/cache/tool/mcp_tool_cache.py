@@ -29,7 +29,7 @@ from redis.asyncio import Redis as AsyncRedis
 
 from context_engine.models.cache_models import ToolCacheEntry
 from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
-from shared_layer.cache import BaseCache
+from context_engine.cache.core.base_cache import BaseCache
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-tool-cache")

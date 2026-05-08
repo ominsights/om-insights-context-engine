@@ -10,9 +10,9 @@ from context_engine.di.container_manager import ContainerManager
 from context_engine.handler import process_request
 from context_engine.models.mcp_response import ContextEngineQueryResponse, MCPResponse
 from context_engine.models.request import Request
-from context_engine.models.style_extraction import StyleExtractionRequest
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
+from shared_layer.model.kb_contracts import StyleExtractionRequest
 
 logger=StructuredLogger.get_logger("context-engine")
 

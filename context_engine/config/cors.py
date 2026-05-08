@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import os
 
-
-def _is_local_environment() -> bool:
-	environment = os.getenv("ENVIRONMENT", "local").strip().lower()
-	return environment in {"local", "dev", "development", "test", "testing"}
+from shared_layer.utils import is_local_environment
 
 
 def _default_allowed_origins() -> tuple[str, ...]:
-	if _is_local_environment():
+	if is_local_environment(os.getenv("ENVIRONMENT", "local")):
 		return ("*",)
 	return ()
 

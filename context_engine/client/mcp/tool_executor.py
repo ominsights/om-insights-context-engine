@@ -97,7 +97,7 @@ class ToolInvoker(ToolExecutor):
 		# Execute with timeout
 		# Ensure trace_id is in the config metadata so the MCP server can correlate logs.
 		# For the active_tools path, config is None — build it here from LogContext.
-		from shared_layer.logging.context import LogContext as _LogCtx
+		from shared_layer.logging import LogContext as _LogCtx
 		trace_id = _LogCtx.get_dict().get("trace_id")
 		if trace_id:
 			if config is None:

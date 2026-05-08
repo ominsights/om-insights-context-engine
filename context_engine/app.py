@@ -22,22 +22,15 @@ from context_engine.di.container_manager import ContainerManager
 from context_engine.exceptions import register_context_engine_errors
 from shared_layer.exceptions import register_exception_handlers
 from shared_layer.logging import StructuredLogger, LoggingMiddleware, DevLoggingMiddleware
+from shared_layer.utils import is_local_environment
 
 logger=StructuredLogger.get_logger("context-engine")
 
 app=FastAPI(title="OmInsights Context Engine", version="2.1.0", )
 
-_LOCAL_ENVIRONMENTS={"", "local", "dev", "development", "test", "testing"}
-
-
-def _is_local_environment(environment: str) -> bool:
-	"""Return whether startup may use local-dev security defaults."""
-	return str(environment or "local").strip().lower() in _LOCAL_ENVIRONMENTS
-
-
 def _enforce_startup_security(*, environment: str, ce_api_key: str) -> None:
 	"""Fail startup before serving an unauthenticated CE in deployed environments."""
-	if _is_local_environment(environment):
+	if is_local_environment(environment):
 		return
 	if not str(ce_api_key or "").strip():
 		raise RuntimeError("CE_API_KEY is required when ENVIRONMENT is not local/development/test")
@@ -169,7 +162,7 @@ async def add_trace_id(request: FastAPIRequest, call_next):
 app.add_middleware(LoggingMiddleware, service="context-engine")
 
 # Dev request/response logging (local only — logs full bodies)
-if _is_local_environment(os.getenv("ENVIRONMENT", "local")):
+if is_local_environment(os.getenv("ENVIRONMENT", "local")):
 	app.add_middleware(DevLoggingMiddleware, service_name="context-engine")
 
 # Include routers

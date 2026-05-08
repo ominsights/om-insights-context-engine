@@ -112,7 +112,7 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 		retry_delay=0.5
 
 		# Propagate trace_id for cross-service log correlation
-		from shared_layer.logging.context import LogContext as _LogCtx
+		from shared_layer.logging import LogContext as _LogCtx
 		trace_id = _LogCtx.get_dict().get("trace_id")
 		outbound_headers = self._outbound_headers(trace_id=trace_id)
 
@@ -212,7 +212,7 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 		track_url=f"{self.business_service_url}/v1/business/{business_id}/turn-signals"
 
 		try:
-			from shared_layer.logging.context import LogContext as _LogCtx
+			from shared_layer.logging import LogContext as _LogCtx
 			trace_id = _LogCtx.get_dict().get("trace_id")
 			async with httpx.AsyncClient(timeout=self.turn_signal_timeout) as client:
 				response=await client.post(track_url, json=payload, headers=self._outbound_headers(trace_id=trace_id))
@@ -233,7 +233,7 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 		"""Build outbound headers for CE -> Business Service internal KB calls."""
 		headers: Dict[str, str]={}
 		if trace_id:
-			from shared_layer.logging.middleware import TRACE_ID_HEADER
+			from shared_layer.logging import TRACE_ID_HEADER
 			headers[TRACE_ID_HEADER]=trace_id
 		if self.internal_service_api_key:
 			headers[_INTERNAL_SERVICE_KEY_HEADER]=self.internal_service_api_key

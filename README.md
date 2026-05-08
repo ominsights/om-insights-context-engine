@@ -485,7 +485,6 @@ om-insights-context-engine/
 │   │
 │   └── observability/                  # Telemetry & logging
 │
-├── shared_layer/                       # Shared utilities
 ├── requirements.txt
 └── pyproject.toml
 ```

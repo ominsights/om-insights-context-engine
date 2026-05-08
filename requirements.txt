@@ -1,7 +1,7 @@
 # Shared Layer (OmInsights common utilities)
-# Local dev: pip install -e ../ominsights-shared
-# Lambda deploy: pip install ../ominsights-shared -t layer/python/
--e ../ominsights-shared
+# Install from AWS CodeArtifact. For local shared-layer development, install
+# `-e ../ominsights-shared` after this file in the active virtualenv.
+ominsights-shared==0.6.2
 
 anthropic==0.97.0
 aws-lambda-powertools==3.28.0

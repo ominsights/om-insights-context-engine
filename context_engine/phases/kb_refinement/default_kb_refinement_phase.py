@@ -27,6 +27,7 @@ from context_engine.core.phases import KBRefinementPhaseProtocol
 from context_engine.models.phase_results import LLMResult
 from shared_layer.logging import StructuredLogger
 from shared_layer.model.kb_contracts import ResolvedKBContext
+from shared_layer.utils import estimate_text_tokens
 
 logger=StructuredLogger.get_logger("context-engine.kb-refinement")
 
@@ -340,11 +341,6 @@ class KBRefinementPhase(KBRefinementPhaseProtocol):
 		mode=(response_mode or "auto").strip().lower()
 		return mode == "raw_json" or "json" in mode or "structured" in mode
 
-	@staticmethod
-	def _estimate_tokens(text: str) -> int:
-		text=text or ""
-		return max(1, len(text) // 4) if text else 0
-
 	def _select_refinement_entries(self, kb_context: ResolvedKBContext) -> List[Tuple[str, Dict[str, Any]]]:
 		"""Apply deterministic precedence so Pass 2 follows one clear formatting shape."""
 		selected: List[Tuple[str, Dict[str, Any]]]=[]
@@ -367,7 +363,7 @@ class KBRefinementPhase(KBRefinementPhaseProtocol):
 				continue
 			header=self._entry_header(entry_type, title)
 			block=f"{header}\n{content}"
-			block_tokens=self._estimate_tokens(block)
+			block_tokens=estimate_text_tokens(block or "", minimum=0)
 			if used_tokens + block_tokens > self.template_max_tokens:
 				remaining_tokens=max(0, self.template_max_tokens - used_tokens)
 				if remaining_tokens <= 40:
@@ -378,7 +374,7 @@ class KBRefinementPhase(KBRefinementPhaseProtocol):
 					truncated_entries+=1
 					continue
 				block=f"{header}\n{self._trim_text(content, content_budget)}"
-				block_tokens=self._estimate_tokens(block)
+				block_tokens=estimate_text_tokens(block or "", minimum=0)
 				truncated_entries+=1
 			blocks.append(block)
 			used_tokens+=block_tokens
@@ -427,7 +423,7 @@ class KBRefinementPhase(KBRefinementPhaseProtocol):
 			if not block:
 				continue
 
-			block_tokens=self._estimate_tokens(block)
+			block_tokens=estimate_text_tokens(block or "", minimum=0)
 			if used_tokens + block_tokens > self.evidence_max_tokens:
 				remaining_tokens=max(0, self.evidence_max_tokens - used_tokens)
 				if remaining_tokens <= 40:
@@ -435,7 +431,7 @@ class KBRefinementPhase(KBRefinementPhaseProtocol):
 					break
 				char_budget=max(0, remaining_tokens * 4)
 				block=self._trim_text(block, char_budget)
-				block_tokens=self._estimate_tokens(block)
+				block_tokens=estimate_text_tokens(block or "", minimum=0)
 				truncated=True
 			blocks.append(block)
 			used_tokens+=block_tokens

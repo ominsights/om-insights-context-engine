@@ -55,21 +55,12 @@ from context_engine.observability import TelemetryCoordinator
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.core_container import CoreContainer
 from shared_layer.logging import StructuredLogger
+from shared_layer.utils import allow_local_provider_override, is_local_environment
 
 logger=StructuredLogger.get_logger("context-engine")
 
-_LOCAL_ENVIRONMENTS={"", "local", "dev", "development", "test", "testing"}
 _CONTEXT_ENGINE_DATABASE_NAME="context-engine"
 _DEFAULT_BUSINESS_DATABASE_NAME="business-service"
-
-
-def _is_local_environment(environment: str) -> bool:
-	return str(environment or "local").strip().lower() in _LOCAL_ENVIRONMENTS
-
-
-def _allow_local_provider_override() -> bool:
-	value=os.getenv("ALLOW_LOCAL_LLM_PROVIDER_FOR_TESTS", "")
-	return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _allow_cross_service_mongo_database_override() -> bool:
@@ -197,7 +188,7 @@ def _create_llm_from_config(config, role: str = "synthesis"):
 		)
 	if provider == "local":
 		environment=os.getenv("ENVIRONMENT", "local")
-		if not _is_local_environment(environment) and not _allow_local_provider_override():
+		if not is_local_environment(environment) and not allow_local_provider_override():
 			raise ConfigurationError(
 				"LLM_PROVIDER=local is only allowed in local/dev/test environments",
 				details={"provider": provider, "environment": environment, "role": role},

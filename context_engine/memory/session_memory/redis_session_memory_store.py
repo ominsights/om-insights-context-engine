@@ -26,7 +26,7 @@ except ImportError:  # pragma: no cover - defensive for older local environments
 	ClusterBatch=None
 
 from context_engine.models.session import SessionContext, ChatMessage
-from shared_layer.logging.structured_logger import StructuredLogger
+from shared_layer.logging import StructuredLogger
 from .inmemory_session_memory_store import InMemorySessionMemoryStore
 from .session_memory_store import SessionMemoryStore
 
