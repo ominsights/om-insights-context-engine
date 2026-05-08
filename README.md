@@ -5,6 +5,8 @@
 > **Port:** 8000  
 > **Status:** Production Ready
 
+For first-run setup, CodeArtifact access, local commands, and shared-layer override instructions, see `CONTRIBUTING.md`.
+
 ---
 
 ## What This Is
@@ -485,7 +487,6 @@ om-insights-context-engine/
 │   │
 │   └── observability/                  # Telemetry & logging
 │
-├── shared_layer/                       # Shared utilities
 ├── requirements.txt
 └── pyproject.toml
 ```
@@ -546,6 +547,8 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # Set environment variables
+cp .env.example .env
+# Edit .env with local/test values, then export it for this shell.
 source set_env.sh
 
 # Start server (MCP Server should be running on 8001)

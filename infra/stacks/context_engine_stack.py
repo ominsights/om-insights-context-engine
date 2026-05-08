@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 
 from aws_cdk import (
+    DockerBuildSecret,
     Duration,
     Fn,
     Stack,
@@ -15,12 +17,27 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+SHARED_LAYER_VERSION = "0.6.2"
+
 
 class ContextEngineStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs):
         super().__init__(scope, construct_id, **kwargs)
 
         workspace_root = Path(__file__).resolve().parents[3]
+        shared_build_secret = os.environ.get("PIP_INDEX_URL_SECRET_FILE")
+        docker_asset_defaults = {
+            "build_args": {
+                "OMINSIGHTS_SHARED_VERSION": os.environ.get(
+                    "OMINSIGHTS_SHARED_VERSION", SHARED_LAYER_VERSION
+                ),
+            },
+            "exclude": ["**/cdk.out", "**/cdk.out/**", "**/cdk.out.*", "**/cdk.out.*/**"],
+        }
+        if shared_build_secret:
+            docker_asset_defaults["build_secrets"] = {
+                "pip_index_url": DockerBuildSecret.from_src(shared_build_secret),
+            }
 
         vpc_id = ssm.StringParameter.value_for_string_parameter(self, "/ominsights/prod/infra/vpc-id")
         private_subnet_ids = Fn.split(
@@ -95,8 +112,18 @@ class ContextEngineStack(Stack):
             "TaskRole",
             assumed_by=iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
         )
-        task_role.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("AmazonBedrockFullAccess"))
-        task_role.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("SecretsManagerReadWrite"))
+        bedrock_model_resources = [
+            f"arn:{self.partition}:bedrock:{self.region}::foundation-model/*",
+            f"arn:{self.partition}:bedrock:{self.region}:{self.account}:custom-model-deployment/*",
+            f"arn:{self.partition}:bedrock:{self.region}:{self.account}:inference-profile/*",
+            f"arn:{self.partition}:bedrock:{self.region}:{self.account}:provisioned-model/*",
+        ]
+        task_role.add_to_policy(
+            iam.PolicyStatement(
+                actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                resources=bedrock_model_resources,
+            )
+        )
 
         execution_role = iam.Role(
             self,
@@ -106,7 +133,8 @@ class ContextEngineStack(Stack):
         execution_role.add_managed_policy(
             iam.ManagedPolicy.from_aws_managed_policy_name("service-role/AmazonECSTaskExecutionRolePolicy")
         )
-        execution_role.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("SecretsManagerReadWrite"))
+        for secret in (mongodb_secret, openai_secret, ce_api_key_secret, internal_service_api_key_secret):
+            secret.grant_read(execution_role)
 
         task_def = ecs.FargateTaskDefinition(
             self,
@@ -126,7 +154,7 @@ class ContextEngineStack(Stack):
             image=ecs.ContainerImage.from_asset(
                 str(workspace_root),
                 file="om-insights-context-engine/Dockerfile",
-                exclude=["**/cdk.out", "**/cdk.out/**", "**/cdk.out.*", "**/cdk.out.*/**"],
+                **docker_asset_defaults,
             ),
             cpu=256,
             memory_limit_mib=512,
@@ -143,7 +171,7 @@ class ContextEngineStack(Stack):
                 "MCP_SERVER_URL": "http://localhost:8001/mcp",
                 "MCP_TRANSPORT": "http",
                 "REDIS_URL": f"rediss://{redis_endpoint}:6379",
-                "CORS_ALLOWED_ORIGINS": "*",
+                "CORS_ALLOWED_ORIGINS": "",
                 "CORS_ALLOWED_HEADERS": "authorization,content-type,x-api-key",
                 "CORS_ALLOWED_METHODS": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
                 "CORS_EXPOSE_HEADERS": "x-trace-id",
@@ -173,7 +201,7 @@ class ContextEngineStack(Stack):
             image=ecs.ContainerImage.from_asset(
                 str(workspace_root),
                 file="om-insights-mcp-servers/Dockerfile",
-                exclude=["**/cdk.out", "**/cdk.out/**", "**/cdk.out.*", "**/cdk.out.*/**"],
+                **docker_asset_defaults,
             ),
             cpu=256,
             memory_limit_mib=512,
