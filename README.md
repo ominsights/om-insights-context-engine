@@ -5,7 +5,9 @@
 > **Port:** 8000  
 > **Status:** Production Ready
 
-For first-run setup, CodeArtifact access, local commands, and shared-layer override instructions, see `CONTRIBUTING.md`.
+For first-run setup, use the workspace-root `../.env.local` with `../start_all.sh`.
+For standalone runs, use this repo's `.env.example` as a reference template and export
+values in your shell.
 
 ---
 
