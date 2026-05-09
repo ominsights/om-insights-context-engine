@@ -10,6 +10,7 @@ AWS_REGION ?= ap-south-1
 CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
 CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
+LOAD_ENV := if [ -f .env ]; then set -a; source .env; set +a; fi
 
 BLUE := \033[96m
 GREEN := \033[92m
@@ -30,13 +31,13 @@ install-local-shared: ## Override packaged shared layer with sibling editable ch
 	@$(PIP) install -e ../ominsights-shared
 
 run: ## Run FastAPI locally on port $(PORT)
-	@bash -lc 'if [ -f .env ]; then set -a; source .env; set +a; fi; $(UVICORN) context_engine.app:app --host 0.0.0.0 --port $(PORT) --reload'
+	@bash -lc '$(LOAD_ENV); $(UVICORN) context_engine.app:app --host 0.0.0.0 --port $(PORT) --reload'
 
 test: ## Run the Context Engine test suite
 	@$(PYTEST) -q
 
 verify: ## Verify the FastAPI app imports without starting the server
-	@$(PYTHON) -c "from context_engine.app import app; print('context-engine app loaded with %s routes' % len(app.routes))"
+	@bash -lc '$(LOAD_ENV); $(PYTHON) -c "from context_engine.app import app; print('\''context-engine app loaded with %s routes'\'' % len(app.routes))"'
 
 clean: ## Remove local caches and build artifacts
 	@rm -rf build dist .pytest_cache .ruff_cache .hypothesis
