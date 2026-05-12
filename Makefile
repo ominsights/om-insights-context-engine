@@ -10,7 +10,7 @@ AWS_REGION ?= ap-south-1
 CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
 CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
-LOAD_ENV := if [ -f .env ]; then set -a; source .env; set +a; fi
+LOAD_ENV := if [ -f ../.env.local ]; then set -a; source ../.env.local; set +a; elif [ -f .env ]; then set -a; source .env; set +a; fi
 
 BLUE := \033[96m
 GREEN := \033[92m
