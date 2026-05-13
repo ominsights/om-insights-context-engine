@@ -26,10 +26,20 @@ import time
 from typing import Any, Dict, List, Optional
 
 from context_engine.cache.core.cache_scope import CacheScope
+from context_engine.cache.dedup.cache_hit_hooks import (
+	build_cache_hit_hook_payload,
+	cache_context_strategy,
+	cached_grounding_guard_result,
+	grounding_guard_result_from_strategy,
+	grounding_mode_for_request,
+	run_cache_hit_hooks,
+)
+from context_engine.cache.dedup.citation_scorer import score_tool_results
+from context_engine.cache.dedup.session_helpers import inject_recent_messages, should_cache
 from context_engine.cache.dedup.tiered_cache import TieredCache
 from context_engine.core.interfaces import PostTurnHookProtocol
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.models.grounding import GroundingAction, GroundingGuardResult, GroundingMode
+from context_engine.models.grounding import GroundingGuardResult, GroundingMode
 from context_engine.models.mcp_response import (
 	CacheMetadata,
 	CEResponseData,
@@ -44,15 +54,6 @@ from context_engine.service.context_engine_service import ContextEngineService
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("cache-interceptor")
-
-# Heuristic phrases indicating a tool failure / fallback response.
-# These should NOT be cached — they'd poison the cache with unhelpful answers.
-_FALLBACK_PHRASES = (
-	"please upload", "please ensure that the documents", "please provide",
-	"i will need to review", "could not find a relevant document", "unable to access",
-	"i need to analyze the specific document",
-)
-
 
 class CacheInterceptor:
 	"""
@@ -233,7 +234,7 @@ class CacheInterceptor:
 
 				async def _write_cache():
 					try:
-						scored_tool_results = self._score_tool_results(raw_tool_results, ai_response)
+						scored_tool_results = score_tool_results(raw_tool_results, ai_response)
 						await self.cache.set(
 							request=request,
 							scope=scope,
@@ -278,18 +279,13 @@ class CacheInterceptor:
 								base: Optional[Dict[str, Any]] = None,
 								request: Optional[Request] = None,
 								cached: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-		trace=ContextStrategyTrace(**base) if isinstance(base, dict) else ContextStrategyTrace()
-		trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
-		grounding_result=CacheInterceptor._cached_grounding_guard_result(cached or {}, request=request)
-		if grounding_result:
-			trace.mark_actual(
-				grounding_mode=grounding_result.grounding_mode.value,
-				grounding_passed=grounding_result.grounding_passed,
-				grounding_action=grounding_result.grounding_action.value,
-				grounding_reason=grounding_result.grounding_reason,
-				guard_schema_version=grounding_result.guard_schema_version,
-			)
-		return trace.to_response_dict()
+		return cache_context_strategy(
+			cache_tier=cache_tier,
+			cache_hit=cache_hit,
+			base=base,
+			request=request,
+			cached=cached,
+		)
 
 	@staticmethod
 	def _merge_cache_strategy(result: CEResponseData, *, cache_hit: bool, cache_tier: Optional[str]) -> None:
@@ -323,212 +319,47 @@ class CacheInterceptor:
 
 	def _build_cache_hit_hook_payload(self, *, request: Request, trace_id: str, tier: str,
 									  cached: Dict[str, Any], response: CEResponseData) -> Dict[str, Any]:
-		tool_results=list(cached.get("tool_results", []) or [])
-		return {
-			"event_name": "cache_hit_served",
-			"request_id": request.request_id,
-			"trace_id": trace_id,
-			"business_id": request.business_id,
-			"session_id": request.session_id,
-			"conversation_id": request.conversation_id,
-			"user_id": request.user_id,
-			"query": request.query,
-			"response_text": response.response,
-			"response_mode": response.response_mode,
-			"cache_tier": tier,
-			"filters": dict(request.filters or {}),
-			"active_tools": list(request.active_tools or []),
-			"context_strategy": dict(response.context_strategy or {}),
-			"grounding_guard_result": self._cached_grounding_guard_result(
-				cached,
-				request=request,
-			).model_dump(mode="json"),
-			"tool_results": tool_results,
-			"tool_result_count": len(tool_results),
-		}
+		return build_cache_hit_hook_payload(
+			request=request,
+			trace_id=trace_id,
+			tier=tier,
+			cached=cached,
+			response=response,
+		)
 
 	@staticmethod
 	def _cached_grounding_guard_result(cached: Dict[str, Any], *, request: Optional[Request]) -> GroundingGuardResult:
-		explicit=cached.get("grounding_guard_result")
-		if isinstance(explicit, GroundingGuardResult):
-			return explicit
-		if isinstance(explicit, dict):
-			try:
-				return GroundingGuardResult(**explicit)
-			except Exception:
-				pass
-		from_strategy=CacheInterceptor._grounding_guard_result_from_strategy(cached.get("context_strategy"))
-		if from_strategy:
-			try:
-				return GroundingGuardResult(**from_strategy)
-			except Exception:
-				pass
-		return GroundingGuardResult(
-			grounding_mode=CacheInterceptor._grounding_mode_for_request(request),
-			grounding_passed=False,
-			grounding_action=GroundingAction.WOULD_REVALIDATE_CACHE,
-			grounding_reason="cache_entry_missing_guard_metadata",
-		)
+		return cached_grounding_guard_result(cached, request=request)
 
 	@staticmethod
 	def _grounding_guard_result_from_strategy(context_strategy: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-		if not isinstance(context_strategy, dict):
-			return None
-		actual=context_strategy.get("actual") or {}
-		required=("grounding_mode", "grounding_passed", "grounding_action", "grounding_reason", "guard_schema_version")
-		if not isinstance(actual, dict) or not all(actual.get(key) is not None for key in required):
-			return None
-		return {
-			"grounding_mode": actual.get("grounding_mode"),
-			"grounding_passed": actual.get("grounding_passed"),
-			"grounding_action": actual.get("grounding_action"),
-			"grounding_reason": actual.get("grounding_reason"),
-			"guard_schema_version": actual.get("guard_schema_version"),
-		}
+		return grounding_guard_result_from_strategy(context_strategy)
 
 	@staticmethod
 	def _grounding_mode_for_request(request: Optional[Request]) -> GroundingMode:
-		filters=dict(getattr(request, "filters", None) or {}) if request else {}
-		if any(filters.get(key) for key in ("document_id", "document_ids", "project_id")):
-			return GroundingMode.DOCUMENT_GROUNDED
-		return GroundingMode.GENERAL_REASONING
+		return grounding_mode_for_request(request)
 
 	async def _run_cache_hit_hooks(self, *, payload: Dict[str, Any]) -> None:
-		results=await asyncio.gather(
-			*[self._run_cache_hit_hook(hook=hook, payload=payload) for hook in self.post_turn_hooks],
-			return_exceptions=True,
-		)
-		succeeded=sum(1 for ok in results if ok is True)
-		logger.info(
-			"Cache-hit hook dispatch complete",
-			event="cache_hit_hooks_complete",
-			request_id=payload.get("request_id"),
-			business_id=payload.get("business_id"),
-			session_id=payload.get("session_id"),
-			succeeded=succeeded,
-			failed=len(results) - succeeded,
+		await run_cache_hit_hooks(
+			hooks=self.post_turn_hooks,
+			hook_timeout_seconds=self.post_turn_hook_timeout_seconds,
+			payload=payload,
 		)
 
 	async def _run_cache_hit_hook(self, *, hook: PostTurnHookProtocol, payload: Dict[str, Any]) -> bool:
-		hook_name=hook.__class__.__name__
-		try:
-			await asyncio.wait_for(
-				hook.handle(event_name="cache_hit_served", payload=dict(payload)),
-				timeout=self.post_turn_hook_timeout_seconds,
-			)
-			return True
-		except Exception as e:
-			logger.warning(
-				f"Cache-hit hook failed: {hook_name}: {e}",
-				event="cache_hit_hook_failed",
-				hook=hook_name,
-				request_id=payload.get("request_id"),
-				business_id=payload.get("business_id"),
-				session_id=payload.get("session_id"),
-				error_type=type(e).__name__,
-			)
-			return False
+		from context_engine.cache.dedup.cache_hit_hooks import run_cache_hit_hook
+		return await run_cache_hit_hook(
+			hook=hook,
+			payload=payload,
+			timeout_seconds=self.post_turn_hook_timeout_seconds,
+		)
 
 	async def _inject_recent_messages(self, request: Request) -> None:
-		"""
-		Inject recent user messages into request.metadata for context-aware session cache.
-
-		Reads the last 2 user messages from Redis session memory (~1ms).
-		If Redis is unavailable or session is empty, silently skips — the session
-		cache falls back to query-only matching (less accurate but still functional).
-		"""
-		if not self._session_store or not request.session_id:
-			return
-		try:
-			import asyncio
-			context = await asyncio.to_thread(
-				self._session_store.load_context,
-				business_id=request.business_id,
-				session_id=request.session_id,
-				user_id=request.user_id,
-			)
-			if context and hasattr(context, "history"):
-				user_msgs = [
-					msg.content
-					for msg in (context.history or [])
-					if getattr(msg, "role", "") == "user"
-				]
-				if user_msgs:
-					if not request.metadata:
-						request.metadata = {}
-					request.metadata["recent_user_messages"] = user_msgs[-2:]
-		except Exception as e:
-			# Non-critical — session cache falls back to query-only matching
-			logger.debug(f"Could not inject recent messages for session cache: {e}")
+		await inject_recent_messages(request=request, session_store=self._session_store)
 
 	@staticmethod
 	def _should_cache(result: InternalResponseBundle) -> bool:
-		"""
-		Determine if a response should be cached in the dedup guard.
-
-		Skips caching for:
-		- Missing or empty responses
-		- Tool execution failures
-		- Fallback responses that ask user to upload/provide documents
-		"""
-		if not result or not getattr(result, "public", None):
-			return False
-		public=result.public
-		if getattr(public, "tool_error", False):
-			return False
-
-		response_lower = (public.response or "").lower()
-		for phrase in _FALLBACK_PHRASES:
-			if phrase in response_lower:
-				logger.debug(f"Cache interceptor: skip caching — fallback phrase: {phrase}")
-				return False
-
-		return True
-
-	@staticmethod
-	def _score_tool_results(tool_results: list, response_text: str) -> list:
-		"""
-		Score chunks by citation overlap with the LLM response.
-		Converts ToolMessage objects (or dicts) into pure dicts with citation metadata.
-		"""
-		if not tool_results:
-			return []
-
-		import re
-		resp_words = set(re.findall(r'\b[a-z]{4,}\b', (response_text or "").lower()))
-
-		scored_results = []
-		for m in tool_results:
-			# Extract content from various object types
-			content_str = ""
-			d = {}
-
-			# LangChain ToolMessage — the primary type from the pipeline
-			if hasattr(m, "content") and hasattr(m, "tool_call_id"):
-				content_str = getattr(m, "content", "") or ""
-				d = {
-					"content": content_str,
-					"tool_name": getattr(m, "name", ""),
-					"tool_call_id": getattr(m, "tool_call_id", ""),
-				}
-			elif isinstance(m, dict):
-				content_str = str(m.get("content", m.get("data", "")))
-				d = dict(m)
-			else:
-				content_str = str(m)
-				d = {"content": content_str}
-
-			# Overlap calculation
-			chunk_words = set(re.findall(r'\b[a-z]{4,}\b', content_str.lower()))
-			overlap = len(resp_words & chunk_words)
-
-			# Heuristic: >= 4 substantive overlapping words = cited chunk
-			d["cited"] = overlap >= 4
-			d["citation_score"] = 1 if overlap >= 4 else 0
-
-			scored_results.append(d)
-
-		return scored_results
+		return should_cache(result)
 
 	async def invalidate_session(self, session_id: str) -> bool:
 		"""Invalidate cache entries for a session."""

@@ -1,10 +1,9 @@
 # context_engine/api/routers/query.py
 """Query endpoints for Context Engine."""
 
-import os
+from fastapi import APIRouter, Depends, Request as FastAPIRequest
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request as FastAPIRequest
-
+from context_engine.api.auth import verify_api_key
 from context_engine.config.cors import build_preflight_headers
 from context_engine.di.container_manager import ContainerManager
 from context_engine.handler import process_request
@@ -18,24 +17,7 @@ logger=StructuredLogger.get_logger("context-engine")
 
 router=APIRouter(tags=["query"])
 
-# ── Lightweight API key auth for public-facing endpoints ──────────────
-# CE_API_KEY env var must be set in production (injected via ECS task def).
-# In local dev, if unset, auth is skipped for convenience.
-_CE_API_KEY = os.environ.get("CE_API_KEY", "")
-
-
-async def _verify_api_key(x_api_key: str = Header(default="", alias="X-API-Key")):
-	"""
-	Verify the caller provided a valid API key.
-
-	In production (CE_API_KEY is set): rejects requests without a matching key.
-	In local dev (CE_API_KEY is empty): allows all requests (no auth overhead).
-	"""
-	if _CE_API_KEY and x_api_key != _CE_API_KEY:
-		raise HTTPException(status_code=401, detail="Unauthorized — missing or invalid X-API-Key header")
-
-
-@router.post("/v1/context-engine", response_model=ContextEngineQueryResponse, dependencies=[Depends(_verify_api_key)])
+@router.post("/v1/context-engine", response_model=ContextEngineQueryResponse, dependencies=[Depends(verify_api_key)])
 @api_handler(debug=False)
 async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	"""
@@ -69,7 +51,7 @@ async def context_engine_options(request: FastAPIRequest):
 	)
 
 
-@router.delete("/v1/context-engine/cache/{business_id}", dependencies=[Depends(_verify_api_key)])
+@router.delete("/v1/context-engine/cache/{business_id}", dependencies=[Depends(verify_api_key)])
 async def invalidate_business_cache(business_id: str):
 	"""
 	Invalidate all cached responses for a business (both tiers).
@@ -83,7 +65,7 @@ async def invalidate_business_cache(business_id: str):
 	return MCPResponse(success=success, data={"business_id": business_id, "cache_cleared": success})
 
 
-@router.get("/v1/context-engine/cache/stats", dependencies=[Depends(_verify_api_key)])
+@router.get("/v1/context-engine/cache/stats", dependencies=[Depends(verify_api_key)])
 async def get_cache_stats():
 	"""Get tiered cache statistics (Tier 1 exact + Tier 2 semantic)."""
 	container=ContainerManager.get_container()
@@ -92,7 +74,7 @@ async def get_cache_stats():
 	return MCPResponse(success=True, data=stats)
 
 
-@router.post("/v1/context-engine/extract-style", dependencies=[Depends(_verify_api_key)])
+@router.post("/v1/context-engine/extract-style", dependencies=[Depends(verify_api_key)])
 async def extract_style(body: StyleExtractionRequest):
 	"""
 	Extract reusable style rules from a document via StyleExtractor.
@@ -111,7 +93,7 @@ async def extract_style(body: StyleExtractionRequest):
 		return MCPResponse(success=True, data={"entries": []})
 
 
-@router.get("/v1/context-engine/session/{session_id}/summary", dependencies=[Depends(_verify_api_key)])
+@router.get("/v1/context-engine/session/{session_id}/summary", dependencies=[Depends(verify_api_key)])
 @api_handler(debug=False)
 async def get_session_summary(session_id: str, business_id: str = None, user_id: str = None):
 	"""

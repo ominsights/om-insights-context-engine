@@ -41,8 +41,8 @@ import os
 from typing import Any, Dict
 
 from dependency_injector import containers, providers
-from context_engine.memory.local_llm import LocalDeterministicChatModel
-from context_engine.memory.token_aware_llm import TokenAwareChatOpenAI
+from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
+from context_engine.memory.compression.token_aware_llm import TokenAwareChatOpenAI
 
 # Bedrock is imported lazily to avoid hard dep in dev environments
 

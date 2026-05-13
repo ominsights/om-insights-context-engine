@@ -9,7 +9,7 @@ import uuid
 from fastapi import FastAPI, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
 
-from context_engine.api.routers import query_router, health_router
+from context_engine.api.routers import query_router, health_router, structured_extraction_router
 from context_engine.config.cors import (
 	ALLOW_CREDENTIALS,
 	ALLOWED_HEADERS,
@@ -167,6 +167,7 @@ if is_local_environment(os.getenv("ENVIRONMENT", "local")):
 
 # Include routers
 app.include_router(query_router)
+app.include_router(structured_extraction_router)
 app.include_router(health_router)
 
 if __name__=="__main__":

@@ -7,7 +7,7 @@ from context_engine.fusion.context_needs_detector import DeterministicContextNee
 from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.kb_context_loader import KBContextLoader
-from context_engine.memory.parallel_context_loader import ParallelContextLoader
+from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_needs import ContextNeeds
 from context_engine.models.context_strategy import ActiveFocus
 from context_engine.models.request import Request

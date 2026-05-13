@@ -70,6 +70,12 @@ class ContextEngineStack(Stack):
         mcp_embedding_provider = ssm.StringParameter.value_for_string_parameter(
             self, "/ominsights/prod/context-engine/mcp-embedding-provider"
         )
+        mcp_embedding_model = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/file-processing/embedding-model-id"
+        )
+        mcp_embedding_dimensions = ssm.StringParameter.value_for_string_parameter(
+            self, "/ominsights/prod/file-processing/embedding-dimensions"
+        )
 
         mongodb_secret = secretsmanager.Secret.from_secret_name_v2(self, "MongoDbSecret", "ominsights/prod/mongodb-uri")
         openai_secret = secretsmanager.Secret.from_secret_name_v2(
@@ -213,6 +219,12 @@ class ContextEngineStack(Stack):
                 "MCP_LLM_PROVIDER": mcp_llm_provider,
                 "MCP_OPENAI_MODEL": mcp_openai_model,
                 "EMBEDDING_PROVIDER": mcp_embedding_provider,
+                "OPENAI_EMBEDDING_MODEL": mcp_embedding_model,
+                "EMBEDDING_MODEL_ID": mcp_embedding_model,
+                "EMBEDDING_DIMENSIONS": mcp_embedding_dimensions,
+                "REQUIRED_EMBEDDING_PROVIDER": mcp_embedding_provider,
+                "REQUIRED_EMBEDDING_MODEL": mcp_embedding_model,
+                "REQUIRED_EMBEDDING_DIMENSIONS": mcp_embedding_dimensions,
                 "REDIS_URL": f"rediss://{redis_endpoint}:6379",
             },
             secrets={
