@@ -5,7 +5,7 @@ import pytest
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
-from context_engine.memory.persistence_coordinator import PersistenceCoordinator
+from context_engine.memory.persistence.persistence_coordinator import PersistenceCoordinator
 from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
 from context_engine.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase

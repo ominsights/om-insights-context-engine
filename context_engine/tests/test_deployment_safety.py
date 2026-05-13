@@ -8,7 +8,7 @@ from context_engine.di.core_infra_container import (
 	_validate_context_engine_mongo_database,
 )
 from context_engine.exceptions.configuration import ConfigurationError
-from context_engine.memory.local_llm import LocalDeterministicChatModel
+from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
 
 
 def _reload_cors_config(monkeypatch, *, environment: str, origins: str | None = None):

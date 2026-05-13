@@ -59,10 +59,10 @@ from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
 # Context components
-from context_engine.memory.context_loader import ContextLoader
+from context_engine.memory.context_loading.context_loader import ContextLoader
 from context_engine.memory.kb_context_loader import KBContextLoader
-from context_engine.memory.parallel_context_loader import ParallelContextLoader
-from context_engine.memory.persistence_coordinator import PersistenceCoordinator
+from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
+from context_engine.memory.persistence.persistence_coordinator import PersistenceCoordinator
 from context_engine.phases.kb_refinement import KBRefinementPhase
 from context_engine.phases.kb_refinement.style_extractor import StyleExtractor
 from context_engine.phases.llm import DefaultLLMPhase
@@ -189,6 +189,7 @@ def validate_container_configuration(container: containers.DeclarativeContainer)
 	
 	# Then validate MCP-specific config
 	try:
+		ConfigValidator.validate_required_paths(container.config())
 		mcp_servers=container.config.mcp.servers()
 		if not mcp_servers:
 			raise ConfigurationError("MCP servers configuration is required", details={"key": "mcp.servers"})

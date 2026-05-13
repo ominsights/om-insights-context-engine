@@ -10,7 +10,6 @@ This service coordinates the three-phase pipeline:
 All phases are injectable via protocols, enabling easy extension and testing.
 """
 
-import json
 from types import SimpleNamespace
 from typing import Dict, Any, Optional, Sequence
 
@@ -36,6 +35,10 @@ from context_engine.models.mcp_response import (
 )
 from context_engine.models.request import Request
 from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
+from context_engine.structured_extraction.response_builder import (
+	build_structured_passthrough_response,
+	is_raw_structured_extraction,
+)
 from shared_layer.logging import log_operation, StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")
@@ -249,9 +252,9 @@ class ContextEngineService:
 					)
 				
 				pre_llm_result=await self.pre_llm_phase.execute(request, tracker)
-				if self._is_raw_structured_extraction(request):
+				if is_raw_structured_extraction(request):
 					tool_messages=self._internal_tool_messages(pre_llm_result)
-					public=self._build_structured_passthrough_response(
+					public=build_structured_passthrough_response(
 						request=request,
 						tracker=tracker,
 						pre_llm_result=pre_llm_result,
@@ -377,122 +380,6 @@ class ContextEngineService:
 		if internal:
 			return internal
 		return ContextEngineService._extract_tool_messages(getattr(pre_llm_result, "final_messages", None))
-
-	@staticmethod
-	def _is_raw_structured_extraction(request: Request) -> bool:
-		metadata=getattr(request, "metadata", None) or {}
-		return (
-			str(getattr(request, "response_mode", "") or "").strip().lower() == "raw_json"
-			and str(metadata.get("operation") or "").strip().lower() == "structured_extraction"
-		)
-
-	def _build_structured_passthrough_response(
-		self,
-		*,
-		request: Request,
-		tracker: Any,
-		pre_llm_result: PreLLMResult,
-		tool_messages: Sequence[Any],
-	) -> CEResponseData:
-		active_tools=list(getattr(request, "active_tools", None) or [])
-		message=self._select_structured_tool_message(tool_messages, active_tools)
-		structured_data, model_name, tokens_used=self._structured_data_from_tool_message(message)
-		response_text=json.dumps(structured_data, ensure_ascii=False, default=str)
-		context_strategy=getattr(pre_llm_result.mcp_context, "context_strategy", None)
-		if model_name and context_strategy and hasattr(context_strategy, "mark_actual"):
-			context_strategy.mark_actual(llm_model_label=model_name)
-		return CEResponseData(
-			request_id=getattr(request, "request_id", None),
-			trace_id=getattr(getattr(tracker, "context", None), "trace_id", None),
-			response=response_text,
-			response_mode="raw_json",
-			structured_data=structured_data,
-			tools_used=extract_tools_used(tool_messages, preferred_tools=active_tools),
-			sources=extract_source_refs(tool_messages),
-			token_usage=TokenUsageSummary(pass1_output=tokens_used, total=tokens_used),
-			context_strategy=self._strategy_to_dict(context_strategy),
-			execution_warnings=[
-				w.model_dump()
-				for w in getattr(tracker, "warnings", [])
-				if getattr(w, "severity", "warning") != "info"
-			],
-			debug_logs=pre_llm_result.debug_logs if request.debug else [],
-		)
-
-	@staticmethod
-	def _select_structured_tool_message(tool_messages: Sequence[Any], active_tools: Sequence[str]) -> Any:
-		preferred={str(tool).strip() for tool in active_tools if str(tool).strip()}
-		for message in reversed(list(tool_messages or [])):
-			name=str(getattr(message, "name", "") or "").strip()
-			if preferred and name in preferred:
-				return message
-		return list(tool_messages or [])[-1] if tool_messages else None
-
-	@classmethod
-	def _structured_data_from_tool_message(cls, message: Any) -> tuple[dict[str, Any], Optional[str], int]:
-		if message is None:
-			return cls._structured_failure("No structured extraction tool result"), None, 0
-		payload=cls._parse_tool_message_payload(getattr(message, "content", None))
-		if not isinstance(payload, dict):
-			return cls._structured_failure("Structured extraction tool returned non-JSON output"), None, 0
-		payload=cls._unwrap_tool_result_envelope(payload)
-		if not isinstance(payload, dict):
-			return cls._structured_failure("Structured extraction tool returned non-JSON output"), None, 0
-		if payload.get("success") is False:
-			return cls._structured_failure(str(payload.get("error") or "Structured extraction tool failed")), None, 0
-		data=payload.get("data") if isinstance(payload.get("data"), dict) else {}
-		model_name=data.get("model") or payload.get("model")
-		tokens_used=cls._safe_int(payload.get("tokens_used") or data.get("tokens_used"))
-		structured=data.get("structured_data")
-		if not isinstance(structured, dict):
-			response_text=data.get("response")
-			try:
-				structured=json.loads(str(response_text or "").strip())
-			except (TypeError, json.JSONDecodeError):
-				return cls._structured_failure("Structured extraction tool returned invalid JSON"), model_name, tokens_used
-		if not isinstance(structured, dict):
-			return cls._structured_failure("Structured extraction tool returned a non-object JSON payload"), model_name, tokens_used
-		structured.setdefault("status", "completed")
-		structured.setdefault("degradation_level", "none")
-		structured.setdefault("degraded_reason", None)
-		structured.setdefault("candidates", [])
-		return structured, model_name, tokens_used
-
-	@staticmethod
-	def _unwrap_tool_result_envelope(payload: dict[str, Any]) -> dict[str, Any]:
-		"""Return the original MCP gateway payload from CE's prompt-safe envelope."""
-		if "tool_name" not in payload or "status" not in payload or "data" not in payload:
-			return payload
-		status=str(payload.get("status") or "").strip().lower()
-		if status in {"error", "timeout", "empty"}:
-			return {"success": False, "error": payload.get("summary") or f"Tool result status: {status}"}
-		inner=payload.get("data")
-		return inner if isinstance(inner, dict) else {"success": False, "error": "Structured tool envelope had no object data"}
-
-	@staticmethod
-	def _parse_tool_message_payload(content: Any) -> Any:
-		if isinstance(content, (dict, list)):
-			return content
-		try:
-			return json.loads(str(content or "").strip())
-		except (TypeError, json.JSONDecodeError):
-			return None
-
-	@staticmethod
-	def _structured_failure(reason: str) -> dict[str, Any]:
-		return {
-			"status": "failed",
-			"degradation_level": "full",
-			"degraded_reason": reason,
-			"candidates": [],
-		}
-
-	@staticmethod
-	def _safe_int(value: Any) -> int:
-		try:
-			return max(0, int(value or 0))
-		except (TypeError, ValueError):
-			return 0
 
 	async def _run_grounding_guard(self, *, request: Request, llm_result: Any, context_strategy: Any,
 								   mcp_context: Any, tool_messages: Sequence[Any],

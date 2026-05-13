@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.execution_policy import ExecutionPolicy
-from context_engine.memory.local_llm import LocalDeterministicChatModel
+from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
 from context_engine.phases.llm.default_llm_phase import DefaultLLMPhase
 from context_engine.phases.llm.model_selector import DefaultModelSelector
 
