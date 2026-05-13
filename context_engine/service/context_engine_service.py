@@ -10,19 +10,15 @@ This service coordinates the three-phase pipeline:
 All phases are injectable via protocols, enabling easy extension and testing.
 """
 
-from types import SimpleNamespace
 from typing import Dict, Any, Optional, Sequence
 
-from langchain_classic.memory import ConversationSummaryBufferMemory
 from context_engine.core.interfaces import (AnswerGroundingGuardProtocol, GroundingEvidenceExtractorProtocol,
 											GroundingModeDeriverProtocol, SessionMemoryStoreProtocol,
 											TelemetryProtocol)
 from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
 										KBRefinementPhaseProtocol, )
-from context_engine.client.mcp.prompt_safety import prompt_safe_tool_result_text
 from context_engine.exceptions.base import ContextEngineException
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.grounding import GroundingEvaluationInput, GroundingGuardResult
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.mcp_response import (
@@ -34,7 +30,7 @@ from context_engine.models.mcp_response import (
 	extract_tools_used,
 )
 from context_engine.models.request import Request
-from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
+from context_engine.service.semantic_cache_handler import SemanticCacheHitMixin
 from context_engine.structured_extraction.response_builder import (
 	build_structured_passthrough_response,
 	is_raw_structured_extraction,
@@ -44,7 +40,7 @@ from shared_layer.logging import log_operation, StructuredLogger
 logger=StructuredLogger.get_logger("context-engine")
 
 
-class ContextEngineService:
+class ContextEngineService(SemanticCacheHitMixin):
 	"""
 	Lean orchestration service for the Context Engine.
 	
@@ -139,116 +135,10 @@ class ContextEngineService:
 				session_payload = (getattr(request, "metadata", None) or {}).get("session_cache_payload")
 				
 				if session_payload:
-					tracker.start_stage("session_cache_prompt")
-					from langchain_core.messages import SystemMessage, HumanMessage
-					
-					cached_response = session_payload.get("response", "")
-					cached_tools = session_payload.get("tool_results", [])
-					
-					context_parts = []
-					for chunk in cached_tools:
-						content = prompt_safe_tool_result_text(chunk)
-						if content:
-							context_parts.append(content)
-					
-					context_block = "\n\n".join(context_parts[:20])
-					messages = [
-						SystemMessage(content=(
-							"You are a professional AI assistant. The user is continuing a conversation. "
-							"Use the following context from earlier in this session to answer their new question. "
-							"If the context doesn't fully answer the question, say so honestly."
-						)),
-						SystemMessage(content=f"CACHED CONTEXT FROM THIS SESSION:\n{context_block}"),
-						SystemMessage(content=f"PREVIOUS RESPONSE ON THIS TOPIC:\n{cached_response[:2000]}"),
-						HumanMessage(content=request.query),
-					]
-					
-					tracker.end_stage("session_cache_prompt", metadata={"cached_chunks": len(cached_tools)})
-					
-					cache_strategy=self._cache_context_trace(
-						cache_tier="semantic",
-						cache_hit=True,
-						base=session_payload.get("context_strategy"),
-					)
-					cache_strategy.mark_actual(tools_skipped=True)
-					semantic_cache_context=SimpleNamespace(
-						policy=ExecutionPolicy.from_metadata(request.metadata or {}),
-						context_strategy=cache_strategy,
-						langchain_config=None,
-					)
-
-					llm_result = await self.llm_phase.execute(messages, semantic_cache_context, tracker)
-					grounding_result=await self._run_grounding_guard(
+					return await self._handle_semantic_cache_hit(
 						request=request,
-						llm_result=llm_result,
-						context_strategy=cache_strategy,
-						mcp_context=semantic_cache_context,
-						tool_messages=cached_tools,
-						tool_stage_summary={},
-						response_mode=session_payload.get("response_mode", "auto"),
-						pass1_response_text=None,
+						session_payload=session_payload,
 						tracker=tracker,
-						cache_tier="semantic",
-					)
-
-					try:
-						cache_memory=None
-						if request.session_id and self.session_memory_store and self.summarization_language_model:
-							history_adapter=LCMessageHistoryAdapter(
-								store=self.session_memory_store,
-								business_id=request.business_id,
-								session_id=request.session_id,
-								user_id=request.user_id,
-							)
-							cache_memory=ConversationSummaryBufferMemory(
-								llm=self.summarization_language_model,
-								chat_memory=history_adapter,
-								return_messages=True,
-								max_token_limit=1600,
-							)
-						elif request.session_id:
-							logger.warning("Session-cache post-LLM memory dependencies missing; persistence may skip")
-
-						synthetic_mcp_context=SimpleNamespace(
-							request=request,
-							session_id=request.session_id,
-							conversation_id=request.conversation_id,
-							kb_context=None,
-							context_strategy=cache_strategy,
-							response_mode=session_payload.get("response_mode", "auto"),
-							_tool_stage_summary={},
-							policy=semantic_cache_context.policy,
-							grounding_guard_result=self._grounding_result_to_dict(grounding_result),
-						)
-						synthetic_pre_llm=PreLLMResult(
-							final_messages=[],
-							mcp_context=synthetic_mcp_context,
-							langchain_memory=cache_memory,
-							session_context=None,
-							debug_logs=["Session cache hit - Phase 1 skipped"],
-						)
-						await self.post_llm_phase.execute(request, llm_result, synthetic_pre_llm, tracker)
-					except Exception as e:
-						logger.warning(f"Session-cache post-LLM dispatch failed (non-fatal): {e}")
-					
-					tracker.record_metric("token_usage", llm_result.token_usage)
-					tracker.complete(response=llm_result.response_text, status="success",
-									 metadata={"session_cache_hit": True})
-					
-					public=self._build_public_response(
-						request=request,
-						tracker=tracker,
-						response_text=llm_result.response_text,
-						response_mode=session_payload.get("response_mode", "auto"),
-						context_strategy=cache_strategy.to_response_dict(),
-						debug_logs=["Session cache hit - Phase 1 skipped"] if request.debug else [],
-						tool_results=cached_tools,
-						combined_token_usage=llm_result.token_usage,
-					)
-					return InternalResponseBundle(
-						public=public,
-						tool_messages=[],
-						grounding_guard_result=self._grounding_result_to_dict(grounding_result),
 					)
 				
 				pre_llm_result=await self.pre_llm_phase.execute(request, tracker)

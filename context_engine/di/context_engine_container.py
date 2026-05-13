@@ -40,6 +40,7 @@ from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.cache.session.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.core.similarity_evaluator import SimilarityEvaluator
 from context_engine.cache.dedup.tiered_cache import TieredCache
+from context_engine.config.validator import ConfigValidator
 from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
 # MCP
 from context_engine.di.mcp_client_container import MCPClientContainer

@@ -1,14 +1,27 @@
 import importlib
+from copy import deepcopy
+from pathlib import Path
 
 import pytest
+import yaml
 
 from context_engine.app import _enforce_startup_security
+from context_engine.config.validator import ConfigValidator
 from context_engine.di.core_infra_container import (
 	_create_llm_from_config,
 	_validate_context_engine_mongo_database,
 )
+from context_engine.di.context_engine_container import ContextEngineContainer, validate_container_configuration
 from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
+
+
+CONFIG_PATH=Path(__file__).resolve().parents[1] / "config" / "context_engine_config.yaml"
+
+
+def _load_yaml_config():
+	with CONFIG_PATH.open("r", encoding="utf-8") as handle:
+		return yaml.safe_load(handle)
 
 
 def _reload_cors_config(monkeypatch, *, environment: str, origins: str | None = None):
@@ -99,3 +112,29 @@ def test_ce_mongo_database_guard_allows_explicit_test_override(monkeypatch):
 	monkeypatch.setenv("ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS", "true")
 
 	assert _validate_context_engine_mongo_database("business-service") == "business-service"
+
+
+def test_ce_yaml_contains_all_di_referenced_config_paths():
+	config=_load_yaml_config()
+
+	ConfigValidator.validate_required_paths(config)
+
+
+def test_ce_yaml_validation_rejects_missing_di_referenced_config_path():
+	config=deepcopy(_load_yaml_config())
+	del config["grounding_guard"]["max_evidence_chars"]
+
+	with pytest.raises(ConfigurationError) as exc_info:
+		ConfigValidator.validate_required_paths(config)
+
+	assert "grounding_guard.max_evidence_chars" in str(exc_info.value)
+
+
+def test_ce_container_startup_validation_checks_full_config_shape(monkeypatch):
+	monkeypatch.setenv("BUSINESS_DATABASE", "business-service")
+	monkeypatch.delenv("ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS", raising=False)
+	container=ContextEngineContainer()
+	container.config.llm.api_key.from_value("test-openai-key")
+	container.config.mongo.uri.from_value("mongodb://localhost:27017/test")
+
+	validate_container_configuration(container)

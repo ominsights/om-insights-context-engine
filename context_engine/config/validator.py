@@ -28,7 +28,7 @@ class ConfigValidator(BaseConfigValidator):
 	# YAML shape required by DI providers. These paths must exist even when a
 	# local value is intentionally empty (for example API keys injected by env).
 	STRUCTURAL_REQUIRED_KEYS=[
-		"llm.model", "llm.temperature", "llm.timeout_seconds",
+		"llm.model", "llm.temperature", "llm.timeout_seconds", "llm.api_key",
 		"llm.tier_timeouts.fast", "llm.tier_timeouts.standard", "llm.tier_timeouts.strong",
 		"llm.provider", "llm.bedrock_model_id", "llm.bedrock_region",
 		"llm.roles.fast.provider", "llm.roles.fast.model", "llm.roles.fast.temperature",
@@ -67,6 +67,8 @@ class ConfigValidator(BaseConfigValidator):
 		"context_strategy.apply_budgets",
 		"mongo.uri", "mongo.db_name", "mongo.collection_name",
 		"mcp.timeout", "mcp.request_deadline_seconds", "mcp.servers",
+		"mcp.servers.default.url", "mcp.servers.default.transport",
+		"mcp.servers.default.timeout_seconds", "mcp.servers.default.read_timeout_seconds",
 		"mcp.tool_discovery.timeout_seconds", "mcp.tool_discovery.cache_ttl_seconds",
 		"mcp.tool_discovery.cache_max_entries",
 		"mcp.tool_selection.timeout_seconds", "mcp.tool_selection.max_history_messages",
