@@ -7,6 +7,7 @@ from langchain_core.messages import BaseMessage
 
 from context_engine.core.interfaces import ActiveFocusResolverProtocol
 from context_engine.models.context_strategy import ActiveFocus
+from context_engine.scope_contract import trusted_document_filenames
 
 _FILENAME_PATTERN=re.compile(r"\b[\w.\-]+\.(?:pdf|docx|doc|txt|csv|xlsx|xls|pptx|md)\b", flags=re.I)
 _ENTITY_PATTERN=re.compile(r"\b[A-Z][A-Za-z0-9&.\-]+(?:\s+[A-Z][A-Za-z0-9&.\-]+){0,3}\b")
@@ -20,7 +21,7 @@ class ActiveFocusResolver(ActiveFocusResolverProtocol):
 		recent_messages=recent_messages or []
 		query=(getattr(request, "query", "") or "").strip()
 		filters=getattr(request, "filters", None) or {}
-		request_filenames=self._normalize_filenames(getattr(request, "document_filenames", None) or [])
+		request_filenames=self._normalize_filenames(trusted_document_filenames(request))
 
 		explicit_query_filenames=self._extract_filenames(query, candidates=request_filenames)
 		if explicit_query_filenames:
@@ -54,6 +55,9 @@ class ActiveFocusResolver(ActiveFocusResolverProtocol):
 				last_confirmed_turn=0,
 				entity_texts=[query],
 			)
+
+		if not self._is_referential_follow_up(query):
+			return None
 
 		for idx, message in enumerate(reversed(recent_messages)):
 			meta=self._message_meta(message)
@@ -93,6 +97,23 @@ class ActiveFocusResolver(ActiveFocusResolverProtocol):
 			)
 
 		return None
+
+	@staticmethod
+	def _is_referential_follow_up(query: str) -> bool:
+		text=(query or "").strip().lower()
+		if not text:
+			return False
+		words=set(re.findall(r"\b\w+\b", text))
+		referential_words={
+			"this", "that", "these", "those", "it", "its", "them", "they",
+			"above", "previous", "prior", "last", "same", "earlier",
+		}
+		if words & referential_words:
+			return True
+		return any(phrase in text for phrase in (
+			"tell me more", "explain more", "continue", "go deeper", "summarize again",
+			"what about the", "based on that", "based on this",
+		))
 
 	@staticmethod
 	def _message_meta(message: BaseMessage) -> dict:

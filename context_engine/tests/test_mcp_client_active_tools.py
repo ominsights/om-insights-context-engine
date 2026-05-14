@@ -1,8 +1,20 @@
 from types import SimpleNamespace
+import json
+import time
 
 import pytest
 
 from context_engine.client.mcp.client import MCPClient
+from context_engine.models.context_strategy import ContextStrategyTrace
+
+
+class _RecordingToolExecutor:
+	def __init__(self):
+		self.calls = []
+
+	async def execute(self, tool_calls, tools, **kwargs):
+		self.calls.append((tool_calls, kwargs))
+		return []
 
 
 def test_available_tools_by_identifier_accepts_name_and_slug():
@@ -21,6 +33,9 @@ def _client_for_preparation_tests():
 	client=object.__new__(MCPClient)
 	client.retrieval_tool_categories=set()
 	client.retrieval_tool_fallbacks=[]
+	client.auto_materialization_enabled=True
+	client.auto_materialization_max_insertions=2
+	client.auto_materialization_allowed_side_effects={"none", "read"}
 	return client
 
 
@@ -42,6 +57,45 @@ def test_select_explicit_tools_accepts_name_slug_and_reports_invalid_identifier(
 	assert [call["name"] for call in tool_calls] == ["Risk Review Tool"]
 	assert tool_calls[0]["args"] == {"query": "review this risk"}
 	assert [warning["code"] for warning in warnings] == ["INVALID_ACTIVE_TOOLS"]
+
+
+def test_explicit_retrieval_tool_uses_clean_retrieval_query_metadata():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {"category": "search"}},
+	)
+	request=SimpleNamespace(metadata={"retrieval_query": "What did the court say about costs?"})
+
+	_, tool_calls, warnings=client._select_explicit_tools(
+		query="Matter: A v B\nCourt: District Court\n\nLawyer question:\nWhat did the court say about costs?",
+		active_tools=["document_search"],
+		tools=[tool],
+		business_id="biz-123",
+		request=request,
+	)
+
+	assert warnings == []
+	assert tool_calls[0]["args"] == {"query": "What did the court say about costs?"}
+
+
+def test_explicit_non_retrieval_tool_keeps_full_query_even_with_retrieval_query_metadata():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="structured_extractor",
+		metadata={"mcp_tool": {"category": "analysis"}},
+	)
+	request=SimpleNamespace(metadata={"retrieval_query": "short search"})
+
+	_, tool_calls, _=client._select_explicit_tools(
+		query="Full extraction prompt with schema",
+		active_tools=["structured_extractor"],
+		tools=[tool],
+		business_id="biz-123",
+		request=request,
+	)
+
+	assert tool_calls[0]["args"] == {"query": "Full extraction prompt with schema"}
 
 
 def test_dedupe_identical_tool_calls_collapses_same_name_and_args():
@@ -147,7 +201,7 @@ def test_prepare_tool_calls_does_not_inject_request_filters_into_undeclared_sche
 	assert prepared[0]["args"] == {"query": "analyze this"}
 
 
-def test_prepare_tool_calls_injects_uploaded_document_list_scope_for_retrieval_tool():
+def test_prepare_tool_calls_does_not_treat_filename_provenance_as_scope():
 	client=_client_for_preparation_tests()
 	tool=SimpleNamespace(
 		name="document_search",
@@ -160,7 +214,8 @@ def test_prepare_tool_calls_injects_uploaded_document_list_scope_for_retrieval_t
 	mcp_context=SimpleNamespace(
 		context_strategy=None,
 		request=SimpleNamespace(
-			document_filenames=["General Packet.pdf", "Evidence Notes.txt", "General Packet.pdf"]
+			document_filenames=["General Packet.pdf", "Evidence Notes.txt", "General Packet.pdf"],
+			metadata={"document_scope_origin": "explicit_user_selection"},
 		),
 		memory={},
 	)
@@ -179,7 +234,40 @@ def test_prepare_tool_calls_injects_uploaded_document_list_scope_for_retrieval_t
 	)
 
 	assert warnings == []
-	assert prepared[0]["args"]["document_ids"] == ["General Packet.pdf", "Evidence Notes.txt"]
+	assert "document_ids" not in prepared[0]["args"]
+
+
+def test_prepare_tool_calls_does_not_inject_passive_uploaded_document_inventory():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=None,
+		request=SimpleNamespace(document_filenames=["Passive Inventory.pdf"], metadata={}),
+		memory={},
+	)
+
+	prepared, warnings=client._prepare_tool_calls(
+		query="what is the law on delay condonation?",
+		tool_calls=[{"name": "document_search", "args": {"query": "what is the law on delay condonation?"}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={"document_search": tool},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=None,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert "document_ids" not in prepared[0]["args"]
 
 
 def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_document_overview():
@@ -209,7 +297,9 @@ def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_
 	mcp_context=SimpleNamespace(
 		context_strategy=None,
 		request=SimpleNamespace(
-			document_filenames=["General A.pdf", "General B.pdf", "Project Scope.txt"]
+			filters={"document_ids": ["doc-a", "doc-b", "doc-c"]},
+			document_filenames=["General A.pdf", "General B.pdf", "Project Scope.txt"],
+			metadata={"document_scope_origin": "explicit_user_selection"},
 		),
 		memory={},
 	)
@@ -223,7 +313,7 @@ def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_
 		tools=tools,
 		tool_by_name={tool.name: tool for tool in tools},
 		active_tools=None,
-		request_filters={},
+		request_filters={"document_ids": ["doc-a", "doc-b", "doc-c"]},
 		policy=None,
 		context_strategy=None,
 		mcp_context=mcp_context,
@@ -233,7 +323,7 @@ def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_
 	assert warnings == []
 	assert [call["name"] for call in prepared] == ["evidence_finder"]
 	assert prepared[0]["args"]["query"] == "I also have other docs can you summarize them as well"
-	assert prepared[0]["args"]["document_ids"] == ["General A.pdf", "General B.pdf", "Project Scope.txt"]
+	assert prepared[0]["args"]["document_ids"] == ["doc-a", "doc-b", "doc-c"]
 
 
 def test_prepare_tool_calls_does_not_inject_document_ids_into_undeclared_schema():
@@ -250,7 +340,10 @@ def test_prepare_tool_calls_does_not_inject_document_ids_into_undeclared_schema(
 	)
 	mcp_context=SimpleNamespace(
 		context_strategy=None,
-		request=SimpleNamespace(document_filenames=["A.pdf", "B.pdf"]),
+		request=SimpleNamespace(
+			document_filenames=["A.pdf", "B.pdf"],
+			metadata={"document_scope_origin": "explicit_user_selection"},
+		),
 		memory={},
 	)
 
@@ -283,7 +376,11 @@ def test_prepare_tool_calls_injects_single_document_id_only_when_declared():
 	)
 	mcp_context=SimpleNamespace(
 		context_strategy=None,
-		request=SimpleNamespace(document_filenames=["Only.pdf"]),
+		request=SimpleNamespace(
+			filters={"document_id": "doc-only"},
+			document_filenames=["Only.pdf"],
+			metadata={"document_scope_origin": "explicit_user_selection"},
+		),
 		memory={},
 	)
 
@@ -293,7 +390,7 @@ def test_prepare_tool_calls_injects_single_document_id_only_when_declared():
 		tools=[tool],
 		tool_by_name={tool.name: tool},
 		active_tools=None,
-		request_filters={},
+		request_filters={"document_id": "doc-only"},
 		policy=None,
 		context_strategy=None,
 		mcp_context=mcp_context,
@@ -301,7 +398,7 @@ def test_prepare_tool_calls_injects_single_document_id_only_when_declared():
 	)
 
 	assert warnings == []
-	assert prepared[0]["args"]["document_id"] == "Only.pdf"
+	assert prepared[0]["args"]["document_id"] == "doc-only"
 
 
 @pytest.mark.asyncio
@@ -344,7 +441,7 @@ def test_auto_materialization_base_args_uses_active_document_focus():
 	assert args["document_id"] == "02_Vendor_Services_Agreement_and_Change_Orders.docx"
 
 
-def test_auto_materialization_base_args_uses_uploaded_document_list_scope_for_provider():
+def test_auto_materialization_base_args_uses_concrete_document_list_filter_for_provider():
 	client=_client_for_preparation_tests()
 	client.retrieval_tool_categories={"search"}
 	provider=SimpleNamespace(
@@ -358,16 +455,232 @@ def test_auto_materialization_base_args_uses_uploaded_document_list_scope_for_pr
 	mcp_context=SimpleNamespace(
 		request=SimpleNamespace(
 			query="summarize the other docs",
-			filters={},
+			filters={"document_ids": ["doc-a", "doc-b"]},
 			document_filenames=["General A.pdf", "General B.pdf"],
+			metadata={"document_scope_origin": "explicit_user_selection"},
 		),
-		memory={},
-	)
+			memory={},
+		)
 
 	args=client._auto_materialization_base_args(mcp_context, [], provider)
 
 	assert args["query"] == "summarize the other docs"
-	assert args["document_ids"] == ["General A.pdf", "General B.pdf"]
+	assert args["document_ids"] == ["doc-a", "doc-b"]
+
+
+def test_auto_materialization_scope_values_do_not_mix_document_labels_with_ids():
+	client=_client_for_preparation_tests()
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(
+			query="summarize selected file",
+			filters={"document_id": "doc-123"},
+			document_filenames=["Selected Contract.pdf"],
+			metadata={"document_scope_origin": "selected_document"},
+		),
+		memory={},
+	)
+
+	assert client._request_document_scope_values(mcp_context) == ["doc-123"]
+
+
+def test_optional_evidence_tool_does_not_materialize_without_trusted_scope():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="research_tool",
+		metadata={"mcp_tool": {
+			"category": "research",
+			"side_effect": "read",
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	tool_calls=[{"name": "research_tool", "args": {"query": "general research question"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(request=SimpleNamespace(query="general research question", filters={}, metadata={}), policy=None)
+
+	updated, inserted, warnings=client._auto_materialize_missing_providers(
+		tool_calls, [provider, consumer], {"document_search": provider, "research_tool": consumer}, mcp_context)
+
+	assert updated == tool_calls
+	assert inserted == []
+	assert [warning["code"] for warning in warnings] == []
+
+
+def test_optional_evidence_tool_materializes_with_trusted_scope():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_id": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="research_tool",
+		metadata={"mcp_tool": {
+			"category": "research",
+			"side_effect": "read",
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	tool_calls=[{"name": "research_tool", "args": {"query": "research this matter"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="research this matter", filters={"document_id": "doc-123"}, metadata={}),
+		policy=None,
+		memory={},
+	)
+
+	updated, inserted, warnings=client._auto_materialize_missing_providers(
+		tool_calls, [provider, consumer], {"document_search": provider, "research_tool": consumer}, mcp_context)
+
+	assert inserted == ["document_search"]
+	assert updated[0]["name"] == "document_search"
+	assert updated[0]["args"]["document_id"] == "doc-123"
+	assert updated[1]["_optional_materialized_artifacts"] == ["evidence_chunks"]
+	assert warnings[-1]["code"] == "AUTO_MATERIALIZATION_APPLIED"
+
+
+def test_optional_evidence_tool_materializes_with_active_focus_scope():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="research_tool",
+		metadata={"mcp_tool": {
+			"category": "research",
+			"side_effect": "read",
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	tool_calls=[{"name": "research_tool", "args": {"query": "tell me more"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="tell me more", filters={}, metadata={}),
+		policy=None,
+		memory={"active_focus": {"focus_type": "document", "document_id": "doc-prior"}},
+	)
+
+	updated, inserted, warnings=client._auto_materialize_missing_providers(
+		tool_calls, [provider, consumer], {"document_search": provider, "research_tool": consumer}, mcp_context)
+
+	assert inserted == ["document_search"]
+	assert updated[0]["name"] == "document_search"
+	assert updated[0]["args"]["document_ids"] == ["doc-prior"]
+	assert updated[1]["_optional_materialized_artifacts"] == ["evidence_chunks"]
+	assert warnings[-1]["code"] == "AUTO_MATERIALIZATION_APPLIED"
+
+
+def test_required_evidence_tool_does_not_search_documents_for_unscoped_general_query():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="document_dependent_tool",
+		metadata={"mcp_tool": {
+			"category": "analysis",
+			"side_effect": "read",
+			"requires": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	tool_calls=[{"name": "document_dependent_tool", "args": {"query": "what is the general rule?"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="what is the general rule?", filters={}, metadata={}),
+		policy=None,
+		memory={},
+	)
+
+	updated, inserted, warnings=client._auto_materialize_missing_providers(
+		tool_calls, [provider, consumer], {"document_search": provider, "document_dependent_tool": consumer}, mcp_context)
+
+	assert updated == tool_calls
+	assert inserted == []
+	assert [warning["code"] for warning in warnings] == [
+		"EVIDENCE_SCOPE_REQUIRED",
+		"UNSCOPED_EVIDENCE_CONSUMER_SKIPPED",
+	]
+
+
+@pytest.mark.asyncio
+async def test_selected_evidence_provider_is_blocked_without_concrete_scope():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_RecordingToolExecutor()
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	strategy=ContextStrategyTrace()
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(
+			query="written statement not filed and ex parte evidence marked before judgment",
+			filters={},
+			metadata={},
+			user_id="user-123",
+			idempotency_key=None,
+		),
+		context_strategy=strategy,
+		memory={},
+		session_id="sess-123",
+		conversation_id="conv-123",
+		langchain_config=None,
+	)
+
+	results, executed, warnings=await client._execute_selected_tools(
+		tool_calls=[{"name": "document_search", "args": {"query": "general legal procedure"}, "id": "call-1"}],
+		tools=[tool],
+		mcp_context=mcp_context,
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert client.tool_executor.calls == []
+	assert executed[0]["name"] == "document_search"
+	assert [warning["code"] for warning in warnings] == ["EVIDENCE_SCOPE_REQUIRED"]
+	assert strategy.actual.blocked_tools == ["document_search"]
+	assert strategy.actual.blocked_tool_reasons == [{"tool": "document_search", "reason": "missing_evidence_scope"}]
+	payload=json.loads(results[0].content)
+	assert payload["error_code"] == "EVIDENCE_SCOPE_REQUIRED"
+	assert payload["missing_artifacts"] == ["missing_evidence_scope"]
 
 
 def test_retrieval_fallback_does_not_treat_generic_help_as_document_grounded():
@@ -385,6 +698,12 @@ def test_retrieval_fallback_keeps_document_comparison_coverage():
 	query="compare the payment terms across my uploaded contracts"
 
 	assert MCPClient._looks_document_grounded_query(query, "comparative")
+
+
+def test_retrieval_fallback_does_not_treat_legal_procedure_words_as_document_scope():
+	query="written statement not filed and ex parte evidence marked before judgment"
+
+	assert not MCPClient._looks_document_grounded_query(query, "analytical")
 
 
 def test_draft_arg_inference_stays_domain_neutral():

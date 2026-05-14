@@ -230,6 +230,9 @@ class ContextEngineStack(Stack):
             secrets={
                 "MONGODB_URI": ecs.Secret.from_secrets_manager(mongodb_secret, field="value"),
                 "OPENAI_API_KEY": ecs.Secret.from_secrets_manager(openai_secret, field="value"),
+                "INTERNAL_SERVICE_API_KEY": ecs.Secret.from_secrets_manager(
+                    internal_service_api_key_secret, field="value"
+                ),
             },
             logging=ecs.LogDrivers.aws_logs(stream_prefix="mcp"),
             health_check=ecs.HealthCheck(

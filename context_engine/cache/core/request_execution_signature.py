@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable
 
+from context_engine.scope_contract import trusted_document_filenames
+
 
 _RESPONSE_POLICY_KEYS=frozenset({
 	"allowed_tools",
@@ -41,7 +43,7 @@ class RequestExecutionSignature:
 		components={
 			"active_tools": _normalized_sequence(getattr(request, "active_tools", None)),
 			"data_type": getattr(request, "data_type", None),
-			"document_filenames": _normalized_sequence(getattr(request, "document_filenames", None)),
+			"document_filenames": _normalized_sequence(trusted_document_filenames(request)),
 			"domain": getattr(request, "domain", None),
 			"filters": getattr(request, "filters", None) or {},
 			"kb_entry_ids": _metadata_values(metadata, _KB_METADATA_KEYS),

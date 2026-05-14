@@ -89,7 +89,16 @@ def test_mode_derivation_reads_nested_mcp_tool_metadata():
 	assert GroundingModeDeriver().derive(_request(), mcp_context=mcp_context) == GroundingMode.DOCUMENT_GROUNDED
 
 
-def test_mode_derivation_ignores_auto_inserted_document_support_tool_for_primary_mode():
+def test_mode_derivation_does_not_treat_plain_analysis_tool_as_document_grounded():
+	mcp_context=SimpleNamespace(
+		_tool_stage_summary={"selected_tools": ["risk_tool"], "executed_tools": ["risk_tool"]},
+		tool_metadata_by_name={"risk_tool": {"category": "analysis", "provides": ["risk_assessment"]}},
+	)
+
+	assert GroundingModeDeriver().derive(_request(), mcp_context=mcp_context) == GroundingMode.GENERAL_REASONING
+
+
+def test_mode_derivation_treats_executed_auto_inserted_evidence_as_document_grounded():
 	strategy=ContextStrategyTrace(query_type="generative")
 	mcp_context=SimpleNamespace(
 		_tool_stage_summary={
@@ -103,7 +112,7 @@ def test_mode_derivation_ignores_auto_inserted_document_support_tool_for_primary
 		},
 	)
 
-	assert GroundingModeDeriver().derive(_request(), context_strategy=strategy, mcp_context=mcp_context) == GroundingMode.DRAFTING
+	assert GroundingModeDeriver().derive(_request(), context_strategy=strategy, mcp_context=mcp_context) == GroundingMode.DOCUMENT_GROUNDED
 
 
 def test_mode_derivation_falls_back_to_general_reasoning():
@@ -166,6 +175,29 @@ def test_evidence_extraction_recurses_nested_result_envelopes_for_scope_ids():
 	assert snapshot.document_ids == ["doc-1"]
 	assert snapshot.project_ids == ["project-a"]
 	assert snapshot.source_ids == ["src-1"]
+
+
+def test_evidence_extraction_treats_empty_document_search_results_as_no_evidence():
+	content={
+		"tool_name": "document_search",
+		"status": "success",
+		"summary": "Found 0 relevant document chunks.",
+		"data": {
+			"success": True,
+			"data": {"results": []},
+		},
+	}
+	message=ToolMessage(content=__import__("json").dumps(content), tool_call_id="call-1", name="document_search")
+
+	snapshot=GroundingEvidenceExtractor().extract(
+		[message],
+		tool_stage_summary={"selected_tools": ["document_search"]},
+	)
+
+	assert snapshot.tool_result_count == 1
+	assert snapshot.usable_evidence_count == 0
+	assert snapshot.empty_tools == ["document_search"]
+	assert "Found 0 relevant" not in snapshot.evidence_text
 
 
 def test_evidence_extraction_from_cached_dict_plain_text():

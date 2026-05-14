@@ -30,6 +30,7 @@ from context_engine.models.mcp_response import (
 	extract_tools_used,
 )
 from context_engine.models.request import Request
+from context_engine.scope_contract import has_trusted_document_scope
 from context_engine.service.semantic_cache_handler import SemanticCacheHitMixin
 from context_engine.structured_extraction.response_builder import (
 	build_structured_passthrough_response,
@@ -414,10 +415,7 @@ class ContextEngineService(SemanticCacheHitMixin):
 		tools_used=extract_tools_used(tool_results, preferred_tools=preferred_tools)
 		sources=extract_source_refs(tool_results)
 		filters=getattr(request, "filters", None) or {}
-		document_scoped=bool(
-			getattr(request, "document_filenames", None)
-			or filters.get("document_id")
-		)
+		document_scoped=has_trusted_document_scope(request) or bool(filters.get("document_id"))
 		if document_scoped and tools_used and not sources:
 			logger.warning(
 				"Document-scoped response has no typed source refs",
