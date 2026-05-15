@@ -565,7 +565,7 @@ uvicorn context_engine.app:app --host 0.0.0.0 --port 8000 --reload
 |---------|--------------|
 | **MCP Server** | Tool execution - Context Engine calls MCP Server for tools |
 | **Business Service** | User management - Provides business/user data |
-| **Admin Portal** | UI - Sends queries to Context Engine |
+| **OmInsights UI** | Browser UI - calls Business Service; does not call Context Engine directly |
 
 ---
 

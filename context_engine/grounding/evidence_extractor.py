@@ -137,6 +137,8 @@ class GroundingEvidenceExtractor(GroundingEvidenceExtractorProtocol):
 		empty=False
 		if isinstance(payload, dict):
 			failed=payload.get("success") is False or bool(payload.get("error"))
+			if self._contains_empty_result_set(payload):
+				empty=True
 			data=payload.get("data")
 			if payload.get("raw_chunks") == []:
 				empty=True
@@ -148,6 +150,22 @@ class GroundingEvidenceExtractor(GroundingEvidenceExtractorProtocol):
 		stripped=(content or "").strip()
 		empty=empty or stripped in {"", "{}", "[]", "null", "None", "No results found"}
 		return {"failed": bool(failed), "empty": bool(empty)}
+
+	def _contains_empty_result_set(self, value: Any) -> bool:
+		"""Detect search/result envelopes that explicitly report zero evidence."""
+		if isinstance(value, dict):
+			for key in ("raw_chunks", "chunks", "results"):
+				if key in value and value.get(key) == []:
+					return True
+			for key in ("data", "payload", "result"):
+				child=value.get(key)
+				if isinstance(child, (dict, list)) and self._contains_empty_result_set(child):
+					return True
+		elif isinstance(value, list):
+			for item in value:
+				if self._contains_empty_result_set(item):
+					return True
+		return False
 
 	def _extract_texts(self, *, payload: Any, fallback_text: str) -> List[str]:
 		texts=[]

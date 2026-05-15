@@ -117,7 +117,11 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		filters=getattr(request, "filters", None) or {}
 		reasons: list[str]=[]
 
-		is_document_scoped=bool(filters.get("document_id")) or bool(self._FILENAME_PATTERN.search(query))
+		is_document_scoped=(
+			bool(filters.get("document_id") or filters.get("project_id"))
+			or ("document_ids" in filters and filters.get("document_ids") is not None)
+			or bool(self._FILENAME_PATTERN.search(query))
+		)
 		if is_document_scoped:
 			reasons.append("document_scoped")
 

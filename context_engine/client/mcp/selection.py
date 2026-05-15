@@ -6,6 +6,7 @@ import uuid
 from typing import Optional
 
 from context_engine.observability.safe_payloads import query_log_meta
+from context_engine.scope_contract import has_explicit_document_intent, trusted_document_filenames
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-client")
@@ -32,7 +33,7 @@ class SelectionMixin:
 
 		if active_tools:
 			selection_message, tool_calls, warnings = self._select_explicit_tools(
-				query=query, active_tools=active_tools, tools=tools, business_id=business_id)
+				query=query, active_tools=active_tools, tools=tools, business_id=business_id, request=request)
 			return selection_message, tool_calls, False, warnings
 
 		selection_message, tool_calls, warnings = await self._select_tools_with_llm(
@@ -48,7 +49,7 @@ class SelectionMixin:
 		return selection_message, tool_calls, False, warnings
 
 	def _select_explicit_tools(self, *, query: str, active_tools: list, tools: list,
-							   business_id: str) -> tuple:
+							   business_id: str, request=None) -> tuple:
 		"""Build tool calls for frontend-specified active_tools without LLM selection."""
 		available_tools_by_identifier = self._available_tools_by_identifier(tools)
 		valid_tool_objects = []
@@ -72,9 +73,12 @@ class SelectionMixin:
 			warnings.append(self._stage_warning("INVALID_ACTIVE_TOOLS",
 				"Some explicitly selected tools were not available for this request", "tool_selection"))
 
-		base_args = {"query": query} if query else {}
 		tool_calls = [
-			{"name": getattr(tool, "name", ""), "args": base_args.copy(), "id": str(uuid.uuid4())}
+			{
+				"name": getattr(tool, "name", ""),
+				"args": self._explicit_tool_args(query=query, tool=tool, request=request),
+				"id": str(uuid.uuid4()),
+			}
 			for tool in valid_tool_objects
 			if getattr(tool, "name", "")
 		]
@@ -83,6 +87,17 @@ class SelectionMixin:
 					extra={"business_id": business_id,
 						   "active_tools": [getattr(tool, "name", "") for tool in valid_tool_objects]})
 		return None, tool_calls, warnings
+
+	def _explicit_tool_args(self, *, query: str, tool, request=None) -> dict:
+		"""Return explicit-tool args without letting prompt context pollute retrieval queries."""
+		tool_query=(query or "").strip()
+		metadata=getattr(request, "metadata", None) if request is not None else None
+		retrieval_query=str((metadata or {}).get("retrieval_query") or "").strip()
+		category=self._tool_category(tool)
+		retrieval_categories=getattr(self, "retrieval_tool_categories", {"search"}) or {"search"}
+		if retrieval_query and (category == "search" or category in retrieval_categories):
+			tool_query=retrieval_query
+		return {"query": tool_query} if tool_query else {}
 
 	async def _select_tools_with_llm(self, *, query: str, tools: list, mcp_context, request,
 									 business_id: str, domain: str, deadline: float,
@@ -112,7 +127,7 @@ class SelectionMixin:
 					session_id=mcp_context.session_id,
 					conversation_id=mcp_context.conversation_id,
 					domain=domain,
-					document_filenames=getattr(request, "document_filenames", None) or [],
+					document_filenames=trusted_document_filenames(request),
 					tool_selection_hint=self._tool_selection_hint(context_strategy, preferred_categories),
 				),
 				timeout=selection_timeout,
@@ -273,13 +288,7 @@ class SelectionMixin:
 			return False
 		if query_type == "conversational":
 			return False
-		document_markers = (
-			"document", "documents", "file", "files", "uploaded",
-			"agreement", "contract", "minutes", "email", "emails", "policy",
-			"policies", "statement", "statements", "report", "reports",
-			"terms", "clause", "clauses", "key dates", "source", "evidence",
-		)
-		return any(marker in query_lower for marker in document_markers)
+		return has_explicit_document_intent(query_lower)
 
 	@staticmethod
 	def _looks_draft_request(query_lower: str) -> bool:

@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
+from context_engine.scope_contract import trusted_document_filenames
 
 
 def build_turn_signal_payload(*, request: Request, llm_result: LLMResult,
@@ -44,7 +45,7 @@ def build_turn_signal_payload(*, request: Request, llm_result: LLMResult,
 			kb_stage_metadata=kb_stage,
 		),
 		"document_ids": document_ids,
-		"document_filenames": normalized_values(getattr(request, "document_filenames", None)),
+		"document_filenames": normalized_values(trusted_document_filenames(request)),
 		"kb_entry_ids": kb_entry_ids,
 		"kb_refinement_triggered": bool(getattr(strategy_actual, "kb_refinement_triggered", False)),
 		"kb_refinement_accepted": bool(getattr(strategy_actual, "kb_refinement_accepted", False)),

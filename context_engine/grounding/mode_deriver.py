@@ -16,10 +16,10 @@ class GroundingModeDeriver(GroundingModeDeriverProtocol):
 		document_provides: Optional[Iterable[str]] = None,
 		drafting_provides: Optional[Iterable[str]] = None,
 	):
-		self.document_categories=self._normalized_set(document_categories or {"search", "analysis", "evidence"})
+		self.document_categories=self._normalized_set(document_categories or {"search", "retrieval", "evidence"})
 		self.drafting_categories=self._normalized_set(drafting_categories or {"generation", "drafting"})
 		self.document_provides=self._normalized_set(
-			document_provides or {"document_evidence", "document_search", "document_analysis", "evidence"}
+			document_provides or {"document_evidence", "document_search", "document_analysis", "evidence", "evidence_chunks"}
 		)
 		self.drafting_provides=self._normalized_set(drafting_provides or {"draft", "generated_document"})
 
@@ -36,7 +36,7 @@ class GroundingModeDeriver(GroundingModeDeriverProtocol):
 			mcp_context,
 			categories=self.document_categories,
 			provides=self.document_provides,
-			skip_auto_inserted=True,
+			skip_auto_inserted=False,
 		):
 			return GroundingMode.DOCUMENT_GROUNDED
 
@@ -54,7 +54,9 @@ class GroundingModeDeriver(GroundingModeDeriverProtocol):
 
 	@staticmethod
 	def _has_document_filter(filters: Dict[str, Any]) -> bool:
-		return any(bool(filters.get(key)) for key in ("document_id", "document_ids", "project_id"))
+		return bool(filters.get("document_id") or filters.get("project_id")) or (
+			"document_ids" in filters and filters.get("document_ids") is not None
+		)
 
 	@staticmethod
 	def _actual_value(context_strategy: Any, key: str, default: Any = None) -> Any:

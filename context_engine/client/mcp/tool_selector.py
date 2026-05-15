@@ -25,23 +25,23 @@ logger=StructuredLogger.get_logger("mcp-client")
 TOOL_SELECTION_TIMEOUT=30.0
 
 _SYSTEM_PROMPT=("You are a tool selection assistant for a professional intelligence platform. "
-				"Professionals upload their own documents and use AI tools to analyze them.\n\n"
-				"Your ONLY job is to select which tools to call based on the user's query "
-				"and the available tools. Each tool has a description, usage guidance, "
-				"and example queries — use these to make your decision.\n\n"
-				"SELECTION STRATEGY:\n"
-				"1. Read the user's query carefully\n"
-				"2. Review each available tool's description and 'When to use' guidance\n"
-				"3. Pick the tool whose description best matches the user's intent\n"
-				"4. When in doubt, prefer tools that search the user's own documents\n\n"
-				"RULES:\n"
-				"- You MUST call at least one tool. Never respond with just text.\n"
-				"- NEVER call the same tool twice with the same arguments.\n"
-				"- NEVER ask the user for more information. Pick the best tool.\n"
-				"- Context hints and preferred categories are advisory; tool metadata is the source of truth.\n"
-				"- You do NOT need to provide document_id — the system auto-resolves it.\n"
-				"- For follow-up questions ('tell me more', 'explain that'), use conversation "
-				"history to determine which tool was used before and call it again.\n")
+					"Professionals upload their own documents and use AI tools to analyze them.\n\n"
+					"Your ONLY job is to select which tools to call based on the user's query "
+					"and the available tools. Each tool has a description, usage guidance, "
+					"and example queries — use these to make your decision.\n\n"
+					"SELECTION STRATEGY:\n"
+					"1. Read the user's query carefully\n"
+					"2. Review each available tool's description and 'When to use' guidance\n"
+					"3. Pick the tool whose description best matches the user's intent\n"
+					"4. Use document-retrieval tools only when the user clearly asks about scoped/uploaded documents "
+					"or the request already includes explicit document/project scope\n\n"
+					"RULES:\n"
+					"- It is valid to call no tools when the query can be answered by general reasoning.\n"
+					"- NEVER call the same tool twice with the same arguments.\n"
+					"- If a tool requires scoped evidence and no scope is present, do not invent scope.\n"
+					"- Context hints and preferred categories are advisory; tool metadata is the source of truth.\n"
+					"- For follow-up questions ('tell me more', 'explain that'), use conversation "
+					"history only when the current query clearly refers to the prior answer.\n")
 
 
 class LLMToolSelector(ToolSelector):
@@ -75,7 +75,7 @@ class LLMToolSelector(ToolSelector):
 			context_parts.append(f"Domain: {domain}")
 		if document_filenames:
 			doc_list=", ".join(document_filenames[:15])
-			context_parts.append(f"User's uploaded documents: {doc_list}")
+			context_parts.append(f"Explicitly scoped documents: {doc_list}")
 		if tool_selection_hint:
 			query_type=tool_selection_hint.get("query_type")
 			layout_hint=tool_selection_hint.get("layout_hint")

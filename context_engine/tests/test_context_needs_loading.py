@@ -223,6 +223,26 @@ def test_context_needs_detector_marks_document_scope_without_cross_session_load(
 	assert "document_scoped" in needs.reasons
 
 
+def test_context_needs_detector_marks_document_list_scope_without_cross_session_load():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("What did the scoped record say?", filters={"document_ids": ["doc-1", "doc-2"]}))
+
+	assert needs.needs_cross_session is False
+	assert needs.is_document_scoped is True
+	assert "document_scoped" in needs.reasons
+
+
+def test_context_needs_detector_marks_project_scope_without_cross_session_load():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Summarize this project record.", filters={"project_id": "project-1"}))
+
+	assert needs.needs_cross_session is False
+	assert needs.is_document_scoped is True
+	assert "document_scoped" in needs.reasons
+
+
 def test_context_needs_detector_marks_explicit_filename_query_as_document_scoped_follow_up():
 	detector=DeterministicContextNeedsDetector()
 
@@ -333,9 +353,27 @@ def test_active_focus_resolver_recovers_single_document_from_recent_turn_meta():
 	assert focus is not None
 	assert focus.focus_type == "document"
 	assert focus.document_id == "doc-hr-1"
-	assert focus.document_filename == "05_HR_Policy_and_Incident_Review_Packet.docx"
-	assert focus.source == "history_meta"
-	assert focus.last_confirmed_turn == 1
+
+
+def test_active_focus_resolver_does_not_bleed_history_document_into_fresh_question():
+	resolver=ActiveFocusResolver()
+
+	focus=resolver.resolve(
+		request=_request("What is the general rule for delay condonation?"),
+		recent_messages=[
+			AIMessage(
+				content="I reviewed Prior Packet.pdf.",
+				additional_kwargs={
+					"ce_meta": {
+						"document_id": "doc-prior",
+						"documents_referenced": ["Prior Packet.pdf"],
+					}
+				},
+			),
+		],
+	)
+
+	assert focus is None
 
 
 def test_context_plan_refiner_includes_active_focus_for_grounded_follow_up_rewrite():

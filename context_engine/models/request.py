@@ -80,8 +80,10 @@ class Request(BaseModel):
 																				   description="Optional identifier for the specific conversation thread")
 	active_tools: Optional[List[str]]=Field(None,
 											description="Optional list of tool names to execute directly, bypassing LLM tool selection")
-	document_filenames: Optional[List[str]]=Field(None,
-												  description="Optional list of user's uploaded document filenames for context-aware tool selection")
+	document_filenames: Optional[List[str]]=Field(
+		None,
+		description="Optional explicitly scoped document filenames; passive uploaded-document inventories are not trusted scope",
+	)
 	idempotency_key: Optional[constr(strip_whitespace=True, max_length=100)]=Field(
 		None,
 		description="Client-generated retry correlation key. Transport metadata only; never used as prompt content.",

@@ -239,6 +239,33 @@ def required_artifacts(tool_metadata: Dict[str, Any]) -> List[str]:
 	return [artifact for artifact in _as_list(tool_metadata.get("requires")) if artifact not in _INTRINSIC_CONTEXT_ARTIFACTS]
 
 
+def accepted_context_artifacts(tool_metadata: Dict[str, Any]) -> List[str]:
+	input_contract=tool_metadata.get("input_contract") or {}
+	accepted=input_contract.get("accepted_context") or {}
+	if not isinstance(accepted, dict):
+		return []
+	return [artifact for artifact in _as_list(accepted.keys()) if artifact not in _INTRINSIC_CONTEXT_ARTIFACTS]
+
+
+def admissible_context_artifacts(tool_metadata: Dict[str, Any]) -> List[str]:
+	return _dedupe([*required_artifacts(tool_metadata), *accepted_context_artifacts(tool_metadata)])
+
+
+def optional_materialization_artifacts(tool_metadata: Dict[str, Any], *, scoped: bool) -> List[str]:
+	if not scoped:
+		return []
+	required=set(required_artifacts(tool_metadata))
+	optional=[]
+	for artifact_type in accepted_context_artifacts(tool_metadata):
+		if artifact_type in required:
+			continue
+		contract=accepted_context_contract(tool_metadata, artifact_type)
+		mode=str(contract.get("mode") or contract.get("requirement") or "").strip().lower()
+		if mode in {"optional_when_scoped", "scope_optional", "optional"}:
+			optional.append(artifact_type)
+	return optional
+
+
 def provided_artifacts(tool_metadata: Dict[str, Any]) -> List[str]:
 	return _as_list(tool_metadata.get("provides"))
 
@@ -268,6 +295,18 @@ def _as_list(value: Any) -> List[str]:
 	if isinstance(value, Iterable):
 		return [str(item) for item in value if item]
 	return []
+
+
+def _dedupe(values: Iterable[str]) -> List[str]:
+	result=[]
+	seen=set()
+	for value in values:
+		text=str(value or "").strip()
+		if not text or text in seen:
+			continue
+		seen.add(text)
+		result.append(text)
+	return result
 
 
 def _positive_int(value: Any) -> Optional[int]:
