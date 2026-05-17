@@ -24,7 +24,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 	Currently loads:
 	- Cross-session business summaries when explicitly needed
 	- User-selected Knowledge Base entries through the Business Service adapter
-	- Auto-apply ambient KB entries when ContextNeeds says KB may help
+	- Auto-apply ambient KB entries when the context plan says KB may help
 
 	The parallel execution framework supports adding more sources
 	by adding protocol-backed adapters to load_all().

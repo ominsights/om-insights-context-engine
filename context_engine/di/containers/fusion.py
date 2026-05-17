@@ -3,14 +3,14 @@
 from dependency_injector import containers, providers
 
 from context_engine.di.infra.config_values import as_bool, get_config_value
-from context_engine.fusion.active_focus_resolver import ActiveFocusResolver
-from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
-from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
-from context_engine.fusion.mcp_context_assembler import DefaultMCPContextAssembler
-from context_engine.fusion.message_builder import DefaultMessageBuilder
-from context_engine.fusion.prompt_builder import PromptBuilder
-from context_engine.fusion.prompt_composer import PromptComposer
-from context_engine.fusion.smart_context_manager import SmartContextManager
+from context_engine.fusion.planning.active_focus_resolver import ActiveFocusResolver
+from context_engine.fusion.planning.context_needs_detector import DeterministicContextNeedsDetector
+from context_engine.fusion.planning.context_plan_refiner import ContextPlanRefiner
+from context_engine.fusion.assembly.mcp_context_assembler import DefaultMCPContextAssembler
+from context_engine.fusion.prompt.message_builder import DefaultMessageBuilder
+from context_engine.fusion.prompt.prompt_builder import PromptBuilder
+from context_engine.fusion.prompt.prompt_composer import PromptComposer
+from context_engine.fusion.optimization.smart_context_manager import SmartContextManager
 
 
 def provide_context_plan_refiner(config, fast_llm):

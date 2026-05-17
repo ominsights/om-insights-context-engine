@@ -129,7 +129,7 @@ STEP 4: Build Prompt
 | Context Loader | `memory/context_loading/context_loader.py` | Load session from Redis |
 | Parallel Loader | `memory/context_loading/parallel_context_loader.py` | Load resources, KB, and summaries |
 | MCP Client | `client/mcp/client.py` | Coordinate MCP tool discovery, selection, preparation, execution, recovery, and materialization |
-| Prompt Builder | `fusion/prompt_builder.py` | Assemble final prompt |
+| Prompt Builder | `fusion/prompt/prompt_builder.py` | Assemble final prompt |
 
 ### Timeouts & Error Handling
 
@@ -480,8 +480,10 @@ om-insights-context-engine/
 │   │   └── token_aware_openai.py
 │   │
 │   ├── fusion/
-│   │   ├── prompt_builder.py           # PRE-LLM: Build final prompt
-│   │   └── message_builder.py          # Message formatting
+│   │   ├── planning/                   # Query intent, active focus, plan refinement
+│   │   ├── assembly/                   # MCPContext and KB-context assembly
+│   │   ├── prompt/                     # Prompt composer, builder, message formatter
+│   │   └── optimization/               # Token-budget and context-window optimization
 │   │
 │   ├── client/
 │   │   └── mcp/                        # MCP Server client
@@ -531,7 +533,7 @@ om-insights-context-engine/
 | `api/routers/query.py` | API endpoints - easy to add new endpoints |
 | `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
 | `memory/context_loading/context_loader.py` | PRE-LLM session loading |
-| `fusion/prompt_builder.py` | How prompts are assembled |
+| `fusion/prompt/prompt_builder.py` | How prompts are assembled |
 | `client/mcp/client.py` | How tools are executed |
 | `scope/evidence_scope.py` | Trusted document/project evidence-scope policy |
 | `config/context_engine_config.yaml` | All configuration |

@@ -1,4 +1,4 @@
-# context_engine/fusion/message_builder.py
+# context_engine/fusion/prompt/message_builder.py
 """
 Message Builder - Constructs system messages and assembles final prompt sequence.
 
@@ -11,7 +11,7 @@ from typing import List, Optional
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
 from context_engine.fusion.protocols import MessageBuilderProtocol
-from context_engine.fusion.prompt_composer import PromptComposer
+from context_engine.fusion.prompt.prompt_composer import PromptComposer
 from shared_layer.model.kb_contracts import ResolvedKBContext
 
 

@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from context_engine.fusion.message_builder import DefaultMessageBuilder
+from context_engine.fusion.prompt.message_builder import DefaultMessageBuilder
 
 
 class _Composer:

@@ -2,14 +2,13 @@ import asyncio
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from context_engine.fusion.active_focus_resolver import ActiveFocusResolver
-from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
-from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
+from context_engine.fusion.planning.active_focus_resolver import ActiveFocusResolver
+from context_engine.fusion.planning.context_needs_detector import DeterministicContextNeedsDetector
+from context_engine.fusion.planning.context_plan_refiner import ContextPlanRefiner
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.integrations.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
-from context_engine.fusion.models import ContextNeeds
-from context_engine.models.context_strategy import ActiveFocus
+from context_engine.models.context_strategy import ActiveFocus, ContextPlan
 from context_engine.models.request import Request
 
 
@@ -487,7 +486,7 @@ def test_parallel_loader_skips_cross_session_when_not_needed():
 
 	result=asyncio.run(loader.load_all(
 		request=_request("What does this clause mean?"),
-		context_needs=ContextNeeds(needs_cross_session=False),
+		context_needs=ContextPlan(needs_cross_session=False),
 	))
 
 	assert store.calls == []
@@ -504,7 +503,7 @@ def test_parallel_loader_loads_bounded_cross_session_context_when_needed():
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Is this similar to the previous contract?"),
-		context_needs=ContextNeeds(needs_cross_session=True),
+		context_needs=ContextPlan(needs_cross_session=True),
 	))
 
 	assert store.calls == [{
@@ -525,7 +524,7 @@ def test_parallel_loader_loads_explicit_kb_entries_from_ui_selection():
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1", "kb-2"]}),
-		context_needs=ContextNeeds(candidate_kb_needed=True),
+		context_needs=ContextPlan(candidate_kb_needed=True),
 	))
 
 	assert result.kb_entries == [{"entry_id": "kb-explicit", "entry_type": "template_schema"}]
@@ -540,7 +539,7 @@ def test_parallel_loader_auto_loads_only_ambient_kb_when_detector_signals():
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Please use same format only for this summary."),
-		context_needs=ContextNeeds(candidate_kb_needed=True),
+		context_needs=ContextPlan(candidate_kb_needed=True),
 	))
 
 	assert result.kb_entries == [{"entry_id": "kb-auto", "entry_type": "policy", "auto_apply": True}]
@@ -555,7 +554,7 @@ def test_parallel_loader_skips_kb_without_selection_or_detector_signal():
 
 	result=asyncio.run(loader.load_all(
 		request=_request("What does this section mean?"),
-		context_needs=ContextNeeds(candidate_kb_needed=False),
+		context_needs=ContextPlan(candidate_kb_needed=False),
 	))
 
 	assert result.kb_entries == []
@@ -570,7 +569,7 @@ def test_parallel_loader_respects_kb_master_switch():
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1"]}),
-		context_needs=ContextNeeds(candidate_kb_needed=True),
+		context_needs=ContextPlan(candidate_kb_needed=True),
 	))
 
 	assert result.kb_entries == []

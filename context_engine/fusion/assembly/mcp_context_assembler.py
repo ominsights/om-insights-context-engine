@@ -1,4 +1,4 @@
-# context_engine/fusion/mcp_context_assembler.py
+# context_engine/fusion/assembly/mcp_context_assembler.py
 """
 MCP Context Assembler - Assembles MCPContext from loaded components.
 
@@ -11,7 +11,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from context_engine.fusion.protocols import MCPContextAssemblerProtocol
-from context_engine.fusion.kb_resolution_mapper import map_raw_kb_to_resolved_context
+from context_engine.fusion.assembly.kb_resolution_mapper import map_raw_kb_to_resolved_context
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.request import Request

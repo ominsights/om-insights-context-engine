@@ -13,7 +13,6 @@ DOMAIN_MODELS = {
 		"ToolStageResult",
 	],
 	"context_engine.evaluation.models": ["EvalEvent"],
-	"context_engine.fusion.models": ["ContextNeeds"],
 	"context_engine.grounding.models": [
 		"GroundingAction",
 		"GroundingEvaluationInput",
@@ -34,6 +33,7 @@ REMOVED_CENTRAL_MODEL_MODULES = [
 	"context_engine.models.grounding",
 	"context_engine.models.model_selection",
 	"context_engine.models.tool_result_envelope",
+	"context_engine.fusion.models",
 ]
 
 

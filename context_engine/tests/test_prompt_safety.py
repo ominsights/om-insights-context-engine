@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from context_engine.client.mcp.artifacts import ToolArtifact
 from context_engine.client.mcp.prompt_safety import prompt_safe_tool_result_text
 from context_engine.client.mcp.tool_executor import ToolInvoker
-from context_engine.fusion.prompt_builder import PromptBuilder
+from context_engine.fusion.prompt.prompt_builder import PromptBuilder
 
 
 class _MessageBuilder:
