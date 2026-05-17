@@ -4,10 +4,10 @@ from dependency_injector import containers, providers
 
 from context_engine.cache.core.embedding_service import LocalEmbeddingService
 from context_engine.cache.core.similarity_evaluator import SimilarityEvaluator
-from context_engine.cache.dedup.cache_stats import CacheStats
-from context_engine.cache.dedup.exact_match_cache import ExactMatchCache
-from context_engine.cache.dedup.tiered_cache import TieredCache
-from context_engine.cache.session.session_semantic_cache import SessionSemanticCache
+from context_engine.cache.response.stats import CacheStats
+from context_engine.cache.response.exact_cache import ExactMatchCache
+from context_engine.cache.response.tiered_cache import TieredResponseCache
+from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 
 
@@ -36,9 +36,10 @@ class CachingContainer(containers.DeclarativeContainer):
         default_ttl=config.caching.tool_cache.default_ttl,
         tool_ttl_config=config.caching.tool_cache.tool_specific_ttl,
         similarity_evaluator=similarity_evaluator,
-        similarity_threshold=0.85,
-        max_entries_per_scope=10,
+        similarity_threshold=config.caching.tool_cache.similarity_threshold,
+        max_entries_per_scope=config.caching.tool_cache.max_entries_per_scope,
         semantic_enabled=config.caching.tool_cache.semantic_enabled,
+        semantic_tools=config.caching.tool_cache.search_tools,
     )
 
     exact_match_cache = providers.Singleton(
@@ -59,7 +60,7 @@ class CachingContainer(containers.DeclarativeContainer):
     cache_stats = providers.Singleton(CacheStats, redis_client=redis_client)
 
     tiered_cache = providers.Singleton(
-        TieredCache,
+        TieredResponseCache,
         exact_cache=exact_match_cache,
         semantic_cache=session_semantic_cache,
         stats=cache_stats,

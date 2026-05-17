@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import HumanMessage, ToolMessage
 
-from context_engine.cache.dedup.cache_interceptor import CacheInterceptor
+from context_engine.cache.response.strategy_metadata import cache_context_strategy
+from context_engine.cache.side_effects.cache_hit_hooks import build_cache_hit_hook_payload
+from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
@@ -213,7 +215,7 @@ async def test_service_semantic_cache_path_runs_guard_with_cached_evidence():
 
 def test_exact_cache_hit_missing_guard_metadata_marks_revalidate():
 	request=_request(filters={"project_id": "project-a"})
-	context_strategy=CacheInterceptor._cache_context_strategy(
+	context_strategy=cache_context_strategy(
 		cache_tier="exact",
 		cache_hit=True,
 		base=ContextStrategyTrace().to_response_dict(),
@@ -243,7 +245,7 @@ def test_exact_cache_hit_reuses_stored_guard_metadata_in_hook_payload():
 		trace_id="trace-ground",
 		response="Cached answer",
 		response_mode="auto",
-		context_strategy=CacheInterceptor._cache_context_strategy(
+		context_strategy=cache_context_strategy(
 			cache_tier="exact",
 			cache_hit=True,
 			base=strategy.to_response_dict(),
@@ -251,7 +253,7 @@ def test_exact_cache_hit_reuses_stored_guard_metadata_in_hook_payload():
 			cached={"context_strategy": strategy.to_response_dict()},
 		),
 	)
-	payload=interceptor._build_cache_hit_hook_payload(
+	payload=build_cache_hit_hook_payload(
 		request=request,
 		trace_id="trace-ground",
 		tier="exact",

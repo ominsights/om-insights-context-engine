@@ -21,7 +21,8 @@ from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
-from context_engine.core.interfaces import PersistenceCoordinatorProtocol, MemoryCompressionProtocol
+from context_engine.memory.compression.protocols import MemoryCompressionProtocol
+from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.compression.compression_strategy import DefaultCompressionStrategy
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore

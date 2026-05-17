@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from context_engine.cache.dedup.cache_interceptor import CacheInterceptor
+from context_engine.cache.response.strategy_metadata import cache_context_strategy
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
@@ -74,7 +74,7 @@ def _guard_input(case):
 
 def _exact_cache_result(case):
 	request=_request(case)
-	strategy=CacheInterceptor._cache_context_strategy(
+	strategy=cache_context_strategy(
 		cache_tier="exact",
 		cache_hit=True,
 		base=ContextStrategyTrace().to_response_dict(),
@@ -132,4 +132,3 @@ async def test_grounding_golden_headline_metrics_are_zero():
 
 	assert hallucination_escape_rate == 0, hallucination_escapes
 	assert false_refusal_rate == 0, false_refusals
-

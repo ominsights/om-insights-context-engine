@@ -21,7 +21,7 @@ from typing import Optional, List, Dict, Any
 
 import httpx
 
-from context_engine.core.interfaces import KBUsageTrackerProtocol
+from context_engine.phases.post_llm.protocols import KBUsageTrackerProtocol
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.kb-loader")

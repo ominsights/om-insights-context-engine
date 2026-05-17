@@ -1,0 +1,21 @@
+"""Memory storage contracts shared across CE domains.
+
+Used by: ContextEngineService, CacheInterceptor
+Implemented by: RedisSessionMemoryStore, InMemorySessionMemoryStore
+Wired in: CoreInfraContainer
+"""
+
+from typing import Any, Optional, Protocol, runtime_checkable
+
+
+@runtime_checkable
+class SessionMemoryStoreProtocol(Protocol):
+	"""Minimal session-memory store contract needed outside concrete memory modules."""
+
+	def load_context(self, business_id: str, session_id: str, user_id: Optional[str] = None) -> Optional[Any]:
+		"""Load last known session context, or None if not found/expired."""
+		...
+
+	def save_context(self, context: Any) -> None:
+		"""Persist a session context."""
+		...

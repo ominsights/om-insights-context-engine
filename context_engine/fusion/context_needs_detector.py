@@ -3,7 +3,7 @@
 import re
 from typing import Pattern
 
-from context_engine.core.interfaces import ContextNeedsDetectorProtocol
+from context_engine.fusion.protocols import ContextNeedsDetectorProtocol
 from context_engine.models.context_strategy import ContextPlan, LayoutHint, QueryType
 from context_engine.models.request import Request
 from shared_layer.logging import StructuredLogger

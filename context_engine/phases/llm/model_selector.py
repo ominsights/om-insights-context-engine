@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, Optional
 
-from context_engine.core.interfaces import ModelSelectorProtocol
+from context_engine.phases.llm.protocols import ModelSelectorProtocol
 from context_engine.models.model_selection import ModelSelectionResult
 
 

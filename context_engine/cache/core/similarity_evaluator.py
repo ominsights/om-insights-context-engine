@@ -12,7 +12,7 @@ Used by:
   - Any future cache layer that needs semantic matching.
 
 Design (from steering — context-engine.md §2):
-  - Protocol defined in core/interfaces.py (SimilarityEvaluatorProtocol)
+  - Protocol defined in context_engine.cache.protocols (SimilarityEvaluatorProtocol)
   - Concrete implementation here
   - DI container is the ONLY place that imports this class
   - All consumers depend on the protocol, not this class
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from context_engine.cache.core.embedding_service import LocalEmbeddingService
-from context_engine.core.interfaces import SimilarityEvaluatorProtocol
+from context_engine.cache.protocols import SimilarityEvaluatorProtocol
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("similarity-evaluator")

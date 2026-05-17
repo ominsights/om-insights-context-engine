@@ -3,7 +3,7 @@
 import json
 from typing import Any, Dict, Iterable, List, Optional
 
-from context_engine.core.interfaces import GroundingEvidenceExtractorProtocol
+from context_engine.grounding.protocols import GroundingEvidenceExtractorProtocol
 from context_engine.models.grounding import GroundingEvidenceSnapshot
 
 

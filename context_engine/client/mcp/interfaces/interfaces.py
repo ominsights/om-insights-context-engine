@@ -8,16 +8,13 @@ These define contracts for MCP CLIENT INTERNAL components only:
 - Tool execution via MCP server
 - MCP transport (protocol-native Streamable HTTP session)
 
-These are NOT part of the main pipeline contract. The main pipeline
-only sees ToolExecutorProtocol (from core/interfaces.py) which is
+These are NOT part of the main pipeline contract. The main pipeline only sees
+ToolExecutorProtocol from context_engine.client.mcp.protocols, which is
 implemented by MCPClient.
-
-For MAIN PIPELINE protocols, see core/interfaces.py
-For PHASE protocols, see core/phases.py
 
 Architecture:
 ┌─────────────────────────────────────────────────────────────────────┐
-│  Main Pipeline (uses core/interfaces.py)                            │
+│  Main Pipeline (uses context_engine.client.mcp.protocols)            │
 │  └── PreLLMPhase uses ToolExecutorProtocol                          │
 │           │                                                         │
 │           ▼                                                         │

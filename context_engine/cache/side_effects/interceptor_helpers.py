@@ -1,4 +1,4 @@
-"""Session-cache helper functions for CacheInterceptor."""
+"""Small helpers used by the response-cache interceptor."""
 
 import asyncio
 

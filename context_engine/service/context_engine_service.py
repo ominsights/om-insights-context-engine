@@ -12,12 +12,13 @@ All phases are injectable via protocols, enabling easy extension and testing.
 
 from typing import Dict, Any, Optional, Sequence
 
-from context_engine.core.interfaces import (AnswerGroundingGuardProtocol, GroundingEvidenceExtractorProtocol,
-											GroundingModeDeriverProtocol, SessionMemoryStoreProtocol,
-											TelemetryProtocol)
-from context_engine.core.phases import (PreLLMPhaseProtocol, LLMPhaseProtocol, PostLLMPhaseProtocol,
-										KBRefinementPhaseProtocol, )
 from context_engine.exceptions.base import ContextEngineException
+from context_engine.grounding.protocols import (
+	AnswerGroundingGuardProtocol,
+	GroundingEvidenceExtractorProtocol,
+	GroundingModeDeriverProtocol,
+)
+from context_engine.memory.protocols import SessionMemoryStoreProtocol
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.grounding import GroundingEvaluationInput, GroundingGuardResult
 from context_engine.models.phase_results import PreLLMResult
@@ -30,6 +31,13 @@ from context_engine.models.mcp_response import (
 	extract_tools_used,
 )
 from context_engine.models.request import Request
+from context_engine.observability.protocols import TelemetryProtocol
+from context_engine.phases.protocols import (
+	KBRefinementPhaseProtocol,
+	LLMPhaseProtocol,
+	PostLLMPhaseProtocol,
+	PreLLMPhaseProtocol,
+)
 from context_engine.scope import has_trusted_document_scope
 from context_engine.service.semantic_cache_handler import SemanticCacheHitMixin
 from context_engine.structured_extraction.response_builder import (

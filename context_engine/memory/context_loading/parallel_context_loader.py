@@ -8,7 +8,7 @@ with configurable timeouts for graceful degradation.
 import asyncio
 from typing import Optional, Dict, Any
 
-from context_engine.core.interfaces import ParallelLoaderProtocol
+from context_engine.memory.context_loading.protocols import ParallelLoaderProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.models.context_loading import ParallelLoadResult

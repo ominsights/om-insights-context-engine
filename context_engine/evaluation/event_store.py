@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime
 from typing import Any
 
-from context_engine.core.interfaces import EvalEventStoreProtocol
+from context_engine.evaluation.protocols import EvalEventStoreProtocol
 from context_engine.models.grounding import EvalEvent
 from shared_layer.logging import StructuredLogger
 

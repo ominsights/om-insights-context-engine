@@ -1,0 +1,19 @@
+"""LLM routing contracts.
+
+Used by: DefaultLLMPhase
+Implemented by: DefaultModelSelector
+Wired in: ModelRoutingContainer
+"""
+
+from typing import Any, Optional, Protocol, runtime_checkable
+
+from context_engine.models.model_selection import ModelSelectionResult
+
+
+@runtime_checkable
+class ModelSelectorProtocol(Protocol):
+	"""Selects the synthesis model and timeout for a request policy."""
+
+	def select(self, policy: Optional[Any] = None) -> ModelSelectionResult:
+		"""Return the model selection for this request."""
+		...

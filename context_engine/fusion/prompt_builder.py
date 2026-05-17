@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from langchain_core.messages import BaseMessage, HumanMessage
 
 from context_engine.client.mcp.prompt_safety import prompt_safe_tool_message
-from context_engine.core.interfaces import PromptBuilderProtocol
+from context_engine.fusion.protocols import PromptBuilderProtocol
 from context_engine.fusion.message_builder import DefaultMessageBuilder
 from context_engine.fusion.smart_context_manager import SmartContextManager
 from context_engine.models.mcp_context import MCPContext

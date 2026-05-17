@@ -5,7 +5,7 @@ from typing import Iterable, List, Optional
 
 from langchain_core.messages import BaseMessage
 
-from context_engine.core.interfaces import ActiveFocusResolverProtocol
+from context_engine.fusion.protocols import ActiveFocusResolverProtocol
 from context_engine.models.context_strategy import ActiveFocus
 from context_engine.scope import trusted_document_filenames
 

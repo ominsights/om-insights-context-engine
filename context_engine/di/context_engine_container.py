@@ -8,7 +8,7 @@ those domains into phases, the service, and the cache interceptor.
 
 from dependency_injector import containers, providers
 
-from context_engine.cache.dedup.cache_interceptor import CacheInterceptor
+from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.config.validator import ConfigValidator
 from context_engine.di.containers import (
     AnswerQualityContainer,
