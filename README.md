@@ -458,10 +458,11 @@ om-insights-context-engine/
 │   │
 │   ├── memory/
 │   │   ├── session_memory/             # Redis session storage
+│   │   │   ├── protocols.py            # Narrow external DI contract
+│   │   │   ├── base_store.py           # Internal ABC for real stores
 │   │   │   ├── redis_session_memory_store.py
 │   │   │   ├── inmemory_session_memory_store.py
-│   │   │   ├── langchain_history_adapter.py
-│   │   │   └── protocols.py
+│   │   │   └── langchain_history_adapter.py
 │   │   ├── business_memory/            # MongoDB business storage
 │   │   │   └── business_memory_store.py
 │   │   ├── context_loading/            # PRE-LLM context loading

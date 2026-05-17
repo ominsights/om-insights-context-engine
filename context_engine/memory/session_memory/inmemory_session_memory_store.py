@@ -7,10 +7,10 @@ from collections import deque
 from typing import Dict, Tuple, Optional, Deque, Any, List
 
 from context_engine.models.session import ChatMessage, SessionContext
-from .session_memory_store import SessionMemoryStore
+from .base_store import BaseSessionMemoryStore
 
 
-class InMemorySessionMemoryStore(SessionMemoryStore):
+class InMemorySessionMemoryStore(BaseSessionMemoryStore):
 	"""
 	A thread-safe, in-memory store for session contexts with TTL and message limits.
 	

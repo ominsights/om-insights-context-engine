@@ -24,7 +24,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, System
 from context_engine.memory.compression.protocols import MemoryCompressionProtocol
 from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
+from context_engine.memory.session_memory.base_store import BaseSessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
 from context_engine.scope import trusted_document_filenames
@@ -59,7 +59,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 	- Cross-turn persistence using external store (not LangChain's in-process memory)
 	"""
 
-	def __init__(self, session_memory_store: SessionMemoryStore, summary_store: BusinessSummaryStore,
+	def __init__(self, session_memory_store: BaseSessionMemoryStore, summary_store: BusinessSummaryStore,
 					 language_model: BaseLanguageModel, *, max_token_limit: int = 1600, rollup_every_n_turns: int = 10,
 					 keep_last_messages: int = 4, compression_enabled: bool = True, compression_threshold: float = 0.8,
 					 compression_target: float = 0.6, compression_keep_recent: int = 3, max_summary_tokens: int = 1600,
