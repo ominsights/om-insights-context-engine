@@ -1,0 +1,47 @@
+"""Context-loading providers for session memory, KB, and cross-session context."""
+
+from dependency_injector import containers, providers
+
+from context_engine.memory.context_loading.context_loader import ContextLoader
+from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
+from context_engine.memory.kb_context_loader import KBContextLoader
+
+
+class ContextLoadingContainer(containers.DeclarativeContainer):
+    """Owns all pre-LLM context sources before tool execution and prompt fusion."""
+
+    wiring_config = containers.WiringConfiguration()
+
+    config = providers.Configuration()
+    session_memory_store = providers.Dependency()
+    summary_store = providers.Dependency()
+    llm = providers.Dependency()
+
+    kb_context_loader = providers.Singleton(
+        KBContextLoader,
+        business_service_url=config.kb.business_service_url,
+        internal_service_api_key=config.kb.internal_service_api_key,
+        timeout=config.kb.resolve_timeout,
+        default_token_budget=config.kb.default_token_budget,
+        auto_apply_token_budget=config.kb.auto_apply_token_budget,
+        auto_apply_max_entries=config.kb.auto_apply_max_entries,
+        kb_usage_timeout=config.post_llm.kb_usage_timeout_seconds,
+    )
+
+    parallel_context_loader = providers.Singleton(
+        ParallelContextLoader,
+        summary_store=summary_store,
+        kb_loader=kb_context_loader,
+        timeout=2.0,
+        cross_session_enabled=config.context_loading.cross_session.enabled,
+        max_cross_session_summaries=config.context_loading.cross_session.max_summaries,
+        kb_enabled=config.kb.enabled,
+    )
+
+    context_loader = providers.Singleton(
+        ContextLoader,
+        store=session_memory_store,
+        language_model=llm,
+        max_token_limit=config.memory.max_token_limit,
+        summary_store=summary_store,
+    )

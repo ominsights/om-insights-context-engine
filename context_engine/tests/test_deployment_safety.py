@@ -9,6 +9,7 @@ from context_engine.config.validator import ConfigValidator
 from context_engine.di.core_infra_container import (
 	_create_llm_from_config,
 	_validate_context_engine_mongo_database,
+	load_runtime_overrides,
 )
 from context_engine.di.context_engine_container import ContextEngineContainer, validate_container_configuration
 from context_engine.exceptions.configuration import ConfigurationError
@@ -19,6 +20,36 @@ from shared_layer.exceptions import ErrorCodeRegistry
 
 
 CONFIG_PATH=Path(__file__).resolve().parents[1] / "config" / "context_engine_config.yaml"
+
+RUNTIME_OVERRIDE_ENV_VARS=(
+	"OPENAI_API_KEY",
+	"CONTEXT_ENGINE_MODEL",
+	"FAST_LLM_MODEL",
+	"STRONG_LLM_MODEL",
+	"REFINEMENT_LLM_MODEL",
+	"SUMMARIZATION_LLM_MODEL",
+	"LLM_PROVIDER",
+	"FAST_LLM_PROVIDER",
+	"STRONG_LLM_PROVIDER",
+	"REFINEMENT_LLM_PROVIDER",
+	"SUMMARIZATION_LLM_PROVIDER",
+	"BEDROCK_MODEL_ID",
+	"FAST_BEDROCK_MODEL_ID",
+	"STRONG_BEDROCK_MODEL_ID",
+	"REFINEMENT_BEDROCK_MODEL_ID",
+	"SUMMARIZATION_BEDROCK_MODEL_ID",
+	"BEDROCK_REGION",
+	"FAST_BEDROCK_REGION",
+	"STRONG_BEDROCK_REGION",
+	"REFINEMENT_BEDROCK_REGION",
+	"SUMMARIZATION_BEDROCK_REGION",
+	"MONGODB_URI",
+	"MONGODB_DATABASE",
+	"BUSINESS_SERVICE_URL",
+	"INTERNAL_SERVICE_API_KEY",
+	"MCP_SERVER_URL",
+	"MCP_TRANSPORT",
+)
 
 
 def _load_yaml_config():
@@ -134,6 +165,35 @@ def test_ce_mongo_database_guard_allows_explicit_test_override(monkeypatch):
 	monkeypatch.setenv("ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS", "true")
 
 	assert _validate_context_engine_mongo_database("business-service") == "business-service"
+
+
+def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
+	for env_name in RUNTIME_OVERRIDE_ENV_VARS:
+		monkeypatch.delenv(env_name, raising=False)
+	monkeypatch.setenv("BUSINESS_DATABASE", "business-service")
+	monkeypatch.delenv("ALLOW_CROSS_SERVICE_MONGO_DATABASE_FOR_TESTS", raising=False)
+
+	monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+	monkeypatch.setenv("FAST_LLM_MODEL", "gpt-fast")
+	monkeypatch.setenv("STRONG_BEDROCK_MODEL_ID", "bedrock-strong")
+	monkeypatch.setenv("MONGODB_URI", "mongodb://localhost:27017")
+	monkeypatch.setenv("MONGODB_DATABASE", "context-engine")
+	monkeypatch.setenv("BUSINESS_SERVICE_URL", "http://business-service")
+	monkeypatch.setenv("INTERNAL_SERVICE_API_KEY", "service-secret")
+	monkeypatch.setenv("MCP_SERVER_URL", "http://mcp-server")
+	monkeypatch.setenv("MCP_TRANSPORT", "sse")
+
+	overrides=load_runtime_overrides()
+
+	assert overrides["llm"]["api_key"] == "test-openai-key"
+	assert overrides["llm"]["roles"]["fast"]["model"] == "gpt-fast"
+	assert overrides["llm"]["roles"]["strong"]["bedrock_model_id"] == "bedrock-strong"
+	assert overrides["mongo"]["uri"] == "mongodb://localhost:27017"
+	assert overrides["mongo"]["db_name"] == "context-engine"
+	assert overrides["kb"]["business_service_url"] == "http://business-service"
+	assert overrides["kb"]["internal_service_api_key"] == "service-secret"
+	assert overrides["mcp"]["servers"]["default"]["url"] == "http://mcp-server"
+	assert overrides["mcp"]["servers"]["default"]["transport"] == "sse"
 
 
 def test_ce_yaml_contains_all_di_referenced_config_paths():
