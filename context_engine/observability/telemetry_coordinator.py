@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, List
 
-from context_engine.core.interfaces import TelemetryProtocol
+from context_engine.observability.protocols import TelemetryProtocol
 from context_engine.models.execution_warning import ExecutionWarning
 from shared_layer.logging import StructuredLogger, LogContext
 

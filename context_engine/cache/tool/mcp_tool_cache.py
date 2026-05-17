@@ -21,7 +21,6 @@ Type safety: Payloads are JSON-serialized on write and JSON-deserialized on read
 import asyncio
 import hashlib
 import json
-from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 
@@ -29,7 +28,6 @@ from redis.asyncio import Redis as AsyncRedis
 
 from context_engine.models.cache_models import ToolCacheEntry
 from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
-from context_engine.cache.core.base_cache import BaseCache
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-tool-cache")
@@ -74,7 +72,7 @@ return 1
 """
 
 
-class MCPToolCache(BaseCache):
+class MCPToolCache:
 	"""
 	Layer 1 tool result cache with semantic matching for search tools.
 
@@ -82,14 +80,13 @@ class MCPToolCache(BaseCache):
 	Non-search tools: exact args hash (deterministic, zero false positives).
 	"""
 
-	_SEMANTIC_TOOLS = frozenset({"document_search"})
-
 	def __init__(self, redis_client: AsyncRedis, default_ttl: int = 300,
 				 tool_ttl_config: Optional[Dict[str, int]] = None,
 				 similarity_evaluator: Optional[Any] = None,
 				 similarity_threshold: float = 0.85,
 				 max_entries_per_scope: int = 10,
-				 semantic_enabled: bool = False):
+				 semantic_enabled: bool = False,
+				 semantic_tools: Optional[List[str]] = None):
 		self.redis_client = redis_client
 		self.default_ttl = default_ttl
 		self.tool_ttl_config = tool_ttl_config or {}
@@ -97,16 +94,14 @@ class MCPToolCache(BaseCache):
 		self._similarity_threshold = similarity_threshold
 		self._max_entries_per_scope = max_entries_per_scope
 		self._semantic_enabled = semantic_enabled
+		self._semantic_tools = frozenset(semantic_tools or ("document_search",))
 
 		self.cache_prefix = "tool_cache"
 		self.stats_key = f"{self.cache_prefix}:stats"
 
-		# In-memory fallback (covers both exact and semantic paths when Redis is down)
-		self._fallback_cache: OrderedDict[str, tuple[Any, float]] = OrderedDict()
 		self._redis_available = True
 		self._last_health_check = datetime.now(timezone.utc)
 		self._health_check_interval = 60
-		self._max_fallback_entries = 1000
 
 		# Pre-register Lua script (registered lazily on first use)
 		self._lua_evict_sha: Optional[str] = None
@@ -169,7 +164,7 @@ class MCPToolCache(BaseCache):
 		return self.tool_ttl_config.get(tool_name, self.default_ttl)
 
 	def _is_semantic_tool(self, tool_name: str) -> bool:
-		return self._semantic_enabled and self._evaluator is not None and tool_name in self._SEMANTIC_TOOLS
+		return self._semantic_enabled and self._evaluator is not None and tool_name in self._semantic_tools
 
 	@staticmethod
 	def _query_hash(query_text: str) -> str:
@@ -198,7 +193,7 @@ class MCPToolCache(BaseCache):
 		return safe
 
 	# ═══════════════════════════════════════════════════════════════════
-	# REDIS HEALTH + FALLBACK
+	# REDIS HEALTH
 	# ═══════════════════════════════════════════════════════════════════
 
 	async def _check_redis_health(self) -> bool:
@@ -216,27 +211,6 @@ class MCPToolCache(BaseCache):
 			if self._redis_available:
 				logger.warning(f"Redis unavailable for tool cache: {e}")
 			self._redis_available = False
-			return False
-
-	def _fallback_get(self, cache_key: str) -> Optional[Any]:
-		if cache_key not in self._fallback_cache:
-			return None
-		result, expiry = self._fallback_cache[cache_key]
-		if datetime.now(timezone.utc).timestamp() > expiry:
-			del self._fallback_cache[cache_key]
-			return None
-		self._fallback_cache.move_to_end(cache_key)
-		return result
-
-	def _fallback_set(self, cache_key: str, result: Any, ttl: int) -> bool:
-		try:
-			if len(self._fallback_cache) >= self._max_fallback_entries:
-				self._fallback_cache.popitem(last=False)
-			expiry = datetime.now(timezone.utc).timestamp() + ttl
-			self._fallback_cache[cache_key] = (result, expiry)
-			return True
-		except Exception as e:
-			logger.error(f"Fallback cache set failed: {e}")
 			return False
 
 	# ═══════════════════════════════════════════════════════════════════
@@ -302,10 +276,6 @@ class MCPToolCache(BaseCache):
 		cache_key = self._compute_cache_key(tool_name, tool_args, business_id, user_id)
 		redis_ok = await self._check_redis_health()
 		if not redis_ok:
-			result = self._fallback_get(cache_key)
-			if result is not None:
-				await self._record_hit()
-				return result
 			await self._record_miss()
 			return None
 
@@ -326,7 +296,7 @@ class MCPToolCache(BaseCache):
 		cache_key = self._compute_cache_key(tool_name, tool_args, business_id, user_id)
 		redis_ok = await self._check_redis_health()
 		if not redis_ok:
-			return self._fallback_set(cache_key, result, ttl)
+			return False
 
 		entry = ToolCacheEntry(
 			tool_name=tool_name, tool_args=self._sanitize_args_for_cache_entry(tool_args), result=result,
@@ -355,18 +325,12 @@ class MCPToolCache(BaseCache):
 		scope = self._tenant_cache_scope(biz, user_id)
 		meta_key = self._build_meta_key(tool_name, tool_args, biz, user_id)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{scope}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return None
 
 		redis_ok = await self._check_redis_health()
 		if not redis_ok:
-			# P1 fix: fallback for semantic tools too
-			result = self._fallback_get(fallback_key)
-			if result is not None:
-				await self._record_hit()
-				return result
 			await self._record_miss()
 			return None
 
@@ -459,18 +423,15 @@ class MCPToolCache(BaseCache):
 		import uuid as _uuid
 
 		biz = business_id or "_global_"
-		scope = self._tenant_cache_scope(biz, user_id)
 		meta_key = self._build_meta_key(tool_name, tool_args, biz, user_id)
 		query_text = tool_args.get("query", "")
-		fallback_key = f"sem:{scope}:{tool_name}:{self._semantic_scope_suffix(tool_args)}:{self._query_hash(query_text)}"
 
 		if not query_text:
 			return False
 
 		redis_ok = await self._check_redis_health()
 		if not redis_ok:
-			# P1 fix: fallback for semantic tools
-			return self._fallback_set(fallback_key, result, ttl)
+			return False
 
 		try:
 			# P1 fix: offload CPU-bound embedding to thread pool
@@ -519,7 +480,7 @@ class MCPToolCache(BaseCache):
 			return False
 
 	# ═══════════════════════════════════════════════════════════════════
-	# BaseCache interface (generic key-value, used by other components)
+	# Generic key-value compatibility helpers.
 	# ═══════════════════════════════════════════════════════════════════
 
 	async def get(self, key: str) -> Optional[Any]:

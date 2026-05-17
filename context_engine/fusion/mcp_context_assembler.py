@@ -10,7 +10,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
-from context_engine.core.phases import MCPContextAssemblerProtocol
+from context_engine.fusion.protocols import MCPContextAssemblerProtocol
 from context_engine.fusion.kb_resolution_mapper import map_raw_kb_to_resolved_context
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.mcp_context import MCPContext

@@ -1,12 +1,12 @@
-# context_engine/cache/exact_match_cache.py
+# context_engine/cache/response/exact_cache.py
 """
-Layer 2: Dedup Guard — sub-millisecond exact-match cache.
+Layer 2a: exact response cache — sub-millisecond duplicate-turn cache.
 
 Purpose: Catch page refreshes, double-submits, and browser back/forward.
 NOT an intelligence layer. Hit rate: ~5% of organic traffic. That's fine —
 it costs <1ms per check and saves 15-20s + $0.03 on the rare hit.
 
-Key: SHA256(normalized_query) scoped by business_id + session_id.
+Key: SHA256(normalized_query) scoped by business_id + user_id + session_id + response signature.
 TTL: 180 seconds (3 minutes). Just long enough for dedup, short enough
      to never serve stale answers for evolving conversations.
 
@@ -37,6 +37,9 @@ class ExactMatchCache:
 
 	Key structure: cache:dedup:{scope_key}:{query_hash}
 	Value: JSON-serialized response dict
+
+	The Redis prefix intentionally stays ``cache:dedup`` for rolling-deploy
+	compatibility even though the Python module now lives in ``cache.response``.
 	"""
 
 	PREFIX = "cache:dedup"
@@ -139,6 +142,24 @@ class ExactMatchCache:
 			return len(keys)
 		except Exception as e:
 			logger.warning(f"Dedup cache invalidation failed: {e}")
+			return 0
+
+	async def invalidate_session(self, session_id: str) -> int:
+		"""Delete all exact response-cache entries for a session across users/businesses."""
+		if not session_id:
+			return 0
+		try:
+			pattern = f"{self.PREFIX}:*:*:{session_id}:*"
+			keys = []
+			async for key in self.redis.scan_iter(match=pattern, count=500):
+				keys.append(key)
+			if keys:
+				for key in keys:
+					await self.redis.delete(key)
+				logger.info(f"Invalidated {len(keys)} dedup entries for session {session_id}")
+			return len(keys)
+		except Exception as e:
+			logger.warning(f"Dedup cache session invalidation failed: {e}")
 			return 0
 
 	async def clear(self) -> bool:

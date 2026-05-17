@@ -1,0 +1,36 @@
+"""Context-loading contracts.
+
+Used by: DefaultPreLLMPhase
+Implemented by: ContextLoader, ParallelContextLoader
+Wired in: ContextLoadingContainer
+"""
+
+from typing import Any, Optional, Protocol, Tuple, runtime_checkable
+
+
+@runtime_checkable
+class ContextLoaderProtocol(Protocol):
+	"""Loads session context from storage."""
+
+	store: Any
+	language_model: Any
+
+	async def load_session_context(
+		self,
+		*,
+		business_id: str,
+		session_id: str,
+		user_id: Optional[str] = None,
+		data_type: str = "general",
+	) -> Tuple[Any, Optional[Any]]:
+		"""Load session memory and context."""
+		...
+
+
+@runtime_checkable
+class ParallelLoaderProtocol(Protocol):
+	"""Loads business resources in parallel."""
+
+	async def load_all(self, *, request: Any, context_needs: Optional[Any] = None) -> Any:
+		"""Load all business resources."""
+		...

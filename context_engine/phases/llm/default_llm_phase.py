@@ -11,8 +11,8 @@ from typing import Any, List, Dict, Optional
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage
 
-from context_engine.core.interfaces import ModelSelectorProtocol
-from context_engine.core.phases import LLMPhaseProtocol
+from context_engine.phases.llm.protocols import ModelSelectorProtocol
+from context_engine.phases.protocols import LLMPhaseProtocol
 from context_engine.exceptions.service import LLMInvocationError
 from context_engine.models.model_selection import ModelSelectionResult
 from context_engine.models.phase_results import LLMResult

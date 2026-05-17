@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, Iterable, Optional, Set
 
-from context_engine.core.interfaces import GroundingModeDeriverProtocol
+from context_engine.grounding.protocols import GroundingModeDeriverProtocol
 from context_engine.models.grounding import GroundingMode
 
 

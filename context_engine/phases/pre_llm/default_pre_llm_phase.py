@@ -14,14 +14,20 @@ import asyncio
 import json
 from typing import Any, Optional, Tuple
 
-from context_engine.core.interfaces import (ContextLoaderProtocol, ParallelLoaderProtocol, ToolExecutorProtocol,
-                                            PromptBuilderProtocol, ContextPlanRefinerProtocol,
-                                            ContextNeedsDetectorProtocol, ActiveFocusResolverProtocol, )
-from context_engine.core.phases import PreLLMPhaseProtocol, MCPContextAssemblerProtocol
+from context_engine.client.mcp.protocols import ToolExecutorProtocol
+from context_engine.fusion.protocols import (
+	ActiveFocusResolverProtocol,
+	ContextNeedsDetectorProtocol,
+	ContextPlanRefinerProtocol,
+	MCPContextAssemblerProtocol,
+	PromptBuilderProtocol,
+)
+from context_engine.memory.context_loading.protocols import ContextLoaderProtocol, ParallelLoaderProtocol
 from context_engine.models.execution_warning import WARN_SESSION_MEMORY_DEGRADED, WARN_KB_LOAD_FAILED
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.request import Request
+from context_engine.phases.protocols import PreLLMPhaseProtocol
 from context_engine.scope import trusted_document_filenames
 from shared_layer.logging import StructuredLogger
 

@@ -1,4 +1,4 @@
-# context_engine/cache/session/session_semantic_cache.py
+# context_engine/cache/response/session_semantic_cache.py
 import asyncio
 import json
 from datetime import datetime, timezone
@@ -8,11 +8,11 @@ import uuid
 from redis.asyncio import Redis as AsyncRedis
 
 from context_engine.cache.core.cache_scope import CacheScope
-from context_engine.core.interfaces import SimilarityEvaluatorProtocol
+from context_engine.cache.protocols import SimilarityEvaluatorProtocol
 from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
 from shared_layer.logging import StructuredLogger
 from context_engine.models.request import Request
-from context_engine.cache.session.eligibility import (
+from context_engine.cache.response.eligibility import (
 	extract_hard_constraints,
 	is_safe_semantic_match,
 	is_safe_semantic_match_against_constraints,
@@ -380,8 +380,23 @@ class SessionSemanticCache:
 		Delete all session cache entries for a business.
 		Scans for all metadata hashes and their associated payload keys.
 		"""
+		return await self._invalidate_meta_keys(
+			pattern=f"{self.cache_prefix}:{business_id}:*:meta",
+			label=f"business {business_id}",
+		)
+
+	async def invalidate_session(self, session_id: str) -> int:
+		"""Delete all session semantic response-cache entries for one session."""
+		if not session_id:
+			return 0
+		return await self._invalidate_meta_keys(
+			pattern=f"{self.cache_prefix}:*:*:{session_id}:*:meta",
+			label=f"session {session_id}",
+		)
+
+	async def _invalidate_meta_keys(self, *, pattern: str, label: str) -> int:
+		"""Delete matching metadata hashes and their associated payload keys."""
 		try:
-			pattern = f"{self.cache_prefix}:{business_id}:*:meta"
 			deleted = 0
 			async for meta_key in self.redis_client.scan_iter(match=pattern, count=100):
 				# Fetch all entries to find payload keys before deleting
@@ -397,8 +412,8 @@ class SessionSemanticCache:
 				await self.redis_client.delete(meta_key)
 				deleted += 1
 			if deleted:
-				logger.debug(f"Invalidated {deleted} session cache scopes for business {business_id}")
+				logger.debug(f"Invalidated {deleted} session cache scopes for {label}")
 			return deleted
 		except Exception as e:
-			logger.warning(f"Session cache invalidation failed for {business_id}: {e}")
+			logger.warning(f"Session cache invalidation failed for {label}: {e}")
 			return 0

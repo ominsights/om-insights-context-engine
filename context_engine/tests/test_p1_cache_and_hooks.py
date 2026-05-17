@@ -1,14 +1,19 @@
+import asyncio
 from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from context_engine.cache.core.cache_scope import CacheScope
-from context_engine.cache.dedup.cache_interceptor import CacheInterceptor
-from context_engine.cache.session.session_semantic_cache import SessionSemanticCache
+from context_engine.cache.interceptor import CacheInterceptor
+from context_engine.cache.response.exact_cache import ExactMatchCache
+from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
+from context_engine.cache.response.write_back import schedule_response_cache_write
+from context_engine.cache.side_effects.cache_hit_hooks import build_cache_hit_hook_payload, run_cache_hit_hooks
 from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.grounding import GroundingAction, GroundingGuardResult, GroundingMode
-from context_engine.models.mcp_response import CEResponseData
+from context_engine.models.mcp_response import CEResponseData, InternalResponseBundle
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
 from context_engine.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
@@ -117,6 +122,145 @@ class _Tracker:
 		self.stages.append(("end", stage, status, metadata or {}))
 
 
+class _FakeResponseCache:
+	def __init__(self):
+		self.session_ids=[]
+		self.business_ids=[]
+
+	async def invalidate_session(self, session_id):
+		self.session_ids.append(session_id)
+		return {"exact": 1, "semantic": 1}
+
+	async def invalidate_business(self, business_id):
+		self.business_ids.append(business_id)
+		return {"exact": 99, "semantic": 99}
+
+
+class _DownRedis:
+	async def ping(self):
+		raise RuntimeError("redis down")
+
+	async def hincrby(self, *_args, **_kwargs):
+		return 0
+
+
+class _ScanRedis:
+	def __init__(self, keys):
+		self.keys=keys
+		self.deleted=[]
+		self.last_pattern=None
+
+	async def scan_iter(self, *, match, count):
+		self.last_pattern=match
+		for key in self.keys:
+			yield key
+
+	async def delete(self, key):
+		self.deleted.append(key)
+		return 1
+
+
+class _CaptureResponseCache:
+	def __init__(self):
+		self.calls=[]
+		self.event=None
+
+	async def set(self, **kwargs):
+		self.calls.append(kwargs)
+		if self.event:
+			self.event.set()
+
+
+@pytest.mark.asyncio
+async def test_cache_interceptor_invalidates_session_without_business_widening():
+	cache=_FakeResponseCache()
+	interceptor=CacheInterceptor(service=object(), tiered_cache=cache, enabled=True)
+
+	success=await interceptor.invalidate_session("sess-1")
+
+	assert success is True
+	assert cache.session_ids == ["sess-1"]
+	assert cache.business_ids == []
+
+
+@pytest.mark.asyncio
+async def test_exact_response_cache_invalidates_only_session_pattern():
+	redis=_ScanRedis([
+		"cache:dedup:biz-1:user-1:sess-1:sig_a:hash",
+		"cache:dedup:biz-1:user-2:sess-1:sig_b:hash",
+	])
+	cache=ExactMatchCache(redis_client=redis)
+
+	deleted=await cache.invalidate_session("sess-1")
+
+	assert deleted == 2
+	assert redis.last_pattern == "cache:dedup:*:*:sess-1:*"
+	assert redis.deleted == redis.keys
+
+
+@pytest.mark.asyncio
+async def test_tool_cache_redis_down_is_miss_not_process_local_fallback():
+	cache=MCPToolCache(redis_client=_DownRedis(), default_ttl=10)
+	cache._last_health_check=datetime.now(timezone.utc) - timedelta(seconds=61)
+
+	result=await cache.get_tool_result("template_tool", {"query": "hello"}, business_id="biz-1")
+	written=await cache.set_tool_result("template_tool", {"query": "hello"}, {"ok": True}, business_id="biz-1")
+
+	assert result is None
+	assert written is False
+	assert not hasattr(cache, "_fallback_cache")
+
+
+def test_tool_cache_semantic_tool_set_is_config_driven():
+	cache=MCPToolCache(
+		redis_client=object(),
+		similarity_evaluator=object(),
+		semantic_enabled=True,
+		semantic_tools=["custom_search"],
+	)
+
+	assert cache._is_semantic_tool("custom_search") is True
+	assert cache._is_semantic_tool("document_search") is False
+
+
+@pytest.mark.asyncio
+async def test_response_cache_write_snapshots_mutable_payloads_before_background_task():
+	cache=_CaptureResponseCache()
+	cache.event=asyncio.Event()
+	request=_request()
+	scope=CacheScope.from_request(request)
+	tool_results=[{"content": "Evidence content with payment clause words", "tool_name": "document_search"}]
+	context_strategy=ContextStrategyTrace().to_response_dict()
+	result=InternalResponseBundle(
+		public=CEResponseData(
+			request_id=request.request_id,
+			trace_id="trace-1",
+			response="Payment clause evidence content answer",
+			response_mode="auto",
+			context_strategy=context_strategy,
+		),
+		tool_messages=tool_results,
+	)
+
+	schedule_response_cache_write(
+		cache=cache,
+		request=request,
+		scope=scope,
+		result=result,
+		service_time=0.1,
+		trace_id="trace-1",
+	)
+	tool_results[0]["content"]="mutated after scheduling"
+	result.public.response="mutated response"
+	context_strategy["actual"]["cache_hit"]=True
+
+	await asyncio.wait_for(cache.event.wait(), timeout=1)
+	captured=cache.calls[0]
+	assert captured["response"] == "Payment clause evidence content answer"
+	assert captured["tool_results"][0]["content"] == "Evidence content with payment clause words"
+	assert captured["context_strategy"]["actual"].get("cache_hit") is False
+
+
 @pytest.mark.asyncio
 async def test_post_llm_hooks_run_without_session_id_without_persistence():
 	hook=_Hook()
@@ -159,7 +303,7 @@ async def test_cache_hit_hook_uses_lightweight_event():
 		response_mode="auto",
 		context_strategy=ContextStrategyTrace().to_response_dict(),
 	)
-	payload=interceptor._build_cache_hit_hook_payload(
+	payload=build_cache_hit_hook_payload(
 		request=request,
 		trace_id="trace-1",
 		tier="exact",
@@ -167,7 +311,11 @@ async def test_cache_hit_hook_uses_lightweight_event():
 		response=response,
 	)
 
-	await interceptor._run_cache_hit_hooks(payload=payload)
+	await run_cache_hit_hooks(
+		hooks=interceptor.post_turn_hooks,
+		hook_timeout_seconds=interceptor.post_turn_hook_timeout_seconds,
+		payload=payload,
+	)
 
 	assert hook.events
 	assert hook.events[0][0] == "cache_hit_served"

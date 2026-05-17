@@ -12,7 +12,7 @@ from typing import Optional
 
 from context_engine.client.mcp.interfaces.interfaces import (ToolLoader, ToolSelector, ToolExecutor, PostProcessor,
 															 Tracer, MCPTransport, LLMClient)
-from context_engine.core.interfaces import ToolExecutorProtocol
+from context_engine.client.mcp.protocols import ToolExecutorProtocol
 from context_engine.observability.safe_payloads import query_log_meta
 from shared_layer.logging import log_operation, StructuredLogger
 

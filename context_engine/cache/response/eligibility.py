@@ -1,4 +1,4 @@
-# context_engine/cache/session/eligibility.py
+# context_engine/cache/response/eligibility.py
 """
 Cache Eligibility Rules for Session Semantic Cache.
 Determines if a query should bypass the semantic cache.

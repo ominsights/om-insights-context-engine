@@ -19,22 +19,24 @@ The Context Engine uses a three-phase pipeline architecture where each phase is 
 └───────────────┘     └─────────────┘     └────────────────┘
 ```
 
-## Protocols (core/phases.py)
+## Protocols (`context_engine/phases/protocols.py`)
 
 | Protocol                      | Responsibility                                                 |
 |-------------------------------|----------------------------------------------------------------|
 | `PreLLMPhaseProtocol`         | Context loading, MCP assembly, tool execution, prompt building |
 | `LLMPhaseProtocol`            | Language model invocation                                      |
 | `PostLLMPhaseProtocol`        | Persistence (async, non-blocking)                              |
-| `MCPContextAssemblerProtocol` | Sub-component: assembles MCPContext                            |
+| `KBRefinementPhaseProtocol`   | Optional Pass 2 KB refinement                                  |
+
+`MCPContextAssemblerProtocol` lives with the fusion implementation in
+`context_engine/fusion/protocols.py`.
 
 ## Default Implementations (phases/)
 
 ```
 phases/
 ├── pre_llm/
-│   ├── default_pre_llm_phase.py    # Orchestrates pre-LLM sub-steps
-│   └── mcp_context_assembler.py    # Assembles MCPContext
+│   └── default_pre_llm_phase.py    # Orchestrates pre-LLM sub-steps
 ├── llm/
 │   └── default_llm_phase.py        # LangChain LLM invocation
 └── post_llm/

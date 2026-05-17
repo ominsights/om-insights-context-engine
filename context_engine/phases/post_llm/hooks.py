@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any, Dict, List, Optional
 
-from context_engine.core.interfaces import PostTurnHookProtocol
+from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
 from context_engine.phases.post_llm.kb_usage import (

@@ -3,7 +3,7 @@
 Memory Compression Strategy - Handles compression and rollup of conversation history.
 
 Extracted from PersistenceCoordinator to follow Single Responsibility Principle.
-Implements MemoryCompressionProtocol from core/interfaces.py.
+Implements MemoryCompressionProtocol from context_engine.memory.compression.protocols.
 """
 
 from dataclasses import dataclass
@@ -13,7 +13,7 @@ from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 
-from context_engine.core.interfaces import MemoryCompressionProtocol
+from context_engine.memory.compression.protocols import MemoryCompressionProtocol
 from context_engine.memory.compression.intelligent_compressor import IntelligentMemoryCompressor
 from shared_layer.logging import StructuredLogger
 

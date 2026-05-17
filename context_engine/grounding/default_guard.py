@@ -3,7 +3,7 @@
 import re
 from typing import Any, Dict, List
 
-from context_engine.core.interfaces import AnswerGroundingGuardProtocol
+from context_engine.grounding.protocols import AnswerGroundingGuardProtocol
 from context_engine.grounding.constraints import extract_grounding_constraints
 from context_engine.models.grounding import (GroundingAction, GroundingEvaluationInput, GroundingGuardResult,
 											 GroundingMode)

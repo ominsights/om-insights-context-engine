@@ -3,7 +3,7 @@
 import re
 from typing import Set
 
-from context_engine.cache.session.eligibility import extract_hard_constraints
+from context_engine.cache.response.eligibility import extract_hard_constraints
 
 _MONTHS=(
 	"Jan", "January", "Feb", "February", "Mar", "March", "Apr", "April", "May", "Jun", "June",

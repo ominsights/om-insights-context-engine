@@ -1,4 +1,4 @@
-# context_engine/cache/tiered_cache.py
+# context_engine/cache/response/tiered_cache.py
 """
 Tiered Cache Orchestrator — Tier 1 (exact) → Tier 2 (semantic) → miss.
 
@@ -17,17 +17,17 @@ import time
 from typing import Optional, Dict, Any
 
 from context_engine.cache.core.cache_scope import CacheScope
-from context_engine.cache.dedup.cache_stats import CacheStats
-from context_engine.cache.dedup.exact_match_cache import ExactMatchCache
-from context_engine.cache.session.session_semantic_cache import SessionSemanticCache
-from context_engine.cache.session.eligibility import is_cacheable
+from context_engine.cache.response.stats import CacheStats
+from context_engine.cache.response.exact_cache import ExactMatchCache
+from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
+from context_engine.cache.response.eligibility import is_cacheable
 from context_engine.observability.safe_payloads import query_log_meta
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("tiered-cache")
 
 
-class TieredCache:
+class TieredResponseCache:
 	"""
 	Orchestrates 2-tier cache lookup and write-through.
 
@@ -68,7 +68,7 @@ class TieredCache:
 			Cached response dict with cache_tier indicator, or None
 		"""
 		if not self.enabled:
-			logger.debug("TieredCache disabled — skipping lookup",
+			logger.debug("TieredResponseCache disabled — skipping lookup",
 						business_id=scope.business_id, session_id=scope.session_id)
 			return None
 		
@@ -91,7 +91,7 @@ class TieredCache:
 					tier2_enabled=self.tier2_enabled)
 		
 		if self.tier2_enabled:
-			from context_engine.cache.session.eligibility import is_cacheable as _is_cacheable
+			from context_engine.cache.response.eligibility import is_cacheable as _is_cacheable
 			if not getattr(request, "session_id", None):
 				logger.debug("Tier 2 skipped — no concrete session_id on request",
 							business_id=scope.business_id, session_id=scope.session_id,
@@ -192,6 +192,14 @@ class TieredCache:
 		exact_count=await self.exact.invalidate_business(business_id)
 		semantic_count=await self.semantic.invalidate_business(business_id)
 		logger.debug(f"Invalidated cache for business {business_id}: "
+					f"exact={exact_count}, semantic={semantic_count}")
+		return {"exact": exact_count, "semantic": semantic_count}
+
+	async def invalidate_session(self, session_id: str) -> Dict[str, int]:
+		"""Invalidate response-cache entries for one session across both tiers."""
+		exact_count=await self.exact.invalidate_session(session_id)
+		semantic_count=await self.semantic.invalidate_session(session_id)
+		logger.debug(f"Invalidated cache for session {session_id}: "
 					f"exact={exact_count}, semantic={semantic_count}")
 		return {"exact": exact_count, "semantic": semantic_count}
 	

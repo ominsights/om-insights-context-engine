@@ -3,14 +3,14 @@
 Message Builder - Constructs system messages and assembles final prompt sequence.
 
 Uses PromptComposer for layered, YAML-driven system prompts.
-Implements MessageBuilderProtocol from core/interfaces.py.
+Implements MessageBuilderProtocol from context_engine.fusion.protocols.
 """
 
 from typing import List, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
-from context_engine.core.interfaces import MessageBuilderProtocol
+from context_engine.fusion.protocols import MessageBuilderProtocol
 from context_engine.fusion.prompt_composer import PromptComposer
 from shared_layer.model.kb_contracts import ResolvedKBContext
 

@@ -9,10 +9,11 @@ Runs in background after response is returned to user.
 import asyncio
 from typing import Any, Dict, List, Literal, Optional, Set
 
-from context_engine.core.interfaces import KBUsageTrackerProtocol, PersistenceCoordinatorProtocol, PostTurnHookProtocol
-from context_engine.core.phases import PostLLMPhaseProtocol
+from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 from context_engine.models.request import Request
+from context_engine.phases.post_llm.protocols import KBUsageTrackerProtocol, PostTurnHookProtocol
+from context_engine.phases.protocols import PostLLMPhaseProtocol
 from context_engine.phases.post_llm.hooks import (
 	build_post_turn_hook_payload,
 	grounding_guard_result_for_hooks,

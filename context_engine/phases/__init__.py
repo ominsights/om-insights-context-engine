@@ -7,7 +7,7 @@ This package contains the default implementations of the three main phases:
 - llm: Language model invocation
 - post_llm: Persistence and cleanup
 
-Each phase implements its corresponding protocol from core/phases.py
+Each phase implements its corresponding contract from context_engine.phases.protocols.
 and can be extended or replaced via dependency injection.
 """
 

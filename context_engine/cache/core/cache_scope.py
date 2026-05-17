@@ -2,11 +2,10 @@
 """
 Cache Scope — deterministic scope key for multi-tenant cache isolation.
 
-Layer 2 (Dedup Guard) scope: business_id + user_id + session_id.
-This is intentionally minimal. Tier 1 exact-match cache is a dedup guard
-for page refreshes, double-submits, and browser back/forward — not an
-intelligence layer. The intelligence lives in the retrieval cache (Layer 1)
-and provider prefix caching (Layer 0).
+Layer 2 response-cache scope: business_id + user_id + session_id + response signature.
+This is intentionally minimal. The exact response-cache tier catches page
+refreshes, double-submits, and browser back/forward — it is not an intelligence
+layer. The intelligence lives in retrieval/tool execution and prompt assembly.
 
 Previous design included tool_signature and doc_signature in the scope,
 but those are almost always empty at cache-check time (user rarely selects
@@ -29,7 +28,7 @@ class CacheScope:
 	Immutable scope key for dedup cache isolation.
 
 	Two requests produce the same scope only when they share
-	business, user, and session context. This is correct for dedup
+	business, user, session, and response-affecting context. This is correct for dedup
 	because the same user in the same session asking the same
 	question should get the same response (page refresh scenario).
 	"""

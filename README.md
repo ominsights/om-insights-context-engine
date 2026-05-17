@@ -515,7 +515,7 @@ om-insights-context-engine/
 | File | Purpose |
 |------|---------|
 | `service/context_engine_service.py` | **Start here** - Lean orchestrator of all 3 phases |
-| `core/interfaces.py` | Protocol classes - defines pluggable contracts |
+| `{domain}/protocols.py` | Co-located protocol contracts owned by each domain |
 | `api/routers/query.py` | API endpoints - easy to add new endpoints |
 | `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
 | `memory/context_loading/context_loader.py` | PRE-LLM session loading |
@@ -530,11 +530,12 @@ om-insights-context-engine/
 
 The Context Engine is designed to be **pluggable** and **lean**:
 
-**Protocol Interfaces** (`core/interfaces.py`):
-- `ContextLoaderProtocol` - Swap session loading implementation
-- `ToolExecutorProtocol` - Swap tool execution implementation
-- `PromptBuilderProtocol` - Swap prompt building implementation
-- `PersistenceCoordinatorProtocol` - Swap persistence implementation
+**Protocol Interfaces**:
+- `memory/context_loading/protocols.py` - Swap context loading implementations
+- `client/mcp/protocols.py` - Swap tool execution implementations
+- `fusion/protocols.py` - Swap prompt/context assembly implementations
+- `memory/persistence/protocols.py` - Swap persistence implementations
+- `cache/protocols.py`, `grounding/protocols.py`, and `service/protocols.py` - Keep cache, guard, and facade boundaries plug-and-play
 
 **Router-based API** (`api/routers/`):
 - Add new endpoints without touching existing ones
@@ -544,7 +545,7 @@ The Context Engine is designed to be **pluggable** and **lean**:
 ```python
 # In your agent repo, import and use Context Engine
 from context_engine import ContextEngineService
-from context_engine.core.interfaces import ContextLoaderProtocol
+from context_engine.memory.context_loading.protocols import ContextLoaderProtocol
 
 # Use default implementation
 engine = container.context_engine_service()
