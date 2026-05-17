@@ -3,12 +3,12 @@
 
 from fastapi import APIRouter, Depends, Request as FastAPIRequest
 
-from context_engine.api.auth import verify_api_key
 from context_engine.config.cors import build_preflight_headers
 from context_engine.di.container_manager import ContainerManager
 from context_engine.handler import process_request
 from context_engine.models.mcp_response import ContextEngineQueryResponse, MCPResponse
 from context_engine.models.request import Request
+from context_engine.security.auth import verify_api_key
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
 from shared_layer.model.kb_contracts import StyleExtractionRequest

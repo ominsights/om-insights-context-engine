@@ -1,20 +1,18 @@
-# context_engine/cache/embedding_service.py
+# context_engine/cache/core/embedding_service.py
 """
 Local Embedding Service — zero external API calls.
 
-Uses sentence-transformers to generate embeddings locally.
+Uses the optional local-embeddings extra to generate embeddings locally.
 ~5ms per query on CPU, ~1ms on GPU.
 
 Model: all-MiniLM-L6-v2 (384 dimensions)
 - 75% less memory than OpenAI's 1536-dim text-embedding-3-small
 - Quality is sufficient for cache similarity matching (not RAG retrieval)
 - Zero cost, zero rate limits, zero network latency
-- Already in requirements.txt via sentence-transformers>=2.2.0
+- Install with `uv sync --extra local-embeddings` when enabling semantic cache.
 """
 
 from typing import List
-
-import numpy as np
 
 from shared_layer.logging import StructuredLogger
 
@@ -90,6 +88,8 @@ class LocalEmbeddingService:
 		Returns:
 			Raw bytes (length = dimension * 4)
 		"""
+		import numpy as np
+
 		self._ensure_model()
 		embedding=self._model.encode(text, normalize_embeddings=True)
 		return np.array(embedding, dtype=np.float32).tobytes()

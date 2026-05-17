@@ -159,22 +159,21 @@ class PromptBuilderProtocol(Protocol):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# TURN SIGNAL TRACKING PROTOCOL
+# KB USAGE TRACKING PROTOCOL
 # ═══════════════════════════════════════════════════════════════════════════
 
 @runtime_checkable
-class TurnSignalTrackerProtocol(Protocol):
-	"""Tracks post-LLM turn signals for analytics and KB usage feedback."""
+class KBUsageTrackerProtocol(Protocol):
+	"""Tracks business-owned Knowledge Base usage after CE has used entries."""
 
-	async def track_turn_signals(self, business_id: str, payload: Dict[str, Any]) -> None:
+	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
 		"""
-		Record post-LLM turn signals for the given business.
+		Record post-LLM usage for KB entries owned by the given business.
 
 		Implementations should be fire-and-forget safe — failures must be
 		logged and swallowed, never propagated to the caller.
 		"""
 		...
-
 
 @runtime_checkable
 class PostTurnHookProtocol(Protocol):

@@ -6,6 +6,12 @@ from typing import Any, Dict, List, Optional
 from context_engine.core.interfaces import PostTurnHookProtocol
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
+from context_engine.phases.post_llm.kb_usage import (
+	build_token_usage,
+	kb_entry_ids_from_context,
+	normalized_values,
+)
+from context_engine.scope import trusted_document_filenames
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("context-engine")
@@ -17,9 +23,15 @@ def build_post_turn_hook_payload(*, request: Request, llm_result: LLMResult,
 	stage_metadata = dict(getattr(getattr(tracker, "context", None), "stage_metadata", {}) or {})
 	trace_id = getattr(getattr(tracker, "context", None), "trace_id", None)
 	context_strategy = getattr(pre_llm_result.mcp_context, "context_strategy", None)
+	strategy_actual = getattr(context_strategy, "actual", None)
 	response_mode = getattr(pre_llm_result.mcp_context, "response_mode", None) or request.response_mode or "auto"
 	tool_results = serialize_tool_results_for_hooks(pre_llm_result)
 	grounding_guard_result = grounding_guard_result_for_hooks(pre_llm_result)
+	kb_stage = stage_metadata.get("kb_refinement", {}) or {}
+	kb_context = getattr(pre_llm_result.mcp_context, "kb_context", None)
+	document_ids = normalized_values((request.filters or {}).get("document_id"))
+	if not document_ids:
+		document_ids = normalized_values((request.filters or {}).get("document_ids"))
 	return {
 		"event_name": "turn_completed",
 		"request_id": request.request_id,
@@ -34,6 +46,10 @@ def build_post_turn_hook_payload(*, request: Request, llm_result: LLMResult,
 		"filters": dict(request.filters or {}),
 		"active_tools": list(request.active_tools or []),
 		"token_usage": dict(llm_result.token_usage or {}),
+		"token_usage_by_pass": build_token_usage(
+			combined_usage=llm_result.token_usage,
+			kb_stage_metadata=kb_stage,
+		),
 		"context_strategy": (
 			context_strategy.to_response_dict() if hasattr(context_strategy, "to_response_dict")
 			else context_strategy.model_dump() if hasattr(context_strategy, "model_dump")
@@ -44,6 +60,13 @@ def build_post_turn_hook_payload(*, request: Request, llm_result: LLMResult,
 		"tool_result_count": len(tool_results),
 		"grounding_guard_result": grounding_guard_result,
 		"stage_metadata": stage_metadata,
+		"query_type": getattr(context_strategy, "query_type", "unknown"),
+		"document_scoped": bool(getattr(context_strategy, "is_document_scoped", False) or document_ids),
+		"document_ids": document_ids,
+		"document_filenames": normalized_values(trusted_document_filenames(request)),
+		"kb_entry_ids": kb_entry_ids_from_context(kb_context),
+		"kb_refinement_triggered": bool(getattr(strategy_actual, "kb_refinement_triggered", False)),
+		"kb_refinement_accepted": bool(getattr(strategy_actual, "kb_refinement_accepted", False)),
 	}
 
 

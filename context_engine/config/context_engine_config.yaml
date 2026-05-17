@@ -153,7 +153,7 @@ post_llm:
   dispatch_mode: "inprocess"
   timeout_seconds: 50
   max_inflight_tasks: 24
-  turn_signal_timeout_seconds: 8.0
+  kb_usage_timeout_seconds: 8.0
   post_turn_hook_timeout_seconds: 5.0
   persistence:
     max_workers: 8
@@ -348,8 +348,8 @@ caching:
   semantic_cache:
     # Master switch for dedup guard
     enabled: true
-    # Tier 2 semantic similarity (semantic matching belongs at retrieval layer, not response layer)
-    tier2_enabled: true
+    # Tier 2 semantic similarity. Requires installing the optional local-embeddings extra.
+    tier2_enabled: false
     # Similarity threshold for Tier 2 (if ever enabled)
     similarity_threshold: 0.90
     # Dedup TTL: 3 minutes. Just long enough for page refreshes, short enough
@@ -371,7 +371,8 @@ caching:
   # Tier 2: Session Semantic Cache
   # Caches conversational context directly to skip tool execution
   session_cache:
-    enabled: true
+    # Requires installing the optional local-embeddings extra.
+    enabled: false
     similarity_threshold: 0.70
     max_entries_per_scope: 20
     ttl_seconds: 3600
@@ -385,6 +386,9 @@ caching:
   #   - Non-search tools: Exact args hash matching (deterministic, zero false positives).
   tool_cache:
     enabled: true
+    # Enables semantic matching for search-tool cache entries.
+    # Requires installing the optional local-embeddings extra.
+    semantic_enabled: false
     # Default TTL for tool results (5 minutes)
     default_ttl: 300
     # Cosine similarity threshold for semantic-matched search tools.

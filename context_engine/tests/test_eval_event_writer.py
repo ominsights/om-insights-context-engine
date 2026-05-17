@@ -42,6 +42,20 @@ async def test_eval_event_writer_handles_turn_completed():
 		"response_text": "Answer",
 		"response_mode": "auto",
 		"filters": {"project_id": "project-a"},
+		"query_type": "analytical",
+		"document_scoped": True,
+		"document_ids": ["doc-1"],
+		"document_filenames": ["contract.pdf"],
+		"kb_entry_ids": ["kb-1", "kb-2"],
+		"kb_refinement_triggered": True,
+		"kb_refinement_accepted": True,
+		"token_usage_by_pass": {
+			"pass1": {"input": 100, "output": 20, "total": 120},
+			"pass2": {"input": 40, "output": 10, "total": 50},
+			"combined": {"input": 140, "output": 30, "total": 170},
+		},
+		"persistence_status": "success",
+		"persistence_mode": "full",
 		"context_strategy": {
 			"actual": {
 				"grounding_mode": "document_grounded",
@@ -52,7 +66,12 @@ async def test_eval_event_writer_handles_turn_completed():
 				"tool_result_count": 1,
 			}
 		},
-		"tool_stage": {"selected_tools": ["evidence_tool"]},
+		"tool_stage": {
+			"selected_tools": ["evidence_tool"],
+			"auto_inserted_tools": ["document_search"],
+			"tool_selection_source": "llm",
+			"retrieval_recovery_used": True,
+		},
 	})
 
 	assert len(store.events) == 1
@@ -61,6 +80,16 @@ async def test_eval_event_writer_handles_turn_completed():
 	assert event.event_name == "turn_completed"
 	assert event.guard_result.grounding_passed is True
 	assert event.request_scope["project_id"] == "project-a"
+	assert event.query_type == "analytical"
+	assert event.document_scoped is True
+	assert event.document_ids == ["doc-1"]
+	assert event.document_filenames == ["contract.pdf"]
+	assert event.kb_entry_ids == ["kb-1", "kb-2"]
+	assert event.kb_refinement == {"triggered": True, "accepted": True}
+	assert event.token_usage["combined"]["total"] == 170
+	assert event.persistence["status"] == "success"
+	assert event.tools["auto_inserted_tools"] == ["document_search"]
+	assert event.tools["retrieval_recovery_used"] is True
 
 
 @pytest.mark.asyncio

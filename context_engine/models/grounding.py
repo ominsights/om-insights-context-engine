@@ -92,13 +92,20 @@ class EvalEvent(BaseModel):
 	conversation_id: Optional[str]=None
 	user_id: Optional[str]=None
 	request_scope: Dict[str, Any]=Field(default_factory=dict)
+	query_type: Optional[str]=None
 	response_mode: Optional[str]=None
+	document_scoped: bool=False
+	document_ids: List[str]=Field(default_factory=list)
+	document_filenames: List[str]=Field(default_factory=list)
 	cache_tier: Optional[str]=None
 	guard_result: Optional[GroundingGuardResult]=None
 	context_strategy_actual: Dict[str, Any]=Field(default_factory=dict)
 	evidence_counts: Dict[str, int]=Field(default_factory=dict)
 	tools: Dict[str, Any]=Field(default_factory=dict)
+	kb_entry_ids: List[str]=Field(default_factory=list)
+	kb_refinement: Dict[str, Any]=Field(default_factory=dict)
+	token_usage: Dict[str, Any]=Field(default_factory=dict)
+	persistence: Dict[str, Any]=Field(default_factory=dict)
 	answer_text: Optional[str]=None
 	evidence_excerpt: Optional[str]=None
 	created_at: datetime
-

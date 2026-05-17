@@ -2,10 +2,10 @@
 
 SERVICE_NAME := context-engine
 PORT ?= 8000
-PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
-PIP ?= $(PYTHON) -m pip
-PYTEST ?= $(PYTHON) -m pytest
-UVICORN ?= $(if $(wildcard .venv/bin/uvicorn),.venv/bin/uvicorn,$(PYTHON) -m uvicorn)
+UV ?= uv
+PYTHON ?= $(UV) run python
+PYTEST ?= $(UV) run pytest
+UVICORN ?= $(UV) run uvicorn
 AWS_REGION ?= ap-south-1
 CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
@@ -24,11 +24,14 @@ help: ## Show available commands
 setup-codeartifact: ## Configure pip to install private packages from CodeArtifact
 	@aws codeartifact login --tool pip --domain $(CODEARTIFACT_DOMAIN) --domain-owner $(CODEARTIFACT_DOMAIN_OWNER) --repository $(CODEARTIFACT_REPOSITORY) --region $(AWS_REGION)
 
-install: ## Install dependencies from pinned requirements
-	@$(PIP) install -r requirements.txt
+install: ## Install dependencies from pyproject/uv.lock
+	@$(UV) sync --locked
+
+install-runtime: ## Install runtime dependencies only
+	@$(UV) sync --locked --no-dev
 
 install-local-shared: ## Override packaged shared layer with sibling editable checkout
-	@$(PIP) install -e ../ominsights-shared
+	@$(UV) sync --locked
 
 run: ## Run FastAPI locally on port $(PORT)
 	@bash -lc '$(LOAD_ENV); $(UVICORN) context_engine.app:app --host 0.0.0.0 --port $(PORT) --reload'
@@ -44,4 +47,4 @@ clean: ## Remove local caches and build artifacts
 	@find . -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help setup-codeartifact install install-local-shared run test verify clean
+.PHONY: help setup-codeartifact install install-runtime install-local-shared run test verify clean

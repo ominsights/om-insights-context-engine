@@ -17,7 +17,7 @@ The Context Engine is the **intelligent brain** of OmInsights. It orchestrates e
 
 **Core Capabilities:**
 - **Remembers conversations** - Session memory persists across turns
-- **Executes tools** - Calls business-specific tools (menu lookup, reservations, etc.)
+- **Executes tools** - Calls business-specific and document-aware tools through MCP
 - **Compresses intelligently** - Summarizes long conversations without losing key facts
 - **Persists insights** - Stores conversation summaries for business analytics
 
@@ -97,38 +97,38 @@ Prepare everything the LLM needs to generate a good response.
 
 ### Real-World Example
 
-**User asks:** "Do you have gluten-free pasta?"
+**User asks:** "What are the renewal terms in the uploaded document?"
 
 ```
 STEP 1: Load Context
 ├─ Redis returns:
-│   ├─ history: ["User: What's on your menu?", "AI: We have pasta, pizza..."]
-│   └─ rolling_summary: "User inquired about menu items"
+│   ├─ history: ["User: Summarize this document", "AI: Here are the key points..."]
+│   └─ rolling_summary: "User reviewed an uploaded document"
 └─ MongoDB returns:
-    └─ business: "Drunken Monkey Restaurant", tools: ["menu_search", "reservation"]
+    └─ business: "Acme Workspace", tools: ["document_search", "template_writer"]
 
 STEP 2: Assemble MCP Context
-└─ context = {query: "gluten-free pasta?", history: [...], tools: [...]}
+└─ context = {query: "renewal terms?", history: [...], tools: [...]}
 
 STEP 3: Execute Tools
-├─ Tool selected: "menu_search"
-├─ Tool called: menu_search(query="gluten-free pasta")
-└─ Tool result: "Gluten-free penne with marinara - $14.99"
+├─ Tool selected: "document_search"
+├─ Tool called: document_search(query="renewal terms", document_id="doc-123")
+└─ Tool result: "Renewal requires written notice 30 days before expiry"
 
 STEP 4: Build Prompt
-└─ [System: You are Drunken Monkey assistant...]
-   [History: User asked about menu...]
-   [Tool Result: Gluten-free penne available...]
-   [User: Do you have gluten-free pasta?]
+└─ [System: You are the OmInsights assistant...]
+   [History: User reviewed an uploaded document...]
+   [Tool Result: Renewal notice is required 30 days before expiry...]
+   [User: What are the renewal terms in the uploaded document?]
 ```
 
 ### Key Components
 
 | Component | File | Purpose |
 |-----------|------|---------|
-| Context Loader | `memory/context_loader.py` | Load session from Redis |
-| Parallel Loader | `memory/parallel_context_loader.py` | Load resources from MongoDB |
-| MCP Client | `client/mcp/client.py` | Execute tools via MCP Server |
+| Context Loader | `memory/context_loading/context_loader.py` | Load session from Redis |
+| Parallel Loader | `memory/context_loading/parallel_context_loader.py` | Load resources, KB, and summaries |
+| MCP Client | `client/mcp/client.py` | Coordinate MCP tool discovery, selection, preparation, execution, recovery, and materialization |
 | Prompt Builder | `fusion/prompt_builder.py` | Assemble final prompt |
 
 ### Timeouts & Error Handling
@@ -168,25 +168,24 @@ Generate the AI response using the assembled prompt.
 
 **Prompt sent to LLM:**
 ```
-[System] You are the AI assistant for Drunken Monkey Restaurant. 
-         Be helpful, friendly, and accurate about menu items.
+[System] You are the AI assistant for this workspace.
+         Be helpful, precise, and clear about when evidence was used.
 
-[Summary] Previous conversation: User inquired about menu items.
+[Summary] Previous conversation: User reviewed an uploaded document.
 
 [History] 
-  User: What's on your menu?
-  AI: We have pasta, pizza, salads, and more!
+  User: Summarize this document
+  AI: Here are the key terms and dates.
 
-[Tool Result] Menu search found: Gluten-free penne with marinara - $14.99
+[Tool Result] Document search found: Renewal requires written notice 30 days before expiry
 
-[User] Do you have gluten-free pasta?
+[User] What are the renewal terms in the uploaded document?
 ```
 
 **LLM Response:**
 ```
-"Yes! We have gluten-free penne with marinara sauce for $14.99. 
-It's one of our most popular gluten-free options. Would you like 
-me to help you place an order or make a reservation?"
+"The uploaded document says renewal requires written notice 30 days before expiry.
+I found that in the document evidence used for this answer."
 ```
 
 ### Key Components
@@ -259,18 +258,18 @@ Turn 10: Save to Redis ✓  |  MongoDB: Write |  LLM calls: 1 (compress+rollup)
 **Redis (Session Memory):**
 ```json
 {
-  "business_id": "drunken_monkey",
+  "business_id": "acme_workspace",
   "session_id": "user123_abc",
   "history": [
-    {"role": "human", "content": "Do you have gluten-free options?"},
-    {"role": "ai", "content": "Yes! We have gluten-free penne..."},
-    {"role": "human", "content": "Can I make a reservation?"},
-    {"role": "ai", "content": "Of course! What time works for you?"}
+    {"role": "human", "content": "Summarize this document"},
+    {"role": "ai", "content": "Here are the key terms and dates..."},
+    {"role": "human", "content": "What should I do next?"},
+    {"role": "ai", "content": "Here are the next actions to review..."}
   ],
   "meta": {
     "turn_count": 4,
     "total_turns": 14,
-    "rolling_summary": "User inquired about menu, asked about gluten-free options, discussed reservation for Saturday 7pm for 4 people."
+    "rolling_summary": "User reviewed an uploaded document, asked for key terms, and discussed next actions."
   }
 }
 ```
@@ -278,9 +277,9 @@ Turn 10: Save to Redis ✓  |  MongoDB: Write |  LLM calls: 1 (compress+rollup)
 **MongoDB (Business Analytics):**
 ```json
 {
-  "business_id": "drunken_monkey",
+  "business_id": "acme_workspace",
   "session_id": "user123_abc",
-  "session_summary": "User inquired about menu, asked about gluten-free options, discussed reservation for Saturday 7pm for 4 people.",
+  "session_summary": "User reviewed an uploaded document, asked for key terms, and discussed next actions.",
   "turn_count": 10,
   "last_updated": 1706745600
 }
@@ -290,10 +289,10 @@ Turn 10: Save to Redis ✓  |  MongoDB: Write |  LLM calls: 1 (compress+rollup)
 
 | Component | File | Purpose |
 |-----------|------|---------|
-| Persistence Coordinator | `memory/persistence_coordinator.py` | Orchestrate all writes |
+| Persistence Coordinator | `memory/persistence/persistence_coordinator.py` | Orchestrate all writes |
 | Session Memory Store | `memory/session_memory/redis_session_memory_store.py` | Redis operations |
 | Business Summary Store | `memory/business_memory/business_memory_store.py` | MongoDB operations |
-| Intelligent Compressor | `memory/intelligent_compressor.py` | Entity-preserving compression |
+| Intelligent Compressor | `memory/compression/intelligent_compressor.py` | Entity-preserving compression |
 
 ### Timeouts & Error Handling
 
@@ -312,14 +311,14 @@ When token budget is exceeded OR turn count reaches threshold:
 ```
 BEFORE COMPRESSION:
 ├─ history: [msg1, msg2, msg3, msg4, msg5, msg6, msg7, msg8, msg9, msg10]
-├─ rolling_summary: "User asked about menu..."
+├─ rolling_summary: "User reviewed an uploaded document..."
 └─ token_count: 1400 (> 80% of 1600 budget)
 
 AFTER COMPRESSION:
 ├─ history: [msg8, msg9, msg10]  ← Keep last 3
-├─ rolling_summary: "User asked about menu, inquired about gluten-free 
-│                    options, discussed dietary restrictions, asked about
-│                    reservations, confirmed party size of 4..."
+├─ rolling_summary: "User reviewed an uploaded document, asked about
+│                    key terms, discussed next actions, and confirmed
+│                    the document scope..."
 └─ token_count: 600 (within budget)
 ```
 
@@ -334,12 +333,12 @@ AFTER COMPRESSION:
 │  LAYER 1: Recent Messages (Redis)                           │
 │  • Last 3-10 messages in current session                    │
 │  • Full detail, no compression                              │
-│  • "What about the reservation you mentioned?"              │
+│  • "What were the next actions you mentioned?"              │
 ├─────────────────────────────────────────────────────────────┤
 │  LAYER 2: Rolling Summary (Redis metadata)                  │
 │  • Compressed summary of older conversation                 │
 │  • Updated every 5 turns or on compression                  │
-│  • "User discussed menu, dietary needs, reservations..."    │
+│  • "User discussed uploaded document terms and next actions"│
 ├─────────────────────────────────────────────────────────────┤
 │  LAYER 3: Session Analytics (MongoDB)                       │
 │  • Per-session summaries for business insights              │
@@ -349,7 +348,7 @@ AFTER COMPRESSION:
 │  LAYER 4: Business Resources (MongoDB)                      │
 │  • Business config, tool definitions                        │
 │  • Loaded in PRE-LLM phase                                  │
-│  • "Available tools: menu_search, reservation..."           │
+│  • "Available tools: document_search, template_writer..."   │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -414,10 +413,10 @@ mongo:
 
 ```json
 {
-  "business_id": "drunken_monkey",
+  "business_id": "acme_workspace",
   "session_id": "user123_abc",
-  "query": "Do you have gluten-free pasta?",
-  "data_type": "restaurant"
+  "query": "What are the renewal terms in the uploaded document?",
+  "data_type": "general"
 }
 ```
 
@@ -425,7 +424,7 @@ mongo:
 
 ```json
 {
-  "response": "Yes! We have gluten-free penne with marinara...",
+  "response": "The uploaded document says renewal requires written notice...",
   "response_mode": "full_pipeline",
   "debug_logs": []
 }
@@ -438,21 +437,28 @@ mongo:
 ```
 om-insights-context-engine/
 ├── context_engine/
-│   ├── app.py                          # FastAPI application (lean, uses routers)
+│   ├── app.py                          # Lean ASGI entrypoint
 │   ├── handler.py                      # Request handler (bridges API to service)
 │   │
-│   ├── core/                           # Interfaces and contracts
-│   │   ├── __init__.py
-│   │   └── interfaces.py               # Protocol classes (pluggable components)
+│   ├── bootstrap/                      # App factory, lifespan, middleware, warmup
+│   ├── security/                       # Auth dependencies and startup security guards
+│   ├── scope/                          # Trusted evidence-scope policy
+│   │   └── evidence_scope.py
+│   │
+│   ├── core/                           # Interfaces and phase contracts
+│   │   ├── interfaces.py
+│   │   └── phases.py
 │   │
 │   ├── api/                            # API layer (router-based)
-│   │   ├── __init__.py
+│   │   ├── routes.py                   # Router inclusion
 │   │   └── routers/
 │   │       ├── query.py                # /v1/context-engine, /v1/metrics
+│   │       ├── structured_extraction.py
 │   │       └── health.py               # /health, /version
 │   │
 │   ├── service/
-│   │   └── context_engine_service.py   # Lean orchestrator (PRE/LLM/POST)
+│   │   ├── context_engine_service.py   # Canonical turn coordinator
+│   │   └── semantic_cache_handler.py   # Semantic-cache hit path
 │   │
 │   ├── memory/
 │   │   ├── session_memory/             # Redis session storage
@@ -460,10 +466,10 @@ om-insights-context-engine/
 │   │   │   └── inmemory_session_memory_store.py
 │   │   ├── business_memory/            # MongoDB business storage
 │   │   │   └── business_memory_store.py
-│   │   ├── context_loader.py           # PRE-LLM: Load session context
-│   │   ├── parallel_context_loader.py  # PRE-LLM: Load business resources
-│   │   ├── persistence_coordinator.py  # POST-LLM: All persistence
-│   │   ├── intelligent_compressor.py   # Compression with entity preservation
+│   │   ├── context_loading/            # PRE-LLM context loading
+│   │   ├── compression/                # Compression and token-aware LLM helpers
+│   │   ├── persistence/                # POST-LLM persistence
+│   │   ├── kb_context_loader.py        # Business Service KB client
 │   │   └── langchain_history_adapter.py
 │   │
 │   ├── fusion/
@@ -472,8 +478,13 @@ om-insights-context-engine/
 │   │
 │   ├── client/
 │   │   └── mcp/                        # MCP Server client
-│   │       ├── client.py               # Tool execution
-│   │       └── tool_loader.py          # Load available tools
+│   │       ├── client.py               # Thin MCP coordinator
+│   │       ├── discovery.py
+│   │       ├── selection.py
+│   │       ├── preparation.py
+│   │       ├── execution.py
+│   │       ├── recovery.py
+│   │       └── materialization.py
 │   │
 │   ├── models/                         # Data models
 │   │   ├── request.py                  # Request model
@@ -487,10 +498,14 @@ om-insights-context-engine/
 │   │   ├── container_manager.py
 │   │   └── context_engine_container.py
 │   │
+│   ├── grounding/                      # Answer grounding guard
+│   ├── evaluation/                     # Eval event writer/store
+│   ├── structured_extraction/          # Raw structured extraction flow
+│   │
 │   └── observability/                  # Telemetry & logging
 │
-├── requirements.txt
-└── pyproject.toml
+├── pyproject.toml          # Dependency source of truth
+└── uv.lock                 # Reproducible lockfile
 ```
 
 ---
@@ -502,10 +517,11 @@ om-insights-context-engine/
 | `service/context_engine_service.py` | **Start here** - Lean orchestrator of all 3 phases |
 | `core/interfaces.py` | Protocol classes - defines pluggable contracts |
 | `api/routers/query.py` | API endpoints - easy to add new endpoints |
-| `memory/persistence_coordinator.py` | POST-LLM persistence logic |
-| `memory/context_loader.py` | PRE-LLM session loading |
+| `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
+| `memory/context_loading/context_loader.py` | PRE-LLM session loading |
 | `fusion/prompt_builder.py` | How prompts are assembled |
 | `client/mcp/client.py` | How tools are executed |
+| `scope/evidence_scope.py` | Trusted document/project evidence-scope policy |
 | `config/context_engine_config.yaml` | All configuration |
 
 ---
@@ -544,17 +560,14 @@ custom_loader: ContextLoaderProtocol = MyCustomLoader()
 
 ```bash
 cd om-insights-context-engine
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+make install
 
 # Set environment variables
 cp .env.example .env
-# Edit .env with local/test values, then export it for this shell.
-source set_env.sh
+# Edit .env with local/test values. `make run` loads it automatically.
 
 # Start server (MCP Server should be running on 8001)
-uvicorn context_engine.app:app --host 0.0.0.0 --port 8000 --reload
+make run
 ```
 
 ---

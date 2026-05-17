@@ -6,7 +6,7 @@ import uuid
 from typing import Optional
 
 from context_engine.observability.safe_payloads import query_log_meta
-from context_engine.scope_contract import has_explicit_document_intent, trusted_document_filenames
+from context_engine.scope import has_explicit_document_intent, trusted_document_filenames
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-client")

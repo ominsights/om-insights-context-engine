@@ -21,7 +21,7 @@ from typing import Optional, List, Dict, Any
 
 import httpx
 
-from context_engine.core.interfaces import TurnSignalTrackerProtocol
+from context_engine.core.interfaces import KBUsageTrackerProtocol
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.kb-loader")
@@ -32,7 +32,7 @@ _AUTO_APPLY_AMBIENT_ENTRY_TYPES=["policy", "style_guide", "terminology", "templa
 _INTERNAL_SERVICE_KEY_HEADER="X-Internal-Service-Key"
 
 
-class KBContextLoader(TurnSignalTrackerProtocol):
+class KBContextLoader(KBUsageTrackerProtocol):
 	"""
 	Loads resolved Knowledge Base entries for the current request context.
 
@@ -48,7 +48,7 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL,
 				 internal_service_api_key: str = "", timeout: float = 2.0,
 				 default_token_budget: int = 2000, auto_apply_token_budget: int = 900,
-				 auto_apply_max_entries: int = 3, turn_signal_timeout: Optional[float] = None, ):
+				 auto_apply_max_entries: int = 3, kb_usage_timeout: Optional[float] = None, ):
 		"""
 		Initialize the KB context loader.
 
@@ -59,12 +59,12 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 			default_token_budget: Default max tokens for KB context
 			auto_apply_token_budget: Token budget for detector-triggered ambient KB
 			auto_apply_max_entries: Max auto-apply ambient entries to load
-			turn_signal_timeout: Separate timeout for post-turn analytics writes
+			kb_usage_timeout: Separate timeout for post-turn KB usage writes
 		"""
 		self.business_service_url=business_service_url.rstrip("/")
 		self.internal_service_api_key=(internal_service_api_key or "").strip()
 		self.timeout=timeout
-		self.turn_signal_timeout=float(turn_signal_timeout or timeout)
+		self.kb_usage_timeout=float(kb_usage_timeout or timeout)
 		self.default_token_budget=default_token_budget
 		self.auto_apply_token_budget=auto_apply_token_budget
 		self.auto_apply_max_entries=max(1, min(int(auto_apply_max_entries or 3), 3))
@@ -204,30 +204,50 @@ class KBContextLoader(TurnSignalTrackerProtocol):
 
 		return filtered
 	
-	async def track_turn_signals(self, business_id: str, payload: Dict[str, Any]) -> None:
-		"""Track post-LLM turn signals via Business Service internal analytics route."""
-		if not payload:
+	async def track_kb_usage(self, business_id: str, entry_ids: List[str]) -> None:
+		"""Track post-LLM KB usage through the Business Service KB owner."""
+		if not business_id:
+			return
+		clean_entry_ids=self._clean_entry_ids(entry_ids)
+		if not clean_entry_ids:
 			return
 
-		track_url=f"{self.business_service_url}/v1/business/{business_id}/turn-signals"
+		track_url=f"{self.business_service_url}/v1/business/{business_id}/knowledge-base/track-usage"
 
 		try:
 			from shared_layer.logging import LogContext as _LogCtx
 			trace_id = _LogCtx.get_dict().get("trace_id")
-			async with httpx.AsyncClient(timeout=self.turn_signal_timeout) as client:
-				response=await client.post(track_url, json=payload, headers=self._outbound_headers(trace_id=trace_id))
+			async with httpx.AsyncClient(timeout=self.kb_usage_timeout) as client:
+				response=await client.post(
+					track_url,
+					json={"entry_ids": clean_entry_ids},
+					headers=self._outbound_headers(trace_id=trace_id),
+				)
 				if response.status_code!=200:
 					logger.warning(
-						f"Turn signal tracking failed with status {response.status_code}",
+						f"KB usage tracking failed with status {response.status_code}",
 						business_id=business_id,
+						kb_entry_count=len(clean_entry_ids),
 					)
 		except Exception as e:
 			logger.warning(
-				f"Turn signal tracking failed ({type(e).__name__}): {e!r}",
+				f"KB usage tracking failed ({type(e).__name__}): {e!r}",
 				business_id=business_id,
+				kb_entry_count=len(clean_entry_ids),
 				error_type=type(e).__name__,
 				error=repr(e),
 			)
+
+	@staticmethod
+	def _clean_entry_ids(entry_ids: List[str]) -> List[str]:
+		seen=set()
+		clean=[]
+		for entry_id in entry_ids or []:
+			text=str(entry_id).strip()
+			if text and text not in seen:
+				seen.add(text)
+				clean.append(text)
+		return clean[:50]
 
 	def _outbound_headers(self, *, trace_id: Optional[str] = None) -> Dict[str, str]:
 		"""Build outbound headers for CE -> Business Service internal KB calls."""

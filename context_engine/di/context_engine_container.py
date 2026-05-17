@@ -251,7 +251,8 @@ class ContextEngineContainer(CoreInfraContainer):
 									   tool_ttl_config=CoreInfraContainer.config.caching.tool_cache.tool_specific_ttl,
 									   similarity_evaluator=similarity_evaluator,
 									   similarity_threshold=0.85,
-									   max_entries_per_scope=10, )
+									   max_entries_per_scope=10,
+									   semantic_enabled=CoreInfraContainer.config.caching.tool_cache.semantic_enabled, )
 									   
 	mcp=providers.Container(MCPClientContainer, config=CoreInfraContainer.config.mcp, tool_cache=mcp_tool_cache,
 							shared_llm=CoreInfraContainer.fast_llm, )
@@ -311,7 +312,7 @@ class ContextEngineContainer(CoreInfraContainer):
 										  default_token_budget=CoreInfraContainer.config.kb.default_token_budget,
 										  auto_apply_token_budget=CoreInfraContainer.config.kb.auto_apply_token_budget,
 										  auto_apply_max_entries=CoreInfraContainer.config.kb.auto_apply_max_entries,
-										  turn_signal_timeout=CoreInfraContainer.config.post_llm.turn_signal_timeout_seconds, )
+										  kb_usage_timeout=CoreInfraContainer.config.post_llm.kb_usage_timeout_seconds, )
 	
 	parallel_context_loader=providers.Singleton(ParallelContextLoader, summary_store=CoreInfraContainer.summary_store,
 												kb_loader=kb_context_loader, timeout=2.0,
@@ -400,9 +401,9 @@ class ContextEngineContainer(CoreInfraContainer):
 	
 	post_llm_phase=providers.Singleton(DefaultPostLLMPhase, persistence_coordinator=persistence_coordinator,
 									   timeout_seconds=CoreInfraContainer.config.post_llm.timeout_seconds,
-									   turn_signal_tracker=kb_context_loader,
+									   kb_usage_tracker=kb_context_loader,
 									   max_inflight_tasks=CoreInfraContainer.config.post_llm.max_inflight_tasks,
-									   turn_signal_timeout_seconds=CoreInfraContainer.config.post_llm.turn_signal_timeout_seconds,
+									   kb_usage_timeout_seconds=CoreInfraContainer.config.post_llm.kb_usage_timeout_seconds,
 									   dispatch_mode=CoreInfraContainer.config.post_llm.dispatch_mode,
 									   post_turn_hooks=post_turn_hooks,
 									   post_turn_hook_timeout_seconds=CoreInfraContainer.config.post_llm.post_turn_hook_timeout_seconds, )

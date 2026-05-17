@@ -1,4 +1,4 @@
-# context_engine/memory/session_memory_store.py
+# context_engine/memory/session_memory/session_memory_store.py
 from __future__ import annotations
 
 from abc import ABC, abstractmethod

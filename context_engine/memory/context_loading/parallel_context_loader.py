@@ -1,4 +1,4 @@
-# context_engine/memory/parallel_context_loader.py
+# context_engine/memory/context_loading/parallel_context_loader.py
 """
 Parallel context loader for concurrent data fetching.
 

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+import asyncio
 
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.phase_results import LLMResult, PreLLMResult
@@ -27,16 +28,17 @@ class DummyMemory:
 		self.chat_memory=SimpleNamespace(messages=[])
 
 
-class DummySignalTracker:
+class DummyKBUsageTracker:
 	def __init__(self):
 		self.calls=[]
 
-	async def track_turn_signals(self, business_id, payload):
-		self.calls.append((business_id, payload))
+	async def track_kb_usage(self, business_id, entry_ids):
+		self.calls.append((business_id, entry_ids))
 
 
 class DummyTracker:
 	def __init__(self):
+		self.stages=[]
 		self.context=SimpleNamespace(
 			trace_id="trace-1",
 			stage_metadata={
@@ -46,12 +48,20 @@ class DummyTracker:
 			},
 		)
 
+	def start_stage(self, name):
+		self.stages.append(("start", name))
+
+	def end_stage(self, name, metadata=None):
+		self.stages.append(("end", name, metadata or {}))
+
 
 class DummyCoordinator:
 	def __init__(self, result):
 		self.result=result
+		self.calls=0
 
 	async def persist_turn_async(self, **kwargs):
+		self.calls += 1
 		return dict(self.result)
 
 
@@ -114,8 +124,8 @@ async def test_persist_turn_full_mode_keeps_session_and_reports_partial_on_mongo
 
 
 @pytest.mark.asyncio
-async def test_post_llm_phase_emits_turn_signal_payload():
-	signal_tracker=DummySignalTracker()
+async def test_post_llm_phase_tracks_kb_usage_without_raw_runtime_storage_in_bs():
+	kb_usage_tracker=DummyKBUsageTracker()
 	post_llm=DefaultPostLLMPhase(
 		persistence_coordinator=DummyCoordinator({
 			"session_persisted": True,
@@ -125,8 +135,8 @@ async def test_post_llm_phase_emits_turn_signal_payload():
 			"errors": [],
 			"skipped_steps": [],
 		}),
-		turn_signal_tracker=signal_tracker,
-		turn_signal_timeout_seconds=1.0,
+		kb_usage_tracker=kb_usage_tracker,
+		kb_usage_timeout_seconds=1.0,
 	)
 	request=Request(
 		request_id="req-1",
@@ -184,17 +194,81 @@ async def test_post_llm_phase_emits_turn_signal_payload():
 		mode="full",
 	)
 
-	assert len(signal_tracker.calls) == 1
-	business_id, payload=signal_tracker.calls[0]
+	assert len(kb_usage_tracker.calls) == 1
+	business_id, entry_ids=kb_usage_tracker.calls[0]
 	assert business_id == "biz-1"
-	assert payload["request_id"] == "req-1"
-	assert payload["turn_number"] == 7
-	assert payload["query_type"] == "analytical"
-	assert payload["document_scoped"] is True
-	assert payload["tools_selected"] == ["contract_analyzer"]
-	assert payload["tools_auto_inserted"] == ["document_search"]
-	assert payload["retrieval_recovery_used"] is True
-	assert payload["kb_entry_ids"] == ["kb-1", "kb-2"]
-	assert payload["token_usage"]["pass2"]["total"] == 60
-	assert payload["token_usage"]["pass1"]["total"] == 330
-	assert payload["persistence_status"] == "success"
+	assert entry_ids == ["kb-1", "kb-2"]
+
+
+@pytest.mark.asyncio
+async def test_post_llm_phase_tracks_kb_usage_even_without_saved_session():
+	kb_usage_tracker=DummyKBUsageTracker()
+	coordinator=DummyCoordinator({})
+	post_llm=DefaultPostLLMPhase(
+		persistence_coordinator=coordinator,
+		kb_usage_tracker=kb_usage_tracker,
+		kb_usage_timeout_seconds=1.0,
+	)
+	request=Request(
+		request_id="req-no-session",
+		business_id="biz-1",
+		user_id="user-1",
+		session_id=None,
+		query="Use KB but do not persist a session",
+	)
+	kb_context=SimpleNamespace(trace=[SimpleNamespace(entry_id="kb-1")])
+	pre_llm_result=PreLLMResult(
+		final_messages=[],
+		mcp_context=SimpleNamespace(kb_context=kb_context),
+		langchain_memory=DummyMemory(),
+		session_context=None,
+	)
+
+	await post_llm._persist_turn_background(
+		request=request,
+		llm_result=LLMResult(response_text="Answer"),
+		pre_llm_result=pre_llm_result,
+		tracker=DummyTracker(),
+		mode="full",
+	)
+
+	assert coordinator.calls == 0
+	assert kb_usage_tracker.calls == [("biz-1", ["kb-1"])]
+
+
+@pytest.mark.asyncio
+async def test_post_llm_execute_does_not_skip_kb_usage_when_no_session_or_hooks():
+	kb_usage_tracker=DummyKBUsageTracker()
+	coordinator=DummyCoordinator({})
+	post_llm=DefaultPostLLMPhase(
+		persistence_coordinator=coordinator,
+		kb_usage_tracker=kb_usage_tracker,
+		kb_usage_timeout_seconds=1.0,
+		post_turn_hooks=[],
+	)
+	request=Request(
+		request_id="req-kb-only",
+		business_id="biz-1",
+		user_id="user-1",
+		session_id=None,
+		query="Use KB but no session",
+	)
+	pre_llm_result=PreLLMResult(
+		final_messages=[],
+		mcp_context=SimpleNamespace(kb_context=SimpleNamespace(trace=[SimpleNamespace(entry_id="kb-1")])),
+		langchain_memory=DummyMemory(),
+		session_context=None,
+	)
+
+	await post_llm.execute(
+		request=request,
+		llm_result=LLMResult(response_text="Answer"),
+		pre_llm_result=pre_llm_result,
+		tracker=DummyTracker(),
+	)
+	tasks=list(post_llm._inflight_tasks)
+	if tasks:
+		await asyncio.gather(*tasks)
+
+	assert coordinator.calls == 0
+	assert kb_usage_tracker.calls == [("biz-1", ["kb-1"])]

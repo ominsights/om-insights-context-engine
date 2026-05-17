@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from context_engine.app import _enforce_startup_security
 from context_engine.config.validator import ConfigValidator
 from context_engine.di.core_infra_container import (
 	_create_llm_from_config,
@@ -13,7 +12,10 @@ from context_engine.di.core_infra_container import (
 )
 from context_engine.di.context_engine_container import ContextEngineContainer, validate_container_configuration
 from context_engine.exceptions.configuration import ConfigurationError
+from context_engine.exceptions.error_codes import register_context_engine_error_codes
 from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
+from context_engine.security.startup_guards import enforce_startup_security
+from shared_layer.exceptions import ErrorCodeRegistry
 
 
 CONFIG_PATH=Path(__file__).resolve().parents[1] / "config" / "context_engine_config.yaml"
@@ -37,16 +39,36 @@ def _reload_cors_config(monkeypatch, *, environment: str, origins: str | None = 
 
 
 def test_startup_security_allows_local_without_ce_api_key():
-	_enforce_startup_security(environment="local", ce_api_key="")
+	enforce_startup_security(environment="local", ce_api_key="")
 
 
 def test_startup_security_rejects_deployed_environment_without_ce_api_key():
 	with pytest.raises(RuntimeError):
-		_enforce_startup_security(environment="production", ce_api_key="")
+		enforce_startup_security(environment="production", ce_api_key="")
 
 
 def test_startup_security_allows_deployed_environment_with_ce_api_key():
-	_enforce_startup_security(environment="staging", ce_api_key="secret")
+	enforce_startup_security(environment="staging", ce_api_key="secret")
+
+
+def test_create_app_registers_routes_and_exception_handler():
+	from context_engine.bootstrap.app_factory import create_app
+
+	app=create_app()
+	paths={getattr(route, "path", "") for route in app.routes}
+
+	assert "/v1/context-engine" in paths
+	assert "/v1/context-engine/extract" in paths
+	assert Exception in app.exception_handlers
+
+
+def test_ce_error_code_registration_maps_ce_exceptions():
+	register_context_engine_error_codes()
+
+	exc=ConfigurationError("missing config", config_key="llm.api_key")
+
+	assert ErrorCodeRegistry.get_code(exc) == "CE-CFG-001"
+	assert ErrorCodeRegistry.get_http_status(exc) == 500
 
 
 def test_ce_cors_defaults_to_wildcard_only_in_local(monkeypatch):

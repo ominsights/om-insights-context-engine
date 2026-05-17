@@ -1,4 +1,4 @@
-# context_engine/memory/persistence_coordinator.py
+# context_engine/memory/persistence/persistence_coordinator.py
 """
 Persistence Coordinator for handling all post-turn data persistence.
 
@@ -27,7 +27,7 @@ from context_engine.memory.compression.compression_strategy import DefaultCompre
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
-from context_engine.scope_contract import trusted_document_filenames
+from context_engine.scope import trusted_document_filenames
 from shared_layer.logging import StructuredLogger, log_operation
 
 logger=StructuredLogger.get_logger("context-engine")

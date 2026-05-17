@@ -9,7 +9,7 @@ Runs in background after response is returned to user.
 import asyncio
 from typing import Any, Dict, List, Literal, Optional, Set
 
-from context_engine.core.interfaces import PersistenceCoordinatorProtocol, PostTurnHookProtocol, TurnSignalTrackerProtocol
+from context_engine.core.interfaces import KBUsageTrackerProtocol, PersistenceCoordinatorProtocol, PostTurnHookProtocol
 from context_engine.core.phases import PostLLMPhaseProtocol
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 from context_engine.models.request import Request
@@ -19,13 +19,7 @@ from context_engine.phases.post_llm.hooks import (
 	serialize_tool_results_for_hooks,
 	track_post_turn_hooks,
 )
-from context_engine.phases.post_llm.turn_signals import (
-	build_token_usage,
-	build_turn_signal_payload,
-	kb_entry_ids_from_context,
-	normalized_token_usage,
-	normalized_values,
-)
+from context_engine.phases.post_llm.kb_usage import kb_entry_ids_from_context
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")
@@ -35,15 +29,15 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 	"""Default implementation of post-LLM phase."""
 
 	def __init__(self, persistence_coordinator: PersistenceCoordinatorProtocol, timeout_seconds: int = 30,
-				 turn_signal_tracker: TurnSignalTrackerProtocol = None, max_inflight_tasks: int = 24,
-				 turn_signal_timeout_seconds: float = 5.0, dispatch_mode: str = "inprocess",
+				 kb_usage_tracker: KBUsageTrackerProtocol = None, max_inflight_tasks: int = 24,
+				 kb_usage_timeout_seconds: float = 5.0, dispatch_mode: str = "inprocess",
 				 post_turn_hooks: Optional[List[PostTurnHookProtocol]] = None,
 				 post_turn_hook_timeout_seconds: float = 5.0):
 		self.persistence_coordinator=persistence_coordinator
 		self.timeout_seconds=timeout_seconds
-		self.turn_signal_tracker=turn_signal_tracker
+		self.kb_usage_tracker=kb_usage_tracker
 		self.max_inflight_tasks=max(1, max_inflight_tasks)
-		self.turn_signal_timeout_seconds=turn_signal_timeout_seconds
+		self.kb_usage_timeout_seconds=kb_usage_timeout_seconds
 		self.dispatch_mode=(dispatch_mode or "inprocess").strip().lower()
 		self.post_turn_hooks=list(post_turn_hooks or [])
 		self.post_turn_hook_timeout_seconds=max(0.1, float(post_turn_hook_timeout_seconds or 5.0))
@@ -65,7 +59,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		tracker.start_stage("persistence_scheduled")
 
 		has_hooks=bool(self.post_turn_hooks)
-		if not request.session_id and not has_hooks:
+		has_kb_usage_work=self._has_kb_usage_work(request=request, pre_llm_result=pre_llm_result)
+		if not request.session_id and not has_hooks and not has_kb_usage_work:
 			logger.info(
 				"Skipping session-bound post-LLM persistence because request has no session_id",
 				event="persistence_skipped_no_session",
@@ -138,8 +133,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 		try:
 			persistence_result={}
 			final_status="skipped"
-			signals_tracked=False
-			signal_error=None
+			kb_usage_tracked=False
+			kb_usage_error=None
 			if request.session_id and mode!="hooks_only":
 				persistence_result=await asyncio.wait_for(
 					self.persistence_coordinator.persist_turn_async(business_id=request.business_id,
@@ -152,15 +147,11 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 																	mode=mode),
 					timeout=self.timeout_seconds)
 				final_status=self._compute_persistence_status(mode=mode, persistence_result=persistence_result)
-				signals_tracked, signal_error = await self._track_turn_signals(
-					request=request,
-					llm_result=llm_result,
-					pre_llm_result=pre_llm_result,
-					tracker=tracker,
-					persistence_result=persistence_result,
-					persistence_status=final_status,
-					mode=mode,
-				)
+
+			kb_usage_tracked, kb_usage_error = await self._track_kb_usage(
+				request=request,
+				pre_llm_result=pre_llm_result,
+			)
 
 			hook_summary=await self._track_post_turn_hooks(
 				request=request,
@@ -176,8 +167,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				mode=mode,
 				persistence_result=persistence_result,
 				status=final_status,
-				turn_signals_tracked=signals_tracked,
-				turn_signal_error=signal_error,
+				kb_usage_tracked=kb_usage_tracked,
+				kb_usage_error=kb_usage_error,
 				hook_summary=hook_summary,
 			)
 		
@@ -185,15 +176,10 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			logger.warning(f"Background persistence timed out for session {request.session_id}",
 						   extra={"business_id": request.business_id, "session_id": request.session_id,
 								  "timeout_seconds": self.timeout_seconds})
-			signals_tracked, signal_error = await self._track_turn_signals(
+			kb_usage_tracked, kb_usage_error = await self._track_kb_usage(
 				request=request,
-				llm_result=llm_result,
 				pre_llm_result=pre_llm_result,
-				tracker=tracker,
-				persistence_result={},
-				persistence_status="failed",
-				mode=mode,
-			) if request.session_id else (False, None)
+			)
 			hook_summary=await self._track_post_turn_hooks(
 				request=request,
 				tracker=tracker,
@@ -209,8 +195,8 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				error="background_timeout",
 				session_persisted=False,
 				mongo_written=False,
-				turn_signals_tracked=signals_tracked,
-				turn_signal_error=signal_error,
+				kb_usage_tracked=kb_usage_tracked,
+				kb_usage_error=kb_usage_error,
 				hook_summary=hook_summary,
 			)
 		except Exception as e:
@@ -218,15 +204,10 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			logger.error(f"Background persistence failed for session {request.session_id}: {str(e)}",
 						 extra={"business_id": request.business_id, "session_id": request.session_id,
 								"error_type": type(e).__name__}, exc_info=True)
-			signals_tracked, signal_error = await self._track_turn_signals(
+			kb_usage_tracked, kb_usage_error = await self._track_kb_usage(
 				request=request,
-				llm_result=llm_result,
 				pre_llm_result=pre_llm_result,
-				tracker=tracker,
-				persistence_result={},
-				persistence_status="failed",
-				mode=mode,
-			) if request.session_id else (False, None)
+			)
 			hook_summary=await self._track_post_turn_hooks(
 				request=request,
 				tracker=tracker,
@@ -242,21 +223,21 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 				error=f"{type(e).__name__}: {e}",
 				session_persisted=False,
 				mongo_written=False,
-				turn_signals_tracked=signals_tracked,
-				turn_signal_error=signal_error,
+				kb_usage_tracked=kb_usage_tracked,
+				kb_usage_error=kb_usage_error,
 				hook_summary=hook_summary,
 			)
 
 	def _emit_persistence_outcome(self, *, request: Request, mode: str, persistence_result: dict | None = None,
-								  turn_signals_tracked: bool = False, turn_signal_error: str | None = None,
+								  kb_usage_tracked: bool = False, kb_usage_error: str | None = None,
 								  status: str | None = None, error: str | None = None,
 								  session_persisted: bool | None = None,
 								  mongo_written: bool | None = None,
 								  hook_summary: Optional[Dict[str, Any]] = None) -> None:
 		result=persistence_result or {}
 		result_errors=list(result.get("errors", []))
-		if turn_signal_error:
-			result_errors.append("turn_signal_tracking_failed")
+		if kb_usage_error:
+			result_errors.append("kb_usage_tracking_failed")
 		final_status=status or self._compute_persistence_status(mode=mode, persistence_result=result)
 		logger.info(
 			"Persistence outcome recorded",
@@ -274,7 +255,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			summary_updated=result.get("summary_updated", False),
 			degraded_mode=result.get("degraded_mode", mode=="essential"),
 			mongo_written=result.get("summary_persisted", mongo_written),
-			turn_signals_tracked=turn_signals_tracked,
+			kb_usage_tracked=kb_usage_tracked,
 			post_turn_hooks_succeeded=(hook_summary or {}).get("succeeded"),
 			post_turn_hooks_failed=(hook_summary or {}).get("failed"),
 			error=error,
@@ -292,55 +273,39 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			return "partial"
 		return "success"
 
-	async def _track_turn_signals(self, *, request: Request, llm_result: LLMResult,
-								  pre_llm_result: PreLLMResult, tracker: Any,
-								  persistence_result: Optional[dict],
-								  persistence_status: str,
-								  mode: str) -> tuple[bool, Optional[str]]:
-		if not self.turn_signal_tracker:
+	async def _track_kb_usage(self, *, request: Request,
+							  pre_llm_result: PreLLMResult) -> tuple[bool, Optional[str]]:
+		if not self.kb_usage_tracker:
+			return False, None
+		if not request.business_id:
 			return False, None
 
-		payload=self._build_turn_signal_payload(
-			request=request,
-			llm_result=llm_result,
-			pre_llm_result=pre_llm_result,
-			tracker=tracker,
-			persistence_result=persistence_result or {},
-			persistence_status=persistence_status,
-			mode=mode,
-		)
-		if not payload:
+		kb_context=getattr(pre_llm_result.mcp_context, "kb_context", None)
+		entry_ids=kb_entry_ids_from_context(kb_context)
+		if not entry_ids:
 			return False, None
 
 		try:
 			await asyncio.wait_for(
-				self.turn_signal_tracker.track_turn_signals(
+				self.kb_usage_tracker.track_kb_usage(
 					business_id=request.business_id,
-					payload=payload,
+					entry_ids=entry_ids,
 				),
-				timeout=self.turn_signal_timeout_seconds,
+				timeout=self.kb_usage_timeout_seconds,
 			)
 			return True, None
 		except Exception as e:
 			logger.warning(
-				f"Background turn-signal tracking failed for session {request.session_id}: {e}",
+				f"Background KB usage tracking failed for session {request.session_id}: {e}",
 				extra={"business_id": request.business_id, "session_id": request.session_id},
 			)
 			return False, str(e)
 
-	def _build_turn_signal_payload(self, *, request: Request, llm_result: LLMResult,
-								   pre_llm_result: PreLLMResult, tracker: Any,
-								   persistence_result: dict, persistence_status: str,
-								   mode: str) -> Dict[str, Any]:
-		return build_turn_signal_payload(
-			request=request,
-			llm_result=llm_result,
-			pre_llm_result=pre_llm_result,
-			tracker=tracker,
-			persistence_result=persistence_result,
-			persistence_status=persistence_status,
-			mode=mode,
-		)
+	def _has_kb_usage_work(self, *, request: Request, pre_llm_result: PreLLMResult) -> bool:
+		if not self.kb_usage_tracker or not request.business_id:
+			return False
+		kb_context=getattr(pre_llm_result.mcp_context, "kb_context", None)
+		return bool(kb_entry_ids_from_context(kb_context))
 
 	def _build_post_turn_hook_payload(self, *, request: Request, llm_result: LLMResult,
 									  pre_llm_result: PreLLMResult, tracker: Any) -> Dict[str, Any]:
@@ -373,19 +338,6 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			persistence_status=persistence_status,
 			mode=mode,
 		)
-
-	@staticmethod
-	def _build_token_usage(*, combined_usage: Optional[Dict[str, int]],
-						   kb_stage_metadata: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
-		return build_token_usage(combined_usage=combined_usage, kb_stage_metadata=kb_stage_metadata)
-
-	@staticmethod
-	def _normalized_token_usage(token_usage: Optional[Dict[str, Any]]) -> Dict[str, int]:
-		return normalized_token_usage(token_usage)
-
-	@staticmethod
-	def _normalized_values(value: Any) -> List[str]:
-		return normalized_values(value)
 
 	@staticmethod
 	def _kb_entry_ids(kb_context: Any) -> List[str]:

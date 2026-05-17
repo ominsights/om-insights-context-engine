@@ -30,7 +30,7 @@ from context_engine.models.mcp_response import (
 	extract_tools_used,
 )
 from context_engine.models.request import Request
-from context_engine.scope_contract import has_trusted_document_scope
+from context_engine.scope import has_trusted_document_scope
 from context_engine.service.semantic_cache_handler import SemanticCacheHitMixin
 from context_engine.structured_extraction.response_builder import (
 	build_structured_passthrough_response,

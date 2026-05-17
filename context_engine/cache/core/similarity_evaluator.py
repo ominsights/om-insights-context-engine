@@ -1,4 +1,4 @@
-# context_engine/cache/similarity_evaluator.py
+# context_engine/cache/core/similarity_evaluator.py
 """
 Similarity Evaluator — Reusable semantic similarity primitive for cache layers.
 
@@ -24,8 +24,6 @@ Embedding model: Injected via LocalEmbeddingService (all-MiniLM-L6-v2, 384 dims)
 
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
-
-import numpy as np
 
 from context_engine.cache.core.embedding_service import LocalEmbeddingService
 from context_engine.core.interfaces import SimilarityEvaluatorProtocol
@@ -96,6 +94,12 @@ class SimilarityEvaluator(SimilarityEvaluatorProtocol):
 		if not embedding_a or not embedding_b:
 			return 0.0
 		if len(embedding_a) != len(embedding_b):
+			return 0.0
+
+		try:
+			import numpy as np
+		except ImportError:
+			logger.warning("Similarity comparison skipped: install the local-embeddings extra to enable semantic cache")
 			return 0.0
 
 		a = np.array(embedding_a, dtype=np.float32)
