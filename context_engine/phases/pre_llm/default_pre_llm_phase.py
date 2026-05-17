@@ -307,7 +307,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
         if isinstance(business_resources, Exception):
             logger.error(f"Failed to load business resources: {business_resources}",
                          extra={"business_id": request.business_id, "error": str(business_resources)})
-            from context_engine.models.context_loading import ParallelLoadResult
+            from context_engine.memory.context_loading.models import ParallelLoadResult
             business_resources=ParallelLoadResult(errors=[str(business_resources)])
 
         # Handle session memory failure

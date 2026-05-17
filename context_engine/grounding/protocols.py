@@ -9,7 +9,7 @@ Wired in: AnswerQualityContainer
 from typing import TYPE_CHECKING, Any, Dict, Optional, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-	from context_engine.models.grounding import GroundingEvaluationInput, GroundingGuardResult
+	from context_engine.grounding.models import GroundingEvaluationInput, GroundingGuardResult
 
 __all__ = [
 	"AnswerGroundingGuardProtocol",

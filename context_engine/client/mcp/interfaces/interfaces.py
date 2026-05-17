@@ -38,7 +38,7 @@ from typing import Protocol, List, Dict, Any, Mapping
 from langchain_core.messages import BaseMessage
 from langchain_core.tools import BaseTool
 
-from context_engine.models.business_context import BusinessContext
+from context_engine.client.mcp.models import BusinessContext
 
 
 class ToolLoader(Protocol):

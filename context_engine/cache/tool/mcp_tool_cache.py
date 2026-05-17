@@ -26,7 +26,7 @@ from typing import Optional, Dict, Any, List
 
 from redis.asyncio import Redis as AsyncRedis
 
-from context_engine.models.cache_models import ToolCacheEntry
+from context_engine.cache.tool.models import ToolCacheEntry
 from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
 from shared_layer.logging import StructuredLogger
 

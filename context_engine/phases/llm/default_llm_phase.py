@@ -14,7 +14,7 @@ from langchain_core.messages import BaseMessage
 from context_engine.phases.llm.protocols import ModelSelectorProtocol
 from context_engine.phases.protocols import LLMPhaseProtocol
 from context_engine.exceptions.service import LLMInvocationError
-from context_engine.models.model_selection import ModelSelectionResult
+from context_engine.phases.llm.models import ModelSelectionResult
 from context_engine.models.phase_results import LLMResult
 from shared_layer.logging import StructuredLogger
 

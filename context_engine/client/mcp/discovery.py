@@ -2,7 +2,7 @@
 
 import asyncio
 
-from context_engine.models.business_context import BusinessContext
+from context_engine.client.mcp.models import BusinessContext
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-client")

@@ -239,7 +239,7 @@ context_plan_refinement:
 # Context loading controls.
 context_loading:
   cross_session:
-    # Cross-session summaries are loaded only when ContextNeeds says the user
+    # Cross-session summaries are loaded only when the context plan says the user
     # explicitly referenced prior sessions/documents/work.
     enabled: true
     # Keep this intentionally small. Session memory already covers the current
