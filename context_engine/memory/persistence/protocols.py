@@ -7,6 +7,8 @@ Wired in: PostTurnContainer
 
 from typing import Any, Dict, Literal, Optional, Protocol, runtime_checkable
 
+__all__ = ["PersistenceCoordinatorProtocol"]
+
 
 @runtime_checkable
 class PersistenceCoordinatorProtocol(Protocol):

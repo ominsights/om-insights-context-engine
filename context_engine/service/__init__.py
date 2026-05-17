@@ -1,6 +1,3 @@
-"""
-Service layer for the Context Engine.
-"""
-from context_engine.service.context_engine_service import ContextEngineService
+"""Service layer for the Context Engine."""
 
-__all__=["ContextEngineService", ]
+__all__: list[str] = []

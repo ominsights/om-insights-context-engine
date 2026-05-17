@@ -21,11 +21,11 @@ from context_engine.di.containers import (
 from context_engine.di.core_infra_container import CoreInfraContainer, validate_core_configuration
 from context_engine.di.mcp_client_container import MCPClientContainer
 from context_engine.exceptions.configuration import ConfigurationError
-from context_engine.phases.kb_refinement import KBRefinementPhase
+from context_engine.phases.kb_refinement.default_kb_refinement_phase import KBRefinementPhase
 from context_engine.phases.kb_refinement.style_extractor import StyleExtractor
-from context_engine.phases.llm import DefaultLLMPhase
-from context_engine.phases.post_llm import DefaultPostLLMPhase
-from context_engine.phases.pre_llm import DefaultPreLLMPhase
+from context_engine.phases.llm.default_llm_phase import DefaultLLMPhase
+from context_engine.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
+from context_engine.phases.pre_llm.default_pre_llm_phase import DefaultPreLLMPhase
 from context_engine.service.context_engine_service import ContextEngineService
 from shared_layer.logging import StructuredLogger
 

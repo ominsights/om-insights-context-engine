@@ -7,6 +7,8 @@ Wired in: CoreInfraContainer
 
 from typing import Any, Optional, Protocol, runtime_checkable
 
+__all__ = ["SessionMemoryStoreProtocol"]
+
 
 @runtime_checkable
 class SessionMemoryStoreProtocol(Protocol):

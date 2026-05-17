@@ -7,6 +7,8 @@ Wired in: ContextEngineContainer
 
 from typing import Any, Optional, Protocol, runtime_checkable
 
+__all__ = ["ContextEngineRequestProcessorProtocol"]
+
 
 @runtime_checkable
 class ContextEngineRequestProcessorProtocol(Protocol):

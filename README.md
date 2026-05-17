@@ -544,7 +544,7 @@ The Context Engine is designed to be **pluggable** and **lean**:
 **Future Agent Integration**:
 ```python
 # In your agent repo, import and use Context Engine
-from context_engine import ContextEngineService
+from context_engine.service.context_engine_service import ContextEngineService
 from context_engine.memory.context_loading.protocols import ContextLoaderProtocol
 
 # Use default implementation

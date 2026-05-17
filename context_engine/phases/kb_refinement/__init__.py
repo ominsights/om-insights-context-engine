@@ -1,3 +1,3 @@
-from context_engine.phases.kb_refinement.default_kb_refinement_phase import KBRefinementPhase
+"""KB refinement phase package."""
 
-__all__=["KBRefinementPhase"]
+__all__: list[str] = []

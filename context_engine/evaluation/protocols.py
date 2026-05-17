@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 if TYPE_CHECKING:
 	from context_engine.models.grounding import EvalEvent
 
+__all__ = ["EvalEventStoreProtocol"]
+
 
 @runtime_checkable
 class EvalEventStoreProtocol(Protocol):

@@ -13,6 +13,13 @@ from langchain_core.messages import BaseMessage
 if TYPE_CHECKING:
 	from context_engine.models.phase_results import LLMResult, PreLLMResult
 
+__all__ = [
+	"KBRefinementPhaseProtocol",
+	"LLMPhaseProtocol",
+	"PostLLMPhaseProtocol",
+	"PreLLMPhaseProtocol",
+]
+
 
 @runtime_checkable
 class PreLLMPhaseProtocol(Protocol):
