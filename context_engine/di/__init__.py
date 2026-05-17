@@ -4,13 +4,18 @@ Dependency Injection containers for Context Engine.
 
 Architecture:
 - CoreInfraContainer: Base infrastructure (config, stores, LLM, telemetry)
-- ContextEngineContainer: Feature container extending CoreInfraContainer
+- context_engine.di.infra: Foundation factories, env overlays, guards, validation
+- ContextEngineContainer: Pipeline-story feature orchestrator
+- context_engine.di.containers: Responsibility-named feature sub-containers
 - MCPClientContainer: MCP client subcontainer
 - ContainerManager: Singleton lifecycle management
 
 To extend with new features:
-    class MyFeatureContainer(CoreInfraContainer):
-        my_service = providers.Singleton(MyService, llm=CoreInfraContainer.llm)
+    Add provider wiring to the smallest matching module under
+    context_engine.di.containers, then expose a parent alias only when an
+    existing public provider contract needs it.
+    Add provider-factory or deployment-foundation behavior under
+    context_engine.di.infra.
 """
 
 from context_engine.di.container_manager import ContainerManager

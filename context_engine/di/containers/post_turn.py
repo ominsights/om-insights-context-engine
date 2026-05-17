@@ -1,0 +1,40 @@
+"""Post-turn persistence providers for memory and summary maintenance."""
+
+from dependency_injector import containers, providers
+
+from context_engine.memory.persistence.persistence_coordinator import PersistenceCoordinator
+
+
+class PostTurnContainer(containers.DeclarativeContainer):
+    """Owns persistence collaborators that run after the user response returns."""
+
+    wiring_config = containers.WiringConfiguration()
+
+    config = providers.Configuration()
+    session_memory_store = providers.Dependency()
+    summary_store = providers.Dependency()
+    summarization_llm = providers.Dependency()
+
+    persistence_coordinator = providers.Singleton(
+        PersistenceCoordinator,
+        session_memory_store=session_memory_store,
+        summary_store=summary_store,
+        language_model=summarization_llm,
+        max_token_limit=config.memory.max_token_limit,
+        rollup_every_n_turns=config.memory.rollup_every_n_turns,
+        keep_last_messages=config.memory.keep_last_messages,
+        compression_enabled=config.memory.compression_enabled,
+        compression_threshold=config.memory.compression_threshold,
+        compression_target=config.memory.compression_target,
+        compression_keep_recent=config.memory.compression_keep_recent,
+        max_summary_tokens=config.memory.max_summary_tokens,
+        summary_update_every_n_turns=config.memory.summary_update_every_n_turns,
+        mongo_persist_every_n_turns=config.memory.mongo_persist_every_n_turns,
+        mongo_keep_messages=config.memory.mongo_keep_messages,
+        track_kb_in_summary=config.memory.track_kb_in_summary,
+        session_timeout_seconds=config.post_llm.persistence.session_timeout_seconds,
+        business_summary_timeout_seconds=config.post_llm.persistence.business_summary_timeout_seconds,
+        mongo_retry_attempts=config.post_llm.persistence.mongo_retry_attempts,
+        mongo_retry_backoff_seconds=config.post_llm.persistence.mongo_retry_backoff_seconds,
+        max_workers=config.post_llm.persistence.max_workers,
+    )
