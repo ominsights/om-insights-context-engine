@@ -41,7 +41,7 @@ async def inject_recent_messages(*, request: Request, session_store) -> None:
 
 
 def should_cache(result: InternalResponseBundle) -> bool:
-	"""Return whether a response is safe to write into the dedup guard."""
+	"""Return whether a response is safe to write into the response cache."""
 	if not result or not getattr(result, "public", None):
 		return False
 	public = result.public

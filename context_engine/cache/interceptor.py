@@ -29,11 +29,11 @@ from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.response.hit_response_builder import build_exact_cache_hit_bundle
 from context_engine.cache.response.strategy_metadata import merge_cache_strategy
 from context_engine.cache.response.write_back import cache_write_allowed, schedule_response_cache_write
-from context_engine.cache.side_effects.cache_hit_hooks import (
+from context_engine.cache.cache_hit_hooks import (
 	build_cache_hit_hook_payload,
 	run_cache_hit_hooks,
 )
-from context_engine.cache.side_effects.interceptor_helpers import inject_recent_messages, should_cache
+from context_engine.cache.interceptor_helpers import inject_recent_messages, should_cache
 from context_engine.cache.protocols import ResponseCacheProtocol
 from context_engine.models.mcp_response import (
 	CacheMetadata,
@@ -76,10 +76,10 @@ class CacheInterceptor:
 		if not self.enabled:
 			logger.info("Cache DISABLED — passthrough mode (zero overhead)")
 		else:
-			logger.info("Cache enabled (Layer 2: dedup + session semantic)")
+			logger.info("Cache enabled (Layer 2: exact + session semantic)")
 
 	async def process_request(self, request: Request, trace_id: str = None) -> InternalResponseBundle:
-		"""Process request with dedup guard check."""
+		"""Process request with response-cache interception."""
 		trace_id = trace_id or "unknown"
 		interceptor_warnings = []
 

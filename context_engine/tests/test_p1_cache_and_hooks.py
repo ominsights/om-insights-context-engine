@@ -9,7 +9,7 @@ from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.response.write_back import schedule_response_cache_write
-from context_engine.cache.side_effects.cache_hit_hooks import build_cache_hit_hook_payload, run_cache_hit_hooks
+from context_engine.cache.cache_hit_hooks import build_cache_hit_hook_payload, run_cache_hit_hooks
 from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.grounding import GroundingAction, GroundingGuardResult, GroundingMode

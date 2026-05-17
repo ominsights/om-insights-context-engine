@@ -5,7 +5,7 @@ import copy
 from typing import Any
 
 from context_engine.cache.response.strategy_metadata import grounding_guard_result_from_strategy
-from context_engine.cache.side_effects.citation_scorer import score_tool_results
+from context_engine.cache.response.citation_scorer import score_tool_results
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("cache-interceptor")
