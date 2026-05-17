@@ -12,7 +12,7 @@ from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from context_engine.client.mcp.prompt_safety import prompt_safe_tool_result_text
-from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
+from context_engine.memory.session_memory.langchain_history_adapter import LCMessageHistoryAdapter
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.phase_results import PreLLMResult

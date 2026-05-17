@@ -382,7 +382,7 @@ class DefaultPreLLMPhase(PreLLMPhaseProtocol):
         """Create fallback memory when session loading fails."""
         from langchain_classic.memory import ConversationSummaryBufferMemory
         from langchain_core.chat_history import InMemoryChatMessageHistory
-        from context_engine.memory.langchain_history_adapter import LCMessageHistoryAdapter
+        from context_engine.memory.session_memory.langchain_history_adapter import LCMessageHistoryAdapter
 
         if not request.session_id:
             return ConversationSummaryBufferMemory(

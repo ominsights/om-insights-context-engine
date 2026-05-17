@@ -29,6 +29,11 @@ DOMAIN_PROTOCOLS = {
 		"GroundingEvidenceExtractorProtocol",
 		"GroundingModeDeriverProtocol",
 	],
+	"context_engine.integrations.business_service.protocols": [
+		"KnowledgeBaseClientProtocol",
+		"KnowledgeBaseContextClientProtocol",
+		"KnowledgeBaseUsageTrackerProtocol",
+	],
 	"context_engine.memory.compression.protocols": [
 		"MemoryCompressionProtocol",
 	],
@@ -39,7 +44,7 @@ DOMAIN_PROTOCOLS = {
 	"context_engine.memory.persistence.protocols": [
 		"PersistenceCoordinatorProtocol",
 	],
-	"context_engine.memory.protocols": [
+	"context_engine.memory.session_memory.protocols": [
 		"SessionMemoryStoreProtocol",
 	],
 	"context_engine.observability.protocols": [
@@ -49,7 +54,6 @@ DOMAIN_PROTOCOLS = {
 		"ModelSelectorProtocol",
 	],
 	"context_engine.phases.post_llm.protocols": [
-		"KBUsageTrackerProtocol",
 		"PostTurnHookProtocol",
 	],
 	"context_engine.phases.protocols": [
@@ -80,6 +84,7 @@ def test_domain_protocol_modules_export_expected_contracts():
 
 def test_central_core_protocol_registry_is_removed():
 	assert importlib.util.find_spec("context_engine.core") is None
+	assert importlib.util.find_spec("context_engine.memory.protocols") is None
 
 
 def test_protocol_imports_do_not_pull_heavy_implementations():
@@ -105,3 +110,10 @@ def test_response_cache_implementation_declares_protocol_parent():
 	from context_engine.cache.response.tiered_cache import TieredResponseCache
 
 	assert ResponseCacheProtocol in TieredResponseCache.__mro__
+
+
+def test_business_service_kb_client_declares_protocol_parent():
+	from context_engine.integrations.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
+	from context_engine.integrations.business_service.protocols import KnowledgeBaseClientProtocol
+
+	assert KnowledgeBaseClientProtocol in BusinessServiceKnowledgeBaseClient.__mro__

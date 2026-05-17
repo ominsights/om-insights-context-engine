@@ -1,4 +1,4 @@
-"""Memory storage contracts shared across CE domains.
+"""Session-memory storage contracts.
 
 Used by: ContextEngineService, CacheInterceptor
 Implemented by: RedisSessionMemoryStore, InMemorySessionMemoryStore

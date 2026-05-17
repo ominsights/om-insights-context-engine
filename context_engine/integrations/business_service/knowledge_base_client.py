@@ -1,16 +1,14 @@
-# context_engine/memory/kb_context_loader.py
-"""
-Knowledge Base Context Loader.
+"""Business Service Knowledge Base integration.
 
-Loads resolved Knowledge Base entries from the Business Service for
-injection into the AI context. Entries are resolved based on the
-current request's scope (business, domain, project, document).
+Loads resolved Knowledge Base entries from Business Service for injection into
+CE context. Tracks post-turn KB usage back to Business Service, which owns KB
+product state.
 
-This loader is invoked as a parallel task alongside session memory
-and business summaries during the pre-LLM phase.
+This adapter is invoked by pre-LLM context loading and post-turn usage tracking,
+but it remains outside ``memory/`` because it owns cross-service HTTP mechanics.
 
 Design Decisions:
-  - Calls Business Service's /resolve HTTP endpoint for clean service boundaries
+  - Keeps all CE -> Business Service KB HTTP calls behind one narrow adapter
   - Falls back gracefully on timeout or error (KB context is enhancing, not critical)
   - Results are thin dicts (entry_id, entry_type, title, content, token_count, priority, scope)
   - Token budget enforcement happens at the Business Service level
@@ -21,28 +19,28 @@ from typing import Optional, List, Dict, Any
 
 import httpx
 
-from context_engine.phases.post_llm.protocols import KBUsageTrackerProtocol
+from context_engine.integrations.business_service.protocols import KnowledgeBaseClientProtocol
+from context_engine.integrations.business_service.transport import BusinessServiceTransport
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.kb-loader")
 
 # Default Business Service base URL (overridden via config)
 _DEFAULT_BUSINESS_SERVICE_URL="http://localhost:8005"
-_AUTO_APPLY_AMBIENT_ENTRY_TYPES=["policy", "style_guide", "terminology", "template_schema"]
-_INTERNAL_SERVICE_KEY_HEADER="X-Internal-Service-Key"
+_AUTO_APPLY_AMBIENT_ENTRY_TYPES=("policy", "style_guide", "terminology", "template_schema")
 
 
-class KBContextLoader(KBUsageTrackerProtocol):
+class BusinessServiceKnowledgeBaseClient(KnowledgeBaseClientProtocol):
 	"""
-	Loads resolved Knowledge Base entries for the current request context.
+	Loads resolved Knowledge Base entries from the Business Service KB owner.
 
 	Called in parallel with session memory and business resources during
 	the pre-LLM phase. Fetches from Business Service's /resolve endpoint.
 
 	Architecture:
 		ParallelContextLoader
-		  ├── _load_business_summaries()  ← existing
-		  └── _load_kb_entries()          ← this loader
+		  ├── _load_business_summaries()
+		  └── KnowledgeBaseContextClientProtocol  ← this adapter
 	"""
 	
 	def __init__(self, business_service_url: str = _DEFAULT_BUSINESS_SERVICE_URL,
@@ -61,8 +59,11 @@ class KBContextLoader(KBUsageTrackerProtocol):
 			auto_apply_max_entries: Max auto-apply ambient entries to load
 			kb_usage_timeout: Separate timeout for post-turn KB usage writes
 		"""
-		self.business_service_url=business_service_url.rstrip("/")
-		self.internal_service_api_key=(internal_service_api_key or "").strip()
+		self.transport=BusinessServiceTransport(
+			base_url=business_service_url or _DEFAULT_BUSINESS_SERVICE_URL,
+			internal_service_api_key=internal_service_api_key,
+			default_timeout=timeout,
+		)
 		self.timeout=timeout
 		self.kb_usage_timeout=float(kb_usage_timeout or timeout)
 		self.default_token_budget=default_token_budget
@@ -98,8 +99,7 @@ class KBContextLoader(KBUsageTrackerProtocol):
 			List of resolved KB entry dicts with content loaded, within token budget.
 			Returns empty list on error (graceful degradation).
 		"""
-		resolve_url=(f"{self.business_service_url}/v1/business/{business_id}"
-					 f"/knowledge-base/resolve")
+		resolve_path=f"/v1/business/{business_id}/knowledge-base/resolve"
 		
 		payload={"domain": domain, "subdomain": subdomain, "project_id": project_id, "document_id": document_id,
 				 "active_tools": active_tools or [], "token_budget": token_budget or self.default_token_budget,
@@ -111,35 +111,29 @@ class KBContextLoader(KBUsageTrackerProtocol):
 		max_retries=3
 		retry_delay=0.5
 
-		# Propagate trace_id for cross-service log correlation
-		from shared_layer.logging import LogContext as _LogCtx
-		trace_id = _LogCtx.get_dict().get("trace_id")
-		outbound_headers = self._outbound_headers(trace_id=trace_id)
-
 		for attempt in range(max_retries):
 			try:
 				# Add overall timeout extending per attempt to handle severe cold starts
 				attempt_timeout=self.timeout * (attempt + 1)
-				async with httpx.AsyncClient(timeout=attempt_timeout) as client:
-					response=await client.post(resolve_url, json=payload, headers=outbound_headers)
-					
-					if response.status_code!=200:
-						logger.warning("KB resolve returned non-200", status_code=response.status_code,
-									   business_id=business_id, attempt=attempt, )
-						return []
-					
-					data=response.json()
-					entries=data.get("data", {}).get("entries", [])
-					entries=self._filter_resolved_entries(entries=entries, entry_ids=entry_ids or [],
-														  auto_apply_only=auto_apply_only,
-														  entry_types=entry_types or [])
-					
-					if entries:
-						logger.info(f"Loaded {len(entries)} KB entries "
-									f"({data.get('data', {}).get('total_tokens', 0)} tokens)", business_id=business_id,
-									domain=domain, entry_count=len(entries), )
-					
-					return entries
+				response=await self.transport.post_json(resolve_path, payload=payload, timeout=attempt_timeout)
+
+				if response.status_code!=200:
+					logger.warning("KB resolve returned non-200", status_code=response.status_code,
+								   business_id=business_id, attempt=attempt, )
+					return []
+
+				data=response.json()
+				entries=data.get("data", {}).get("entries", [])
+				entries=self._filter_resolved_entries(entries=entries, entry_ids=entry_ids or [],
+													  auto_apply_only=auto_apply_only,
+													  entry_types=entry_types or [])
+
+				if entries:
+					logger.info(f"Loaded {len(entries)} KB entries "
+								f"({data.get('data', {}).get('total_tokens', 0)} tokens)", business_id=business_id,
+								domain=domain, entry_count=len(entries), )
+
+				return entries
 			
 			except (httpx.TimeoutException, httpx.ConnectError) as e:
 				if attempt < max_retries - 1:
@@ -178,7 +172,7 @@ class KBContextLoader(KBUsageTrackerProtocol):
 										  active_tools=active_tools,
 										  token_budget=token_budget or self.auto_apply_token_budget,
 										  entry_ids=[], auto_apply_only=True,
-										  entry_types=_AUTO_APPLY_AMBIENT_ENTRY_TYPES,
+										  entry_types=list(_AUTO_APPLY_AMBIENT_ENTRY_TYPES),
 										  max_entries=max_entries or self.auto_apply_max_entries, )
 
 	@staticmethod
@@ -212,23 +206,20 @@ class KBContextLoader(KBUsageTrackerProtocol):
 		if not clean_entry_ids:
 			return
 
-		track_url=f"{self.business_service_url}/v1/business/{business_id}/knowledge-base/track-usage"
+		track_path=f"/v1/business/{business_id}/knowledge-base/track-usage"
 
 		try:
-			from shared_layer.logging import LogContext as _LogCtx
-			trace_id = _LogCtx.get_dict().get("trace_id")
-			async with httpx.AsyncClient(timeout=self.kb_usage_timeout) as client:
-				response=await client.post(
-					track_url,
-					json={"entry_ids": clean_entry_ids},
-					headers=self._outbound_headers(trace_id=trace_id),
+			response=await self.transport.post_json(
+				track_path,
+				payload={"entry_ids": clean_entry_ids},
+				timeout=self.kb_usage_timeout,
+			)
+			if response.status_code!=200:
+				logger.warning(
+					f"KB usage tracking failed with status {response.status_code}",
+					business_id=business_id,
+					kb_entry_count=len(clean_entry_ids),
 				)
-				if response.status_code!=200:
-					logger.warning(
-						f"KB usage tracking failed with status {response.status_code}",
-						business_id=business_id,
-						kb_entry_count=len(clean_entry_ids),
-					)
 		except Exception as e:
 			logger.warning(
 				f"KB usage tracking failed ({type(e).__name__}): {e!r}",
@@ -248,13 +239,3 @@ class KBContextLoader(KBUsageTrackerProtocol):
 				seen.add(text)
 				clean.append(text)
 		return clean[:50]
-
-	def _outbound_headers(self, *, trace_id: Optional[str] = None) -> Dict[str, str]:
-		"""Build outbound headers for CE -> Business Service internal KB calls."""
-		headers: Dict[str, str]={}
-		if trace_id:
-			from shared_layer.logging import TRACE_ID_HEADER
-			headers[TRACE_ID_HEADER]=trace_id
-		if self.internal_service_api_key:
-			headers[_INTERNAL_SERVICE_KEY_HEADER]=self.internal_service_api_key
-		return headers

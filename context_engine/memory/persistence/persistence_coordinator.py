@@ -24,7 +24,6 @@ from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, System
 from context_engine.memory.compression.protocols import MemoryCompressionProtocol
 from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.memory.compression.compression_strategy import DefaultCompressionStrategy
 from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
@@ -85,7 +84,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			compression_target: Target compression ratio (default: 0.6 = 40% reduction)
 			compression_keep_recent: Number of recent messages to keep in full during compression (default: 3)
 			max_summary_tokens: Hard cap on rolling summary token count (default: 1600)
-			compression_strategy: Optional injectable compression strategy (uses default if None)
+			compression_strategy: Optional injectable compression strategy. DI owns construction.
 		"""
 		self.session_memory_store=session_memory_store
 		self.summary_store=summary_store
@@ -106,20 +105,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		self.mongo_retry_backoff_seconds=max(0.0, mongo_retry_backoff_seconds)
 		self._executor=ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ce-persist")
 
-		# Use injected compression strategy or create default
-		if compression_strategy:
-			self.compression_strategy=compression_strategy
-		elif compression_enabled:
-			self.compression_strategy=DefaultCompressionStrategy(language_model=language_model,
-																 max_token_limit=max_token_limit,
-																 compression_threshold=compression_threshold,
-																 compression_target=compression_target,
-																 compression_keep_recent=compression_keep_recent,
-																 rollup_every_n_turns=rollup_every_n_turns,
-																 keep_last_messages=keep_last_messages,
-																 max_summary_tokens=max_summary_tokens, )
-		else:
-			self.compression_strategy=None
+		self.compression_strategy=compression_strategy if compression_enabled else None
 
 	@log_operation(component="PersistenceCoordinator")
 	async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,

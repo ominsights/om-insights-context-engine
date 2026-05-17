@@ -445,10 +445,6 @@ om-insights-context-engine/
 │   ├── scope/                          # Trusted evidence-scope policy
 │   │   └── evidence_scope.py
 │   │
-│   ├── core/                           # Interfaces and phase contracts
-│   │   ├── interfaces.py
-│   │   └── phases.py
-│   │
 │   ├── api/                            # API layer (router-based)
 │   │   ├── routes.py                   # Router inclusion
 │   │   └── routers/
@@ -463,14 +459,24 @@ om-insights-context-engine/
 │   ├── memory/
 │   │   ├── session_memory/             # Redis session storage
 │   │   │   ├── redis_session_memory_store.py
-│   │   │   └── inmemory_session_memory_store.py
+│   │   │   ├── inmemory_session_memory_store.py
+│   │   │   ├── langchain_history_adapter.py
+│   │   │   └── protocols.py
 │   │   ├── business_memory/            # MongoDB business storage
 │   │   │   └── business_memory_store.py
 │   │   ├── context_loading/            # PRE-LLM context loading
-│   │   ├── compression/                # Compression and token-aware LLM helpers
-│   │   ├── persistence/                # POST-LLM persistence
-│   │   ├── kb_context_loader.py        # Business Service KB client
-│   │   └── langchain_history_adapter.py
+│   │   ├── compression/                # Compression strategies
+│   │   └── persistence/                # POST-LLM persistence
+│   │
+│   ├── integrations/
+│   │   └── business_service/           # Narrow CE -> BS adapters
+│   │       ├── transport.py
+│   │       ├── protocols.py
+│   │       └── knowledge_base_client.py
+│   │
+│   ├── llm/                            # LLM provider wrappers used by DI
+│   │   ├── local_deterministic.py
+│   │   └── token_aware_openai.py
 │   │
 │   ├── fusion/
 │   │   ├── prompt_builder.py           # PRE-LLM: Build final prompt

@@ -12,7 +12,7 @@ from context_engine.di.infra.deployment_guards import _validate_context_engine_m
 from context_engine.di.infra.llm_factory import _create_llm_from_config
 from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.exceptions.error_codes import register_context_engine_error_codes
-from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
+from context_engine.llm.local_deterministic import LocalDeterministicChatModel
 from context_engine.security.startup_guards import enforce_startup_security
 from shared_layer.exceptions import ErrorCodeRegistry
 

@@ -6,7 +6,7 @@ from context_engine.fusion.active_focus_resolver import ActiveFocusResolver
 from context_engine.fusion.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.fusion.context_plan_refiner import ContextPlanRefiner
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.memory.kb_context_loader import KBContextLoader
+from context_engine.integrations.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_needs import ContextNeeds
 from context_engine.models.context_strategy import ActiveFocus
@@ -483,7 +483,7 @@ class _FakeKBLoader:
 
 def test_parallel_loader_skips_cross_session_when_not_needed():
 	store=_FakeSummaryStore()
-	loader=ParallelContextLoader(summary_store=store, kb_loader=None)
+	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=None)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("What does this clause mean?"),
@@ -500,7 +500,7 @@ def test_parallel_loader_loads_bounded_cross_session_context_when_needed():
 	store=_FakeSummaryStore(summaries=[
 		{"session_id": "session-old", "session_summary": "Prior review found a 500K liability cap.", "turn_count": 6},
 	])
-	loader=ParallelContextLoader(summary_store=store, kb_loader=None, max_cross_session_summaries=2)
+	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=None, max_cross_session_summaries=2)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Is this similar to the previous contract?"),
@@ -520,8 +520,8 @@ def test_parallel_loader_loads_bounded_cross_session_context_when_needed():
 
 def test_parallel_loader_loads_explicit_kb_entries_from_ui_selection():
 	store=_FakeSummaryStore()
-	kb_loader=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader)
+	knowledge_base_client=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1", "kb-2"]}),
@@ -529,14 +529,14 @@ def test_parallel_loader_loads_explicit_kb_entries_from_ui_selection():
 	))
 
 	assert result.kb_entries == [{"entry_id": "kb-explicit", "entry_type": "template_schema"}]
-	assert kb_loader.explicit_calls[0]["entry_ids"] == ["kb-1", "kb-2"]
-	assert kb_loader.auto_apply_calls == []
+	assert knowledge_base_client.explicit_calls[0]["entry_ids"] == ["kb-1", "kb-2"]
+	assert knowledge_base_client.auto_apply_calls == []
 
 
 def test_parallel_loader_auto_loads_only_ambient_kb_when_detector_signals():
 	store=_FakeSummaryStore()
-	kb_loader=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader)
+	knowledge_base_client=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Please use same format only for this summary."),
@@ -544,14 +544,14 @@ def test_parallel_loader_auto_loads_only_ambient_kb_when_detector_signals():
 	))
 
 	assert result.kb_entries == [{"entry_id": "kb-auto", "entry_type": "policy", "auto_apply": True}]
-	assert kb_loader.explicit_calls == []
-	assert kb_loader.auto_apply_calls[0]["business_id"] == "biz-123"
+	assert knowledge_base_client.explicit_calls == []
+	assert knowledge_base_client.auto_apply_calls[0]["business_id"] == "biz-123"
 
 
 def test_parallel_loader_skips_kb_without_selection_or_detector_signal():
 	store=_FakeSummaryStore()
-	kb_loader=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader)
+	knowledge_base_client=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("What does this section mean?"),
@@ -559,14 +559,14 @@ def test_parallel_loader_skips_kb_without_selection_or_detector_signal():
 	))
 
 	assert result.kb_entries == []
-	assert kb_loader.explicit_calls == []
-	assert kb_loader.auto_apply_calls == []
+	assert knowledge_base_client.explicit_calls == []
+	assert knowledge_base_client.auto_apply_calls == []
 
 
 def test_parallel_loader_respects_kb_master_switch():
 	store=_FakeSummaryStore()
-	kb_loader=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, kb_loader=kb_loader, kb_enabled=False)
+	knowledge_base_client=_FakeKBLoader()
+	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client, kb_enabled=False)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1"]}),
@@ -574,17 +574,17 @@ def test_parallel_loader_respects_kb_master_switch():
 	))
 
 	assert result.kb_entries == []
-	assert kb_loader.explicit_calls == []
-	assert kb_loader.auto_apply_calls == []
+	assert knowledge_base_client.explicit_calls == []
+	assert knowledge_base_client.auto_apply_calls == []
 
 
-def test_kb_loader_defensively_filters_unselected_entries():
+def test_knowledge_base_client_defensively_filters_unselected_entries():
 	entries=[
 		{"entry_id": "kb-1", "entry_type": "template_schema"},
 		{"entry_id": "kb-2", "entry_type": "policy"},
 	]
 
-	filtered=KBContextLoader._filter_resolved_entries(
+	filtered=BusinessServiceKnowledgeBaseClient._filter_resolved_entries(
 		entries=entries,
 		entry_ids=["kb-2"],
 		auto_apply_only=False,
@@ -594,14 +594,14 @@ def test_kb_loader_defensively_filters_unselected_entries():
 	assert filtered == [{"entry_id": "kb-2", "entry_type": "policy"}]
 
 
-def test_kb_loader_defensively_filters_auto_apply_ambient_entries():
+def test_knowledge_base_client_defensively_filters_auto_apply_ambient_entries():
 	entries=[
 		{"entry_id": "kb-policy", "entry_type": "policy", "auto_apply": True},
 		{"entry_id": "kb-template", "entry_type": "template_schema", "auto_apply": True},
 		{"entry_id": "kb-style-manual", "entry_type": "style_guide", "auto_apply": False},
 	]
 
-	filtered=KBContextLoader._filter_resolved_entries(
+	filtered=BusinessServiceKnowledgeBaseClient._filter_resolved_entries(
 		entries=entries,
 		entry_ids=[],
 		auto_apply_only=True,

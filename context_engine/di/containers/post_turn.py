@@ -2,7 +2,35 @@
 
 from dependency_injector import containers, providers
 
+from context_engine.memory.compression.compression_strategy import DefaultCompressionStrategy
 from context_engine.memory.persistence.persistence_coordinator import PersistenceCoordinator
+
+
+def _build_compression_strategy(
+    *,
+    enabled: bool,
+    language_model,
+    max_token_limit: int,
+    compression_threshold: float,
+    compression_target: float,
+    compression_keep_recent: int,
+    rollup_every_n_turns: int,
+    keep_last_messages: int,
+    max_summary_tokens: int,
+):
+    """Build the optional compression strategy only when memory compression is enabled."""
+    if not enabled:
+        return None
+    return DefaultCompressionStrategy(
+        language_model=language_model,
+        max_token_limit=max_token_limit,
+        compression_threshold=compression_threshold,
+        compression_target=compression_target,
+        compression_keep_recent=compression_keep_recent,
+        rollup_every_n_turns=rollup_every_n_turns,
+        keep_last_messages=keep_last_messages,
+        max_summary_tokens=max_summary_tokens,
+    )
 
 
 class PostTurnContainer(containers.DeclarativeContainer):
@@ -14,6 +42,19 @@ class PostTurnContainer(containers.DeclarativeContainer):
     session_memory_store = providers.Dependency()
     summary_store = providers.Dependency()
     summarization_llm = providers.Dependency()
+
+    compression_strategy = providers.Singleton(
+        _build_compression_strategy,
+        enabled=config.memory.compression_enabled,
+        language_model=summarization_llm,
+        max_token_limit=config.memory.max_token_limit,
+        compression_threshold=config.memory.compression_threshold,
+        compression_target=config.memory.compression_target,
+        compression_keep_recent=config.memory.compression_keep_recent,
+        rollup_every_n_turns=config.memory.rollup_every_n_turns,
+        keep_last_messages=config.memory.keep_last_messages,
+        max_summary_tokens=config.memory.max_summary_tokens,
+    )
 
     persistence_coordinator = providers.Singleton(
         PersistenceCoordinator,
@@ -28,6 +69,7 @@ class PostTurnContainer(containers.DeclarativeContainer):
         compression_target=config.memory.compression_target,
         compression_keep_recent=config.memory.compression_keep_recent,
         max_summary_tokens=config.memory.max_summary_tokens,
+        compression_strategy=compression_strategy,
         summary_update_every_n_turns=config.memory.summary_update_every_n_turns,
         mongo_persist_every_n_turns=config.memory.mongo_persist_every_n_turns,
         mongo_keep_messages=config.memory.mongo_keep_messages,

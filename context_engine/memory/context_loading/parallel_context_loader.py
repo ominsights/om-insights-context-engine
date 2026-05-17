@@ -2,15 +2,15 @@
 """
 Parallel context loader for concurrent data fetching.
 
-Loads business summaries (and future context sources) in parallel
+Loads cross-session summaries and adapter-provided context in parallel
 with configurable timeouts for graceful degradation.
 """
 import asyncio
 from typing import Optional, Dict, Any
 
+from context_engine.integrations.business_service.protocols import KnowledgeBaseContextClientProtocol
 from context_engine.memory.context_loading.protocols import ParallelLoaderProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.memory.kb_context_loader import KBContextLoader
 from context_engine.models.context_loading import ParallelLoadResult
 from shared_layer.logging import StructuredLogger
 
@@ -23,14 +23,15 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 
 	Currently loads:
 	- Cross-session business summaries when explicitly needed
-	- User-selected Knowledge Base entries
+	- User-selected Knowledge Base entries through the Business Service adapter
 	- Auto-apply ambient KB entries when ContextNeeds says KB may help
 
 	The parallel execution framework supports adding more sources
-	(e.g., business profile, knowledge base) by adding tasks to load_all().
+	by adding protocol-backed adapters to load_all().
 	"""
 
-	def __init__(self, summary_store: BusinessSummaryStore, kb_loader: Optional[KBContextLoader] = None,
+	def __init__(self, summary_store: BusinessSummaryStore,
+					 knowledge_base_client: Optional[KnowledgeBaseContextClientProtocol] = None,
 					 timeout: float = 2.0, cross_session_enabled: bool = True,
 					 max_cross_session_summaries: int = 3, kb_enabled: bool = True):
 		"""
@@ -38,14 +39,14 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 
 		Args:
 			summary_store: Store for business summaries
-			kb_loader: Loader for Knowledge Base entries
+			knowledge_base_client: Adapter for Business Service-owned Knowledge Base entries
 			timeout: Timeout in seconds for each load operation (default: 2.0)
 			cross_session_enabled: Master switch for cross-session context loading
 			max_cross_session_summaries: Maximum session summaries loaded when needed
 			kb_enabled: Master switch for KB context loading
 		"""
 		self.summary_store=summary_store
-		self.kb_loader=kb_loader
+		self.knowledge_base_client=knowledge_base_client
 		self.timeout=timeout
 		self.cross_session_enabled=cross_session_enabled
 		self.max_cross_session_summaries=max(1, min(int(max_cross_session_summaries or 3), 10))
@@ -86,7 +87,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 						 business_id=business_id, session_id=session_id,
 						 context_needs=context_needs.model_dump() if hasattr(context_needs, "model_dump") else None)
 
-		if self.kb_loader and self.kb_enabled:
+		if self.knowledge_base_client and self.kb_enabled:
 			filters=getattr(request, "filters", {}) or {}
 			metadata=getattr(request, "metadata", {}) or {}
 			kb_entry_ids=self._normalize_entry_ids(metadata.get("kb_entry_ids"))
@@ -94,17 +95,19 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			if kb_entry_ids:
 				# User-selected KB wins. The user deliberately chose exact entries,
 				# so selective artifacts like templates/checklists are allowed here.
-				tasks["kb_entries"]=self.kb_loader.load_kb_entries(business_id=business_id,
-																   domain=getattr(request, "domain", None),
-																   subdomain=filters.get("subdomain"),
-																   project_id=filters.get("project_id"),
-																   document_id=filters.get("document_id"),
-																   active_tools=getattr(request, "active_tools", []),
-																   entry_ids=kb_entry_ids, )
+				tasks["kb_entries"]=self.knowledge_base_client.load_kb_entries(
+					business_id=business_id,
+					domain=getattr(request, "domain", None),
+					subdomain=filters.get("subdomain"),
+					project_id=filters.get("project_id"),
+					document_id=filters.get("document_id"),
+					active_tools=getattr(request, "active_tools", []),
+					entry_ids=kb_entry_ids,
+				)
 			elif getattr(context_needs, "candidate_kb_needed", False):
 				# Detector-triggered KB is intentionally conservative: only ambient,
 				# user-configured auto-apply policies/style/terminology are loaded.
-				tasks["kb_entries"]=self.kb_loader.load_auto_apply_ambient_entries(
+				tasks["kb_entries"]=self.knowledge_base_client.load_auto_apply_ambient_entries(
 					business_id=business_id, domain=getattr(request, "domain", None),
 					subdomain=filters.get("subdomain"), project_id=filters.get("project_id"),
 					document_id=filters.get("document_id"), active_tools=getattr(request, "active_tools", []), )
