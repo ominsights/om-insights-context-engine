@@ -3,13 +3,13 @@ from typing import List, Optional
 from langchain_core.chat_history import BaseChatMessageHistory
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
-from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
+from context_engine.memory.session_memory.base_store import BaseSessionMemoryStore
 from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
 
 
 class LCMessageHistoryAdapter(BaseChatMessageHistory):
 	"""
-	Adapter that bridges LangChain's chat history interface with our SessionMemoryStore.
+	Adapter that bridges LangChain's chat history interface with our session-memory store.
 	
 	This adapter supports context pre-loading to avoid redundant store.load_context() calls.
 	When initial_context is provided, it's cached and reused, significantly reducing
@@ -20,7 +20,7 @@ class LCMessageHistoryAdapter(BaseChatMessageHistory):
 	- With pre-loading: 1 load_context() call per request
 	"""
 	
-	def __init__(self, store: SessionMemoryStore, *, business_id: str, session_id: str, user_id: Optional[str] = None,
+	def __init__(self, store: BaseSessionMemoryStore, *, business_id: str, session_id: str, user_id: Optional[str] = None,
 				 initial_context: Optional[SessionContext] = None) -> None:
 		"""
 		Initialize the LangChain message history adapter.

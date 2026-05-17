@@ -85,6 +85,7 @@ def test_domain_protocol_modules_export_expected_contracts():
 def test_central_core_protocol_registry_is_removed():
 	assert importlib.util.find_spec("context_engine.core") is None
 	assert importlib.util.find_spec("context_engine.memory.protocols") is None
+	assert importlib.util.find_spec("context_engine.memory.session_memory.session_memory_store") is None
 
 
 def test_protocol_imports_do_not_pull_heavy_implementations():
@@ -120,11 +121,11 @@ def test_business_service_kb_client_declares_protocol_parent():
 
 
 def test_session_memory_stores_declare_protocol_parent():
+	from context_engine.memory.session_memory.base_store import BaseSessionMemoryStore
 	from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
 	from context_engine.memory.session_memory.protocols import SessionMemoryStoreProtocol
 	from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
-	from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
 
-	assert SessionMemoryStoreProtocol in SessionMemoryStore.__mro__
+	assert SessionMemoryStoreProtocol in BaseSessionMemoryStore.__mro__
 	assert SessionMemoryStoreProtocol in InMemorySessionMemoryStore.__mro__
 	assert SessionMemoryStoreProtocol in RedisSessionMemoryStore.__mro__

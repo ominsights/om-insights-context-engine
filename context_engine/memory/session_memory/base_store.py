@@ -1,4 +1,8 @@
-# context_engine/memory/session_memory/session_memory_store.py
+"""Internal base class for concrete session-memory stores.
+
+Use :mod:`context_engine.memory.session_memory.protocols` for narrow external
+DI contracts. Use this base only when implementing a real session-memory store.
+"""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -9,10 +13,12 @@ from langchain_core.messages import ChatMessage
 from context_engine.models.session import SessionContext
 from context_engine.memory.session_memory.protocols import SessionMemoryStoreProtocol
 
+__all__ = ["BaseSessionMemoryStore"]
 
-class SessionMemoryStore(SessionMemoryStoreProtocol, ABC):
+
+class BaseSessionMemoryStore(SessionMemoryStoreProtocol, ABC):
 	"""
-	Abstract store for short-term chat memory.
+	Base class for concrete short-term session-memory stores.
 	
 	Scoped by (business_id, user_id, session_id) to ensure:
 	- Multi-tenant isolation (business_id)
