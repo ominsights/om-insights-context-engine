@@ -91,7 +91,7 @@ def test_central_core_protocol_registry_is_removed():
 def test_protocol_imports_do_not_pull_heavy_implementations():
 	heavy_modules = {
 		"context_engine.cache.interceptor",
-		"context_engine.fusion.prompt_builder",
+		"context_engine.fusion.prompt.prompt_builder",
 		"context_engine.memory.persistence.persistence_coordinator",
 		"context_engine.phases.post_llm.default_post_llm_phase",
 		"context_engine.service.context_engine_service",

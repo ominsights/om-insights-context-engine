@@ -24,7 +24,7 @@ from typing import Dict, Any, Optional
 
 import yaml
 
-from context_engine.fusion.kb_resolution_mapper import build_ambient_prompt_block, map_raw_kb_to_resolved_context
+from context_engine.fusion.assembly.kb_resolution_mapper import build_ambient_prompt_block, map_raw_kb_to_resolved_context
 from shared_layer.logging import StructuredLogger
 from shared_layer.model.kb_contracts import ResolvedKBContext
 

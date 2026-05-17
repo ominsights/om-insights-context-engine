@@ -1,9 +1,7 @@
-"""Fusion and prompt-assembly contracts.
+"""Fusion contracts for planning, context assembly, prompting, and optimization.
 
 Used by: DefaultPreLLMPhase, PromptBuilder
-Implemented by: DeterministicContextNeedsDetector, ActiveFocusResolver,
-ContextPlanRefiner, DefaultMCPContextAssembler, DefaultMessageBuilder,
-PromptBuilder
+Implemented by: fusion/planning, fusion/assembly, fusion/prompt, and fusion/optimization modules
 Wired in: FusionContainer
 """
 
