@@ -1,4 +1,4 @@
-# context_engine/fusion/prompt_composer.py
+# context_engine/fusion/prompt/prompt_composer.py
 """
 Prompt Composer — Layered Prompt Assembly from YAML Templates.
 
@@ -30,7 +30,7 @@ from shared_layer.model.kb_contracts import ResolvedKBContext
 
 logger=StructuredLogger.get_logger("context-engine.prompt-composer")
 
-_DEFAULT_YAML=Path(__file__).parent.parent / "config" / "prompt_templates.yaml"
+_DEFAULT_YAML=Path(__file__).parents[2] / "config" / "prompt_templates.yaml"
 
 
 class PromptComposer:
