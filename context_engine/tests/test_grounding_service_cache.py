@@ -4,7 +4,7 @@ import pytest
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from context_engine.cache.response.strategy_metadata import cache_context_strategy
-from context_engine.cache.side_effects.cache_hit_hooks import build_cache_hit_hook_payload
+from context_engine.cache.cache_hit_hooks import build_cache_hit_hook_payload
 from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
