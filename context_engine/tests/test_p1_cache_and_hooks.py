@@ -12,7 +12,7 @@ from context_engine.cache.response.write_back import schedule_response_cache_wri
 from context_engine.cache.cache_hit_hooks import build_cache_hit_hook_payload, run_cache_hit_hooks
 from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.models.grounding import GroundingAction, GroundingGuardResult, GroundingMode
+from context_engine.grounding.models import GroundingAction, GroundingGuardResult, GroundingMode
 from context_engine.models.mcp_response import CEResponseData, InternalResponseBundle
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request

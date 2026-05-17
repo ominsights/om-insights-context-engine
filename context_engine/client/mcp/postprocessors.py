@@ -169,7 +169,7 @@ class EnvelopeNormalizer(PostProcessor):
 						data: Any = None, citations: List[str] = None,
 						confidence: float = None, retrieval_mode: str = None,
 						chunk_count: int = None) -> str:
-		from context_engine.models.tool_result_envelope import ToolResultEnvelope
+		from context_engine.client.mcp.models import ToolResultEnvelope
 		env = ToolResultEnvelope(
 			tool_name=tool_name, status=status, summary=summary, data=data,
 			citations=citations or [], confidence=confidence,

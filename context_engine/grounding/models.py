@@ -1,10 +1,17 @@
-"""Typed grounding and evaluation models for the answer truth contract."""
+"""Typed grounding models for the answer truth contract."""
 
-from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
+
+__all__ = [
+	"GroundingAction",
+	"GroundingEvaluationInput",
+	"GroundingEvidenceSnapshot",
+	"GroundingGuardResult",
+	"GroundingMode",
+]
 
 
 class GroundingMode(str, Enum):
@@ -78,34 +85,3 @@ class GroundingEvaluationInput(BaseModel):
 	context_strategy: Dict[str, Any]=Field(default_factory=dict)
 	evidence: GroundingEvidenceSnapshot=Field(default_factory=GroundingEvidenceSnapshot)
 	cache_tier: Optional[str]=None
-
-
-class EvalEvent(BaseModel):
-	"""Versioned async event for offline grounding evaluation."""
-
-	eval_schema_version: str="eval.v1"
-	event_name: Literal["turn_completed", "cache_hit_served"]
-	request_id: Optional[str]=None
-	trace_id: Optional[str]=None
-	business_id: str
-	session_id: Optional[str]=None
-	conversation_id: Optional[str]=None
-	user_id: Optional[str]=None
-	request_scope: Dict[str, Any]=Field(default_factory=dict)
-	query_type: Optional[str]=None
-	response_mode: Optional[str]=None
-	document_scoped: bool=False
-	document_ids: List[str]=Field(default_factory=list)
-	document_filenames: List[str]=Field(default_factory=list)
-	cache_tier: Optional[str]=None
-	guard_result: Optional[GroundingGuardResult]=None
-	context_strategy_actual: Dict[str, Any]=Field(default_factory=dict)
-	evidence_counts: Dict[str, int]=Field(default_factory=dict)
-	tools: Dict[str, Any]=Field(default_factory=dict)
-	kb_entry_ids: List[str]=Field(default_factory=list)
-	kb_refinement: Dict[str, Any]=Field(default_factory=dict)
-	token_usage: Dict[str, Any]=Field(default_factory=dict)
-	persistence: Dict[str, Any]=Field(default_factory=dict)
-	answer_text: Optional[str]=None
-	evidence_excerpt: Optional[str]=None
-	created_at: datetime

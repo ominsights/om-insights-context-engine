@@ -20,7 +20,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import create_model, Field
 
 from context_engine.client.mcp.interfaces.interfaces import ToolLoader, MCPTransport
-from context_engine.models.business_context import BusinessContext
+from context_engine.client.mcp.models import BusinessContext
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("tool-loader")

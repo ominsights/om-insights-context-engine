@@ -7,7 +7,7 @@ from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.models.grounding import (
+from context_engine.grounding.models import (
 	GroundingAction,
 	GroundingEvaluationInput,
 	GroundingEvidenceSnapshot,

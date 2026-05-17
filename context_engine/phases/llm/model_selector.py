@@ -3,7 +3,7 @@
 from typing import Any, Dict, Optional
 
 from context_engine.phases.llm.protocols import ModelSelectorProtocol
-from context_engine.models.model_selection import ModelSelectionResult
+from context_engine.phases.llm.models import ModelSelectionResult
 
 
 class DefaultModelSelector(ModelSelectorProtocol):

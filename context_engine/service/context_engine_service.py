@@ -20,7 +20,7 @@ from context_engine.grounding.protocols import (
 )
 from context_engine.memory.session_memory.protocols import SessionMemoryStoreProtocol
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.models.grounding import GroundingEvaluationInput, GroundingGuardResult
+from context_engine.grounding.models import GroundingEvaluationInput, GroundingGuardResult
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.mcp_response import (
 	CEResponseData,

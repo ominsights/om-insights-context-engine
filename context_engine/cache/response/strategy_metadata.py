@@ -3,7 +3,7 @@
 from typing import Any, Dict, Optional
 
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.models.grounding import GroundingAction, GroundingGuardResult, GroundingMode
+from context_engine.grounding.models import GroundingAction, GroundingGuardResult, GroundingMode
 from context_engine.models.mcp_response import CEResponseData
 from context_engine.models.request import Request
 

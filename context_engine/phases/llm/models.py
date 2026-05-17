@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Any
 
+__all__ = ["ModelSelectionResult"]
+
 
 @dataclass(frozen=True)
 class ModelSelectionResult:
@@ -12,4 +14,3 @@ class ModelSelectionResult:
 	tier: str
 	timeout_seconds: float
 	label: str
-

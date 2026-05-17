@@ -493,10 +493,15 @@ om-insights-context-engine/
 │   │       ├── recovery.py
 │   │       └── materialization.py
 │   │
-│   ├── models/                         # Data models
-│   │   ├── request.py                  # Request model
-│   │   ├── session.py                  # Session/ChatMessage models
-│   │   └── mcp_context.py              # MCP context model
+│   ├── models/                         # Shared cross-domain pipeline contracts only
+│   │   ├── request.py                  # API request model
+│   │   ├── mcp_response.py             # Public/internal response contracts
+│   │   ├── mcp_context.py              # Pipeline context model
+│   │   ├── phase_results.py            # Phase handoff contracts
+│   │   ├── context_strategy.py         # Response-safe strategy trace
+│   │   ├── execution_policy.py         # Request governance
+│   │   ├── execution_warning.py        # Degradation warnings
+│   │   └── session.py                  # Session/ChatMessage models
 │   │
 │   ├── config/
 │   │   └── context_engine_config.yaml  # Main configuration
