@@ -7,7 +7,7 @@ from langchain_core.messages import BaseMessage
 
 from context_engine.core.interfaces import ActiveFocusResolverProtocol
 from context_engine.models.context_strategy import ActiveFocus
-from context_engine.scope_contract import trusted_document_filenames
+from context_engine.scope import trusted_document_filenames
 
 _FILENAME_PATTERN=re.compile(r"\b[\w.\-]+\.(?:pdf|docx|doc|txt|csv|xlsx|xls|pptx|md)\b", flags=re.I)
 _ENTITY_PATTERN=re.compile(r"\b[A-Z][A-Za-z0-9&.\-]+(?:\s+[A-Z][A-Za-z0-9&.\-]+){0,3}\b")

@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request as FastAPIRequest
 
-from context_engine.api.auth import verify_api_key
 from context_engine.handler import process_request
 from context_engine.models.mcp_response import MCPResponse
+from context_engine.security.auth import verify_api_key
 from context_engine.structured_extraction.models import StructuredExtractionRequest
 from context_engine.structured_extraction.request_builder import build_structured_extraction_request
 from shared_layer.logging import StructuredLogger

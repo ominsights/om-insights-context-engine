@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable
 
-from context_engine.scope_contract import trusted_document_filenames
+from context_engine.scope import trusted_document_filenames
 
 
 _RESPONSE_POLICY_KEYS=frozenset({

@@ -2,8 +2,8 @@
 MCP Tool Result Cache — Layer 1.
 
 Two matching strategies:
-  1. Search tools (document_search): Semantic similarity via SimilarityEvaluator.
-  2. Non-search tools: Exact args hash.
+  1. Search tools (document_search): semantic similarity via SimilarityEvaluator when enabled.
+  2. All other paths, including search tools when semantic mode is disabled: exact args hash.
 
 Storage architecture for semantic tools (fixes P0/P1 issues):
   - METADATA hash: small entries (query hash/length, query_embedding, created_at, payload_key)
@@ -88,13 +88,15 @@ class MCPToolCache(BaseCache):
 				 tool_ttl_config: Optional[Dict[str, int]] = None,
 				 similarity_evaluator: Optional[Any] = None,
 				 similarity_threshold: float = 0.85,
-				 max_entries_per_scope: int = 10):
+				 max_entries_per_scope: int = 10,
+				 semantic_enabled: bool = False):
 		self.redis_client = redis_client
 		self.default_ttl = default_ttl
 		self.tool_ttl_config = tool_ttl_config or {}
 		self._evaluator = similarity_evaluator
 		self._similarity_threshold = similarity_threshold
 		self._max_entries_per_scope = max_entries_per_scope
+		self._semantic_enabled = semantic_enabled
 
 		self.cache_prefix = "tool_cache"
 		self.stats_key = f"{self.cache_prefix}:stats"
@@ -167,7 +169,7 @@ class MCPToolCache(BaseCache):
 		return self.tool_ttl_config.get(tool_name, self.default_ttl)
 
 	def _is_semantic_tool(self, tool_name: str) -> bool:
-		return self._evaluator is not None and tool_name in self._SEMANTIC_TOOLS
+		return self._semantic_enabled and self._evaluator is not None and tool_name in self._SEMANTIC_TOOLS
 
 	@staticmethod
 	def _query_hash(query_text: str) -> str:

@@ -1,4 +1,4 @@
-# context_engine/memory/redis_session_memory_store.py
+# context_engine/memory/session_memory/redis_session_memory_store.py
 """Redis-backed session memory store with graceful fallback.
 
 This module provides RedisSessionMemoryStore for short-term session memory

@@ -22,7 +22,7 @@ from context_engine.models.execution_warning import WARN_SESSION_MEMORY_DEGRADED
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.request import Request
-from context_engine.scope_contract import trusted_document_filenames
+from context_engine.scope import trusted_document_filenames
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")

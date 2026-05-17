@@ -5,7 +5,7 @@ from typing import Optional
 
 from langchain_core.messages import ToolMessage
 
-from context_engine.scope_contract import has_concrete_evidence_scope
+from context_engine.scope import has_concrete_evidence_scope
 
 from .artifacts import (
     ArtifactBoard,

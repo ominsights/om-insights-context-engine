@@ -5,7 +5,7 @@ import uuid
 
 from shared_layer.logging import StructuredLogger
 
-from context_engine.scope_contract import (
+from context_engine.scope import (
     has_active_document_scope,
     has_concrete_evidence_scope,
     has_explicit_document_intent,

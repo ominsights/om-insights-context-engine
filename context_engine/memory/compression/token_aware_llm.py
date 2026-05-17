@@ -1,4 +1,4 @@
-# context_engine/memory/token_aware_llm.py
+# context_engine/memory/compression/token_aware_llm.py
 """
 Token-aware LLM wrapper for LangChain memory compatibility.
 

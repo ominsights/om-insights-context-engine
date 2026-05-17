@@ -1,28 +1,26 @@
 # syntax=docker/dockerfile:1.7
 FROM python:3.11-slim
-ARG OMINSIGHTS_SHARED_VERSION=0.6.2
+ARG OMINSIGHTS_SHARED_VERSION=0.6.3
+ARG UV_VERSION=0.6.16
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir "uv==${UV_VERSION}"
 
-COPY om-insights-context-engine /app/om-insights-context-engine
+COPY om-insights-context-engine/pyproject.toml om-insights-context-engine/uv.lock /app/om-insights-context-engine/
 
 WORKDIR /app/om-insights-context-engine
 
 RUN --mount=type=secret,id=pip_index_url,required=false \
     if [ -f /run/secrets/pip_index_url ]; then export PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)"; fi \
-    && grep -Ev '^\s*($|#|ominsights-shared==|-e ../ominsights-shared|pytest|pytest-asyncio|pytest-cov|hypothesis|fakeredis|uv==|pip==|setuptools==|wheel==|sentence-transformers|asyncio>=)' \
-    requirements.txt > /tmp/runtime-requirements.txt \
+    && uv export --frozen --no-dev --no-hashes --no-emit-project --no-emit-package ominsights-shared --output-file /tmp/runtime-requirements.txt \
     && pip install --no-cache-dir "ominsights-shared==${OMINSIGHTS_SHARED_VERSION}" \
-    && pip install --no-cache-dir -r /tmp/runtime-requirements.txt \
-    # Remove torch/nvidia — CE uses Bedrock, not local GPU inference
-    && pip uninstall -y torch torchvision torchaudio 2>/dev/null || true
+    && pip install --no-cache-dir -r /tmp/runtime-requirements.txt
+
+COPY om-insights-context-engine /app/om-insights-context-engine
 
 EXPOSE 8000
 

@@ -26,6 +26,7 @@ class SemanticCacheConfig(BaseModel):
 class ToolCacheConfig(BaseModel):
 	"""Configuration for MCP tool result cache."""
 	enabled: bool=True
+	semantic_enabled: bool=False
 	default_ttl: int=Field(default=300, gt=0)
 	tool_specific_ttl: Dict[str, int]=Field(default_factory=dict)
 	

@@ -1,4 +1,4 @@
-# context_engine/memory/compression_strategy.py
+# context_engine/memory/compression/compression_strategy.py
 """
 Memory Compression Strategy - Handles compression and rollup of conversation history.
 

@@ -1,4 +1,4 @@
-# context_engine/memory/context_loader.py
+# context_engine/memory/context_loading/context_loader.py
 """
 Context Loader for loading all context needed before request processing.
 
