@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.util
+import sys
 
 
 DOMAIN_PROTOCOLS = {
@@ -72,9 +73,28 @@ def test_domain_protocol_modules_import_cleanly():
 def test_domain_protocol_modules_export_expected_contracts():
 	for module_name, protocol_names in DOMAIN_PROTOCOLS.items():
 		module = importlib.import_module(module_name)
+		assert sorted(module.__all__) == sorted(protocol_names)
 		for protocol_name in protocol_names:
 			assert hasattr(module, protocol_name)
 
 
 def test_central_core_protocol_registry_is_removed():
 	assert importlib.util.find_spec("context_engine.core") is None
+
+
+def test_protocol_imports_do_not_pull_heavy_implementations():
+	heavy_modules = {
+		"context_engine.cache.interceptor",
+		"context_engine.fusion.prompt_builder",
+		"context_engine.memory.persistence.persistence_coordinator",
+		"context_engine.phases.post_llm.default_post_llm_phase",
+		"context_engine.service.context_engine_service",
+	}
+	for module_name in heavy_modules:
+		sys.modules.pop(module_name, None)
+
+	for module_name in DOMAIN_PROTOCOLS:
+		importlib.import_module(module_name)
+
+	for module_name in heavy_modules:
+		assert module_name not in sys.modules

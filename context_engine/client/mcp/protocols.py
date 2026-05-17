@@ -7,6 +7,8 @@ Wired in: MCPClientContainer
 
 from typing import Any, Protocol, runtime_checkable
 
+__all__ = ["ToolExecutorProtocol"]
+
 
 @runtime_checkable
 class ToolExecutorProtocol(Protocol):

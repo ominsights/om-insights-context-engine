@@ -9,6 +9,8 @@ from typing import Any, Optional, Protocol, runtime_checkable
 
 from context_engine.models.model_selection import ModelSelectionResult
 
+__all__ = ["ModelSelectorProtocol"]
+
 
 @runtime_checkable
 class ModelSelectorProtocol(Protocol):

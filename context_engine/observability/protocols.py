@@ -7,6 +7,8 @@ Wired in: CoreInfraContainer
 
 from typing import Any, Optional, Protocol, runtime_checkable
 
+__all__ = ["TelemetryProtocol"]
+
 
 @runtime_checkable
 class TelemetryProtocol(Protocol):

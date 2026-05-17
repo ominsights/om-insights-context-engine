@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Protocol, runtime_checkable
 
 from langchain_core.messages import BaseMessage
 
+__all__ = ["MemoryCompressionProtocol"]
+
 
 @runtime_checkable
 class MemoryCompressionProtocol(Protocol):

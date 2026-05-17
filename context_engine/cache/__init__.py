@@ -1,6 +1,4 @@
-# context_engine/cache/__init__.py
-"""
-Cache subsystem.
+"""Cache subsystem.
 
 The cache package has two runtime planes:
 - response cache: wraps the CE query pipeline and may return/continue a turn
@@ -25,17 +23,4 @@ cache/
     └── mcp_tool_cache.py         Semantic + exact tool result cache
 """
 
-from context_engine.cache.interceptor import CacheInterceptor
-from context_engine.cache.core.cache_scope import CacheScope
-from context_engine.cache.response.stats import CacheStats
-from context_engine.cache.core.embedding_service import LocalEmbeddingService
-from context_engine.cache.response.exact_cache import ExactMatchCache
-from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
-from context_engine.cache.core.similarity_evaluator import SimilarityEvaluator
-from context_engine.cache.response.tiered_cache import TieredResponseCache
-
-__all__ = [
-	"MCPToolCache", "CacheInterceptor", "CacheScope", "CacheStats",
-	"LocalEmbeddingService", "ExactMatchCache", "SimilarityEvaluator",
-	"TieredResponseCache",
-]
+__all__: list[str] = []

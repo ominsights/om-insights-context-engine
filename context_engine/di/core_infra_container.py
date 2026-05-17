@@ -18,7 +18,7 @@ from context_engine.di.infra import (
     validate_core_configuration,
 )
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.observability import TelemetryCoordinator
+from context_engine.observability.telemetry_coordinator import TelemetryCoordinator
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.core_container import CoreContainer
 
