@@ -5,8 +5,8 @@ from typing import Any
 
 from context_engine.di.infra.config_values import get_config_value
 from context_engine.exceptions.configuration import ConfigurationError
-from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
-from context_engine.memory.compression.token_aware_llm import TokenAwareChatOpenAI
+from context_engine.llm.local_deterministic import LocalDeterministicChatModel
+from context_engine.llm.token_aware_openai import TokenAwareChatOpenAI
 from shared_layer.logging import StructuredLogger
 from shared_layer.utils import allow_local_provider_override, is_local_environment
 

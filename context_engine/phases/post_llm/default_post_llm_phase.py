@@ -9,10 +9,11 @@ Runs in background after response is returned to user.
 import asyncio
 from typing import Any, Dict, List, Literal, Optional, Set
 
+from context_engine.integrations.business_service.protocols import KnowledgeBaseUsageTrackerProtocol
 from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 from context_engine.models.request import Request
-from context_engine.phases.post_llm.protocols import KBUsageTrackerProtocol, PostTurnHookProtocol
+from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
 from context_engine.phases.protocols import PostLLMPhaseProtocol
 from context_engine.phases.post_llm.hooks import (
 	build_post_turn_hook_payload,
@@ -30,7 +31,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 	"""Default implementation of post-LLM phase."""
 
 	def __init__(self, persistence_coordinator: PersistenceCoordinatorProtocol, timeout_seconds: int = 30,
-				 kb_usage_tracker: KBUsageTrackerProtocol = None, max_inflight_tasks: int = 24,
+				 kb_usage_tracker: KnowledgeBaseUsageTrackerProtocol = None, max_inflight_tasks: int = 24,
 				 kb_usage_timeout_seconds: float = 5.0, dispatch_mode: str = "inprocess",
 				 post_turn_hooks: Optional[List[PostTurnHookProtocol]] = None,
 				 post_turn_hook_timeout_seconds: float = 5.0):

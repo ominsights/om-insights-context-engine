@@ -192,6 +192,6 @@ def _looks_draft_request(query_lower: str) -> bool:
 
 def _looks_document_grounded(query_lower: str) -> bool:
 	return bool(re.search(
-		r"\b(contract|document|agreement|clause|section|payment|termination|liability|uploaded|source|evidence|compare|key dates|written statement|project)\b",
+		r"\b(contract|document|agreement|clause|section|payment|termination|liability|uploaded|source|evidence|compare|key dates|project)\b",
 		query_lower or "",
 	))

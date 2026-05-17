@@ -2,9 +2,9 @@
 
 from dependency_injector import containers, providers
 
+from context_engine.integrations.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
 from context_engine.memory.context_loading.context_loader import ContextLoader
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
-from context_engine.memory.kb_context_loader import KBContextLoader
 
 
 class ContextLoadingContainer(containers.DeclarativeContainer):
@@ -17,8 +17,8 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
     summary_store = providers.Dependency()
     llm = providers.Dependency()
 
-    kb_context_loader = providers.Singleton(
-        KBContextLoader,
+    knowledge_base_client = providers.Singleton(
+        BusinessServiceKnowledgeBaseClient,
         business_service_url=config.kb.business_service_url,
         internal_service_api_key=config.kb.internal_service_api_key,
         timeout=config.kb.resolve_timeout,
@@ -31,7 +31,7 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
     parallel_context_loader = providers.Singleton(
         ParallelContextLoader,
         summary_store=summary_store,
-        kb_loader=kb_context_loader,
+        knowledge_base_client=knowledge_base_client,
         timeout=2.0,
         cross_session_enabled=config.context_loading.cross_session.enabled,
         max_cross_session_summaries=config.context_loading.cross_session.max_summaries,

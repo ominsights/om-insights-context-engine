@@ -18,7 +18,7 @@ from context_engine.grounding.protocols import (
 	GroundingEvidenceExtractorProtocol,
 	GroundingModeDeriverProtocol,
 )
-from context_engine.memory.protocols import SessionMemoryStoreProtocol
+from context_engine.memory.session_memory.protocols import SessionMemoryStoreProtocol
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.grounding import GroundingEvaluationInput, GroundingGuardResult
 from context_engine.models.phase_results import PreLLMResult
