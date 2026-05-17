@@ -98,3 +98,10 @@ def test_protocol_imports_do_not_pull_heavy_implementations():
 
 	for module_name in heavy_modules:
 		assert module_name not in sys.modules
+
+
+def test_response_cache_implementation_declares_protocol_parent():
+	from context_engine.cache.protocols import ResponseCacheProtocol
+	from context_engine.cache.response.tiered_cache import TieredResponseCache
+
+	assert ResponseCacheProtocol in TieredResponseCache.__mro__

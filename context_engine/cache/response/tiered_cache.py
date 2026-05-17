@@ -17,6 +17,7 @@ import time
 from typing import Optional, Dict, Any
 
 from context_engine.cache.core.cache_scope import CacheScope
+from context_engine.cache.protocols import ResponseCacheProtocol
 from context_engine.cache.response.stats import CacheStats
 from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
@@ -27,7 +28,7 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("tiered-cache")
 
 
-class TieredResponseCache:
+class TieredResponseCache(ResponseCacheProtocol):
 	"""
 	Orchestrates 2-tier cache lookup and write-through.
 
