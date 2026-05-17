@@ -12,8 +12,6 @@ from dependency_injector import containers, providers
 
 from context_engine.di.infra import (
     _create_llm_from_config,
-    _validate_context_engine_mongo_database,
-    get_config_value,
     load_runtime_overrides,
     provide_async_redis_client,
     provide_session_memory_store,
@@ -83,12 +81,6 @@ def apply_runtime_overrides(container: containers.DeclarativeContainer) -> None:
 
 __all__ = [
     "CoreInfraContainer",
-    "_create_llm_from_config",
-    "_validate_context_engine_mongo_database",
     "apply_runtime_overrides",
-    "get_config_value",
-    "load_runtime_overrides",
-    "provide_async_redis_client",
-    "provide_session_memory_store",
     "validate_core_configuration",
 ]

@@ -6,12 +6,10 @@ import pytest
 import yaml
 
 from context_engine.config.validator import ConfigValidator
-from context_engine.di.core_infra_container import (
-	_create_llm_from_config,
-	_validate_context_engine_mongo_database,
-	load_runtime_overrides,
-)
 from context_engine.di.context_engine_container import ContextEngineContainer, validate_container_configuration
+from context_engine.di.infra.config_overrides import load_runtime_overrides
+from context_engine.di.infra.deployment_guards import _validate_context_engine_mongo_database
+from context_engine.di.infra.llm_factory import _create_llm_from_config
 from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.exceptions.error_codes import register_context_engine_error_codes
 from context_engine.memory.compression.local_llm import LocalDeterministicChatModel
