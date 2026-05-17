@@ -7,9 +7,10 @@ from typing import Optional, Dict, List, Any
 from langchain_core.messages import ChatMessage
 
 from context_engine.models.session import SessionContext
+from context_engine.memory.session_memory.protocols import SessionMemoryStoreProtocol
 
 
-class SessionMemoryStore(ABC):
+class SessionMemoryStore(SessionMemoryStoreProtocol, ABC):
 	"""
 	Abstract store for short-term chat memory.
 	

@@ -117,3 +117,14 @@ def test_business_service_kb_client_declares_protocol_parent():
 	from context_engine.integrations.business_service.protocols import KnowledgeBaseClientProtocol
 
 	assert KnowledgeBaseClientProtocol in BusinessServiceKnowledgeBaseClient.__mro__
+
+
+def test_session_memory_stores_declare_protocol_parent():
+	from context_engine.memory.session_memory.inmemory_session_memory_store import InMemorySessionMemoryStore
+	from context_engine.memory.session_memory.protocols import SessionMemoryStoreProtocol
+	from context_engine.memory.session_memory.redis_session_memory_store import RedisSessionMemoryStore
+	from context_engine.memory.session_memory.session_memory_store import SessionMemoryStore
+
+	assert SessionMemoryStoreProtocol in SessionMemoryStore.__mro__
+	assert SessionMemoryStoreProtocol in InMemorySessionMemoryStore.__mro__
+	assert SessionMemoryStoreProtocol in RedisSessionMemoryStore.__mro__
