@@ -59,10 +59,30 @@ class DummyCoordinator:
 	def __init__(self, result):
 		self.result=result
 		self.calls=0
+		self.kwargs=[]
 
 	async def persist_turn_async(self, **kwargs):
 		self.calls += 1
+		self.kwargs.append(kwargs)
 		return dict(self.result)
+
+
+class SlowCoordinator:
+	def __init__(self):
+		self.calls=0
+
+	async def persist_turn_async(self, **kwargs):
+		self.calls += 1
+		await asyncio.sleep(0.1)
+		return {"session_persisted": True}
+
+
+class CaptureHook:
+	def __init__(self):
+		self.events=[]
+
+	async def handle(self, *, event_name, payload):
+		self.events.append((event_name, payload))
 
 
 def test_redis_message_round_trip_preserves_meta():
@@ -234,6 +254,102 @@ async def test_post_llm_phase_tracks_kb_usage_even_without_saved_session():
 
 	assert coordinator.calls == 0
 	assert kb_usage_tracker.calls == [("biz-1", ["kb-1"])]
+
+
+@pytest.mark.asyncio
+async def test_post_llm_backpressure_schedules_essential_mode():
+	coordinator=DummyCoordinator({
+		"session_persisted": True,
+		"summary_persisted": False,
+		"timings": {},
+		"errors": [],
+		"skipped_steps": ["summary_checkpoint"],
+	})
+	post_llm=DefaultPostLLMPhase(
+		persistence_coordinator=coordinator,
+		max_inflight_tasks=1,
+	)
+	blocker=asyncio.create_task(asyncio.sleep(30))
+	post_llm._inflight_tasks.add(blocker)
+	request=Request(
+		request_id="req-backpressure",
+		business_id="biz-1",
+		user_id="user-1",
+		session_id="sess-1",
+		query="Persist this turn",
+	)
+	pre_llm_result=PreLLMResult(
+		final_messages=[],
+		mcp_context=SimpleNamespace(kb_context=None),
+		langchain_memory=DummyMemory(),
+		session_context=None,
+	)
+
+	try:
+		await post_llm.execute(
+			request=request,
+			llm_result=LLMResult(response_text="Answer"),
+			pre_llm_result=pre_llm_result,
+			tracker=DummyTracker(),
+		)
+		background_tasks=[task for task in list(post_llm._inflight_tasks) if task is not blocker]
+		if background_tasks:
+			await asyncio.gather(*background_tasks)
+	finally:
+		blocker.cancel()
+		post_llm._inflight_tasks.discard(blocker)
+
+	assert coordinator.calls == 1
+	assert coordinator.kwargs[0]["mode"] == "essential"
+
+
+@pytest.mark.asyncio
+async def test_post_llm_background_timeout_still_runs_hooks_with_failed_status():
+	hook=CaptureHook()
+	post_llm=DefaultPostLLMPhase(
+		persistence_coordinator=SlowCoordinator(),
+		timeout_seconds=0.01,
+		post_turn_hooks=[hook],
+		post_turn_hook_timeout_seconds=1.0,
+	)
+	request=Request(
+		request_id="req-timeout",
+		business_id="biz-1",
+		user_id="user-1",
+		session_id="sess-1",
+		query="Persist slowly",
+	)
+	pre_llm_result=PreLLMResult(
+		final_messages=[],
+		mcp_context=SimpleNamespace(
+			kb_context=None,
+			response_mode="auto",
+			context_strategy=ContextStrategyTrace(),
+			_tool_stage_summary={},
+		),
+		langchain_memory=DummyMemory(),
+		session_context=None,
+	)
+	hook_payload=post_llm._build_post_turn_hook_payload(
+		request=request,
+		llm_result=LLMResult(response_text="Answer"),
+		pre_llm_result=pre_llm_result,
+		tracker=DummyTracker(),
+	)
+
+	await post_llm._persist_turn_background(
+		request=request,
+		llm_result=LLMResult(response_text="Answer"),
+		pre_llm_result=pre_llm_result,
+		tracker=DummyTracker(),
+		mode="full",
+		hook_payload=hook_payload,
+	)
+
+	assert hook.events
+	assert hook.events[0][0] == "turn_completed"
+	assert hook.events[0][1]["persistence_status"] == "failed"
+	assert hook.events[0][1]["persistence_result"]["session_persisted"] is False
 
 
 @pytest.mark.asyncio

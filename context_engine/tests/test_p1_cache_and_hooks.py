@@ -174,6 +174,44 @@ class _CaptureResponseCache:
 			self.event.set()
 
 
+class _FailingReadResponseCache:
+	def __init__(self):
+		self.set_calls=[]
+
+	async def get(self, *_args, **_kwargs):
+		raise RuntimeError("redis unavailable")
+
+	async def set(self, **kwargs):
+		self.set_calls.append(kwargs)
+
+	async def invalidate_session(self, _session_id):
+		return {"exact": 0, "semantic": 0}
+
+	async def invalidate_business(self, _business_id):
+		return {"exact": 0, "semantic": 0}
+
+	async def get_stats(self):
+		return {"enabled": True}
+
+
+class _Service:
+	def __init__(self):
+		self.calls=[]
+
+	async def process_request(self, request, trace_id=None):
+		self.calls.append((request, trace_id))
+		return InternalResponseBundle(
+			public=CEResponseData(
+				request_id=request.request_id,
+				trace_id=trace_id or "trace-1",
+				response="Fresh answer after cache read failure",
+				response_mode="auto",
+				context_strategy=ContextStrategyTrace().to_response_dict(),
+			),
+			tool_messages=[],
+		)
+
+
 @pytest.mark.asyncio
 async def test_cache_interceptor_invalidates_session_without_business_widening():
 	cache=_FakeResponseCache()
@@ -262,6 +300,23 @@ async def test_response_cache_write_snapshots_mutable_payloads_before_background
 	assert captured["response"] == "Payment clause evidence content answer"
 	assert captured["tool_results"][0]["content"] == "Evidence content with payment clause words"
 	assert captured["context_strategy"]["actual"].get("cache_hit") is False
+
+
+@pytest.mark.asyncio
+async def test_cache_read_failure_fails_open_to_service_response():
+	service=_Service()
+	cache=_FailingReadResponseCache()
+	interceptor=CacheInterceptor(service=service, tiered_cache=cache, enabled=True)
+	request=_request()
+
+	result=await interceptor.process_request(request, trace_id="trace-cache-fail")
+
+	assert len(service.calls) == 1
+	assert result.public.response == "Fresh answer after cache read failure"
+	assert result.public.cache.hit is False
+	assert result.public.context_strategy["actual"]["cache_hit"] is False
+	assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
+	assert "Cache read failed" in result.public.execution_warnings[0]["message"]
 
 
 @pytest.mark.asyncio

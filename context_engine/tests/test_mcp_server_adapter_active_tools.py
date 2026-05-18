@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 import json
 import time
@@ -17,6 +18,22 @@ class _RecordingToolExecutor:
 	async def execute(self, tool_calls, tools, **kwargs):
 		self.calls.append((tool_calls, kwargs))
 		return []
+
+
+class _EchoToolExecutor:
+	def __init__(self):
+		self.calls = []
+
+	async def execute(self, tool_calls, tools, **kwargs):
+		self.calls.append((tool_calls, kwargs))
+		return [
+			ToolMessage(
+				content=json.dumps({"success": True, "data": {"tool": call["name"]}}),
+				tool_call_id=call["id"],
+				name=call["name"],
+			)
+			for call in tool_calls
+		]
 
 
 class _RecoveryToolExecutor:
@@ -44,6 +61,17 @@ class _AlternativeQueryLLM:
 class _FailingAlternativeQueryLLM:
 	def invoke(self, _messages):
 		raise RuntimeError("llm unavailable")
+
+
+class _SlowToolSelector:
+	async def select_tool(self, *args, **kwargs):
+		await asyncio.sleep(1)
+		return {"selection_message": None, "tool_calls": []}
+
+
+class _FailingToolSelector:
+	async def select_tool(self, *args, **kwargs):
+		raise RuntimeError("selector down")
 
 
 def test_available_tools_by_identifier_accepts_name_and_slug():
@@ -453,6 +481,108 @@ async def test_select_tool_calls_skips_conversational_queries_without_llm_select
 	assert warnings == []
 
 
+@pytest.mark.asyncio
+async def test_select_tools_with_llm_reports_when_no_auto_selectable_tools_are_available():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="manual_only_tool",
+		metadata={"mcp_tool": {"selection_visibility": "explicit_only"}},
+	)
+
+	selection_message, tool_calls, warnings=await client.selection._select_tools_with_llm(
+		query="analyze this",
+		tools=[tool],
+		mcp_context=SimpleNamespace(history=[], summary_memory="", langchain_config=None, session_id="sess-123", conversation_id="conv-123"),
+		request=SimpleNamespace(document_filenames=[]),
+		business_id="biz-123",
+		domain="all",
+		deadline=time.monotonic() + 10,
+		context_strategy=SimpleNamespace(query_type="analytical"),
+	)
+
+	assert selection_message is None
+	assert tool_calls == []
+	assert [warning["code"] for warning in warnings] == ["NO_SYSTEM_TOOLS_AVAILABLE"]
+
+
+@pytest.mark.asyncio
+async def test_select_tools_with_llm_skips_when_deadline_is_exhausted():
+	client=_client_for_preparation_tests()
+	client.tool_selection_timeout_seconds=5.0
+	client.tool_selector=_SlowToolSelector()
+	tool=SimpleNamespace(
+		name="search_tool",
+		metadata={"mcp_tool": {"selection_visibility": "auto_selectable"}},
+	)
+
+	selection_message, tool_calls, warnings=await client.selection._select_tools_with_llm(
+		query="analyze this",
+		tools=[tool],
+		mcp_context=SimpleNamespace(history=[], summary_memory="", langchain_config=None, session_id="sess-123", conversation_id="conv-123"),
+		request=SimpleNamespace(document_filenames=[]),
+		business_id="biz-123",
+		domain="all",
+		deadline=time.monotonic() + 0.1,
+		context_strategy=SimpleNamespace(query_type="analytical"),
+	)
+
+	assert selection_message is None
+	assert tool_calls == []
+	assert [warning["code"] for warning in warnings] == ["TOOL_SELECTION_SKIPPED"]
+
+
+@pytest.mark.asyncio
+async def test_select_tools_with_llm_reports_selector_timeout():
+	client=_client_for_preparation_tests()
+	client.tool_selection_timeout_seconds=0.01
+	client.tool_selector=_SlowToolSelector()
+	tool=SimpleNamespace(
+		name="search_tool",
+		metadata={"mcp_tool": {"selection_visibility": "auto_selectable"}},
+	)
+
+	selection_message, tool_calls, warnings=await client.selection._select_tools_with_llm(
+		query="analyze this",
+		tools=[tool],
+		mcp_context=SimpleNamespace(history=[], summary_memory="", langchain_config=None, session_id="sess-123", conversation_id="conv-123"),
+		request=SimpleNamespace(document_filenames=[]),
+		business_id="biz-123",
+		domain="all",
+		deadline=time.monotonic() + 10,
+		context_strategy=SimpleNamespace(query_type="analytical"),
+	)
+
+	assert selection_message is None
+	assert tool_calls == []
+	assert [warning["code"] for warning in warnings] == ["TOOL_SELECTION_TIMEOUT"]
+
+
+@pytest.mark.asyncio
+async def test_select_tools_with_llm_reports_selector_exception():
+	client=_client_for_preparation_tests()
+	client.tool_selection_timeout_seconds=5.0
+	client.tool_selector=_FailingToolSelector()
+	tool=SimpleNamespace(
+		name="search_tool",
+		metadata={"mcp_tool": {"selection_visibility": "auto_selectable"}},
+	)
+
+	selection_message, tool_calls, warnings=await client.selection._select_tools_with_llm(
+		query="analyze this",
+		tools=[tool],
+		mcp_context=SimpleNamespace(history=[], summary_memory="", langchain_config=None, session_id="sess-123", conversation_id="conv-123"),
+		request=SimpleNamespace(document_filenames=[]),
+		business_id="biz-123",
+		domain="all",
+		deadline=time.monotonic() + 10,
+		context_strategy=SimpleNamespace(query_type="analytical"),
+	)
+
+	assert selection_message is None
+	assert tool_calls == []
+	assert [warning["code"] for warning in warnings] == ["TOOL_SELECTION_FAILED"]
+
+
 def test_auto_materialization_base_args_uses_active_document_focus():
 	client=_client_for_preparation_tests()
 	mcp_context=SimpleNamespace(
@@ -711,6 +841,113 @@ async def test_selected_evidence_provider_is_blocked_without_concrete_scope():
 	payload=json.loads(results[0].content)
 	assert payload["error_code"] == "EVIDENCE_SCOPE_REQUIRED"
 	assert payload["missing_artifacts"] == ["missing_evidence_scope"]
+
+
+@pytest.mark.asyncio
+async def test_execute_selected_tools_skips_when_deadline_is_exhausted():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_RecordingToolExecutor()
+
+	results, executed, warnings=await client.execution._execute_selected_tools(
+		tool_calls=[{"name": "search_tool", "args": {"query": "lease"}, "id": "call-1"}],
+		tools=[SimpleNamespace(name="search_tool", metadata={"mcp_tool": {}})],
+		mcp_context=SimpleNamespace(
+			request=SimpleNamespace(user_id="user-123", idempotency_key=None),
+			session_id="sess-123",
+			conversation_id="conv-123",
+			langchain_config=None,
+		),
+		business_id="biz-123",
+		deadline=time.monotonic() + 0.1,
+	)
+
+	assert results == []
+	assert executed == [{"name": "search_tool", "args": {"query": "lease"}, "id": "call-1"}]
+	assert [warning["code"] for warning in warnings] == ["TOOL_EXECUTION_SKIPPED"]
+	assert client.tool_executor.calls == []
+
+
+@pytest.mark.asyncio
+async def test_execute_selected_tools_blocks_missing_required_artifact():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_RecordingToolExecutor()
+	tool=SimpleNamespace(
+		name="consumer_tool",
+		metadata={"mcp_tool": {
+			"requires": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+
+	results, executed, warnings=await client.execution._execute_selected_tools(
+		tool_calls=[{"name": "consumer_tool", "args": {"query": "summarize"}, "id": "call-1"}],
+		tools=[tool],
+		mcp_context=SimpleNamespace(
+			request=SimpleNamespace(user_id="user-123", idempotency_key=None, filters={"document_id": "doc-123"}),
+			context_strategy=ContextStrategyTrace(),
+			session_id="sess-123",
+			conversation_id="conv-123",
+			langchain_config=None,
+		),
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert executed[0]["name"] == "consumer_tool"
+	assert client.tool_executor.calls == []
+	assert [warning["code"] for warning in warnings] == [
+		"AUTO_MATERIALIZATION_NO_PROVIDER",
+		"TOOL_REQUIRED_ARTIFACT_MISSING",
+	]
+	payload=json.loads(results[0].content)
+	assert payload["error_code"] == "TOOL_REQUIRED_ARTIFACT_MISSING"
+	assert payload["missing_artifacts"] == ["evidence_chunks"]
+
+
+@pytest.mark.asyncio
+async def test_execute_selected_tools_falls_back_when_optional_artifact_graph_cycles():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_EchoToolExecutor()
+	tools=[
+		SimpleNamespace(name="tool_a", metadata={"mcp_tool": {"provides": ["artifact_a"]}}),
+		SimpleNamespace(name="tool_b", metadata={"mcp_tool": {"provides": ["artifact_b"]}}),
+	]
+	tool_calls=[
+		{
+			"name": "tool_a",
+			"args": {"query": "a"},
+			"id": "call-a",
+			"_optional_materialized_artifacts": ["artifact_b"],
+		},
+		{
+			"name": "tool_b",
+			"args": {"query": "b"},
+			"id": "call-b",
+			"_optional_materialized_artifacts": ["artifact_a"],
+		},
+	]
+
+	results, executed, warnings=await client.execution._execute_selected_tools(
+		tool_calls=tool_calls,
+		tools=tools,
+		mcp_context=SimpleNamespace(
+			request=SimpleNamespace(user_id="user-123", idempotency_key=None),
+			context_strategy=ContextStrategyTrace(),
+			session_id="sess-123",
+			conversation_id="conv-123",
+			langchain_config=None,
+		),
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert [warning["code"] for warning in warnings] == ["TOOL_ARTIFACT_GRAPH_CYCLE"]
+	assert [message.name for message in results] == ["tool_a", "tool_b"]
+	assert [call["name"] for call in executed] == ["tool_a", "tool_b"]
+	assert len(client.tool_executor.calls) == 1
 
 
 @pytest.mark.asyncio

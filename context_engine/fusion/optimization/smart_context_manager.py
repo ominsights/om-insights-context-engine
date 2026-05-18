@@ -5,60 +5,21 @@ This module provides the SmartContextManager class that optimizes context
 to fit within token budgets while maximizing relevance to the current query.
 """
 
-from dataclasses import dataclass
-from typing import List, Optional, Dict, Any, Tuple, Callable
+from typing import List, Optional, Dict, Any, Callable
 
 import tiktoken
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import BaseMessage
 
+from context_engine.fusion.optimization.history_window import (
+	compute_adaptive_message_count,
+	summary_budget_limit as compute_summary_budget_limit,
+)
+from context_engine.fusion.optimization.models import OptimizedContext
+from context_engine.fusion.optimization.resources import rank_resources
+from context_engine.fusion.optimization.tool_results import prioritize_tool_results, truncate_envelope_or_raw
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-manager")
-
-
-@dataclass
-class OptimizedContext:
-	"""
-	Result of context optimization containing selected elements within token budget.
-	"""
-	selected_messages: List[BaseMessage]
-	selected_summaries: Optional[str]
-	selected_tool_results: List[BaseMessage]
-	selected_resources: List[Dict[str, Any]]
-	total_tokens: int
-	ranking_scores: Dict[str, float]
-	budget_utilization: float=0.0
-	dropped_elements: Dict[str, int]=None
-	optimization_warnings: List[Dict[str, str]]=None
-	token_breakdown: Dict[str, int]=None
-	
-	def __post_init__(self):
-		"""Initialize mutable defaults if not provided."""
-		if self.dropped_elements is None:
-			self.dropped_elements={}
-		if self.optimization_warnings is None:
-			self.optimization_warnings=[]
-		if self.token_breakdown is None:
-			self.token_breakdown={}
-	
-	def get_metrics(self) -> Dict[str, Any]:
-		"""
-		Get optimization metrics for monitoring and debugging.
-		
-		Returns:
-			Dictionary containing optimization metrics including token usage,
-			budget utilization, and counts of dropped elements.
-		"""
-		return {"total_tokens": self.total_tokens, "budget_utilization": self.budget_utilization,
-				"budget_utilization_pct": f"{self.budget_utilization * 100:.1f}%",
-				"dropped_messages": self.dropped_elements.get("messages", 0),
-				"dropped_tool_results": self.dropped_elements.get("tool_results", 0),
-				"dropped_resources": self.dropped_elements.get("resources", 0),
-				"summary_truncated": self.dropped_elements.get("summary_truncated", False),
-				"selected_message_count": len(self.selected_messages),
-				"selected_tool_result_count": len(self.selected_tool_results),
-				"selected_resource_count": len(self.selected_resources),
-				"token_breakdown": self.token_breakdown, }
 
 
 class SmartContextManager:
@@ -115,105 +76,6 @@ class SmartContextManager:
 		# Token count cache for performance optimization (bounded to prevent Fargate OOM)
 		import collections
 		self._token_cache: collections.OrderedDict[str, int]=collections.OrderedDict()
-	
-	# ── Adaptive History Window ─────────────────────────────────
-	# Follow-up queries need more history; standalone queries need less.
-	# This optimizes token budget — more room for tool results when
-	# history isn't needed, more history when it is.
-	_FOLLOWUP_INDICATORS=frozenset(
-		{"this", "that", "these", "those", "it", "them", "above", "previous", "earlier", "before", "next", "also",
-		 "another", "more", "further", "same", "similar", "again", "continue", "what about", "how about", "and the",
-		 "but what", })
-	
-	@staticmethod
-	def _planned_message_count(query_type: str, chat_history_length: int, default_count: int) -> int:
-		mapping={
-			"conversational": 2,
-			"follow_up": 16,
-			"comparative": 12,
-			"analytical": 8,
-			"generative": 8,
-			"factual": 6,
-		}
-		target=mapping.get(str(query_type or "").lower())
-		if target is None:
-			return min(default_count, chat_history_length)
-		return min(target, chat_history_length)
-
-	def _heuristic_message_count(self, query: str, chat_history_length: int) -> Tuple[int, bool]:
-		"""
-		Dynamically adjust history window based on query type.
-		
-		- Follow-up queries (short, referential): more history (up to 12)
-		- Standalone queries (long, self-contained): less history (4-6)
-		- Default: configured recent_message_count
-		
-		Vertical-agnostic — works for any domain.
-		
-		Args:
-			query: Current user query
-			chat_history_length: Number of messages in chat history
-			
-		Returns:
-			Tuple of (number of recent messages to include, detected_followup)
-		"""
-		if chat_history_length==0:
-			return 0, False
-		
-		query_lower=query.lower().strip()
-		query_words=query_lower.split()
-		word_count=len(query_words)
-		
-		# Short query with referential words → follow-up, needs more history
-		is_followup=(word_count <= 10 and any(indicator in query_lower for indicator in self._FOLLOWUP_INDICATORS))
-		
-		if is_followup:
-			# Give more history for follow-ups (up to 16 messages = 8 turns)
-			return min(16, chat_history_length), True
-		
-		# Long, self-contained query → standalone, needs less history
-		if word_count >= 20:
-			return min(6, chat_history_length), False
-		
-		# Default
-		return min(self.recent_message_count, chat_history_length), False
-
-	def _compute_adaptive_message_count(self, query: str, chat_history_length: int,
-										context_strategy: Optional[Any] = None) -> int:
-		"""
-		Use ContextPlan intent when available, with a local heuristic fallback.
-
-		The deterministic planner owns query classification. The local heuristic
-		remains as a safety net for obviously referential short follow-ups.
-		"""
-		heuristic_count, heuristic_followup=self._heuristic_message_count(query, chat_history_length)
-		if not context_strategy:
-			return heuristic_count
-
-		query_type=str(getattr(context_strategy, "query_type", "") or "").lower()
-		if not query_type or query_type == "unknown":
-			return heuristic_count
-
-		planned_count=self._planned_message_count(query_type, chat_history_length, self.recent_message_count)
-		if heuristic_followup and heuristic_count > planned_count:
-			return heuristic_count
-		return planned_count
-
-	@staticmethod
-	def _summary_budget_limit(max_tokens: int, adaptive_count: int) -> int:
-		"""
-		Summary is a backfill for conversational memory, not a peer of raw history.
-		As the retained raw history window grows, summary budget shrinks.
-		"""
-		if adaptive_count >= 12:
-			pct=0.06
-		elif adaptive_count >= 8:
-			pct=0.10
-		elif adaptive_count >= 4:
-			pct=0.16
-		else:
-			pct=0.20
-		return max(200, int(max_tokens * pct))
 	
 	def _count_tokens_tiktoken(self, text: str) -> int:
 		"""
@@ -341,7 +203,12 @@ class SmartContextManager:
 		resource_tokens_used=0
 		
 		# Step 1: Include recent messages (adaptive window based on query type)
-		adaptive_count=self._compute_adaptive_message_count(query, len(chat_history), context_strategy)
+		adaptive_count=compute_adaptive_message_count(
+			query,
+			len(chat_history),
+			self.recent_message_count,
+			context_strategy,
+		)
 		if adaptive_count > 0 and chat_history:
 			recent_messages=chat_history[-adaptive_count:]
 		else:
@@ -365,8 +232,18 @@ class SmartContextManager:
 		selected_tool_results=[]
 		if tool_results and used_tokens < effective_max_tokens:
 			available_tokens=min(effective_max_tokens - used_tokens, evidence_budget_limit)
-			selected_tool_results, dropped_count=self._prioritize_tool_results(
-				tool_results, available_tokens, tool_metadata_by_name)
+			selected_tool_results, dropped_count=prioritize_tool_results(
+				tool_results,
+				available_tokens,
+				count_message_tokens=self._count_message_tokens,
+				truncate_message=lambda message, max_tokens: truncate_envelope_or_raw(
+					message,
+					max_tokens,
+					token_counter=self.token_counter,
+					truncate_text=self._truncate_text,
+				),
+				tool_metadata_by_name=tool_metadata_by_name,
+			)
 			dropped_elements["tool_results"]=dropped_count
 			
 			# Count actual tokens used by selected tool results
@@ -385,7 +262,7 @@ class SmartContextManager:
 		
 		# Step 4: Include summaries if space permits
 		selected_summaries=None
-		summary_budget_limit=self._summary_budget_limit(effective_max_tokens, adaptive_count)
+		summary_budget_limit=compute_summary_budget_limit(effective_max_tokens, adaptive_count)
 		if summaries and used_tokens < effective_max_tokens:
 			summary_tokens=self.token_counter(summaries)
 			if used_tokens + summary_tokens <= effective_max_tokens and summary_tokens <= summary_budget_limit:
@@ -410,7 +287,7 @@ class SmartContextManager:
 		# Step 5: Include resources (rank by relevance if reranker available)
 		selected_resources=[]
 		if resources and used_tokens < effective_max_tokens:
-			ranked_resources=self._rank_resources(query, resources)
+			ranked_resources=rank_resources(query, resources, self.reranker)
 			
 			for resource, score in ranked_resources:
 				resource_text=str(resource.get("content", ""))
@@ -461,184 +338,7 @@ class SmartContextManager:
 									"summary": summary_tokens_used,
 									"resources": resource_tokens_used,
 								})
-	
-	def _rank_resources(self, query: str, resources: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], float]]:
-		"""
-		Rank resources by relevance to current query.
 		
-		If a reranker is available, uses it for semantic relevance scoring based on
-		resource names and summaries. Otherwise, uses original order as relevance proxy.
-		
-		Args:
-			query: Current user query
-			resources: List of resource dictionaries
-			
-		Returns:
-			List of (resource, score) tuples sorted by relevance (highest first)
-		"""
-		if not resources:
-			return []
-		
-		if self.reranker:
-			# Use reranker for semantic relevance
-			try:
-				# Create searchable text from resource name and content preview
-				resource_texts=[]
-				for resource in resources:
-					name=resource.get("name", "")
-					content=str(resource.get("content", ""))
-					# Use name + first 200 chars of content for ranking
-					preview=f"{name}: {content[:200]}"
-					resource_texts.append(preview)
-				
-				scores=self.reranker.rerank(query, resource_texts)
-				
-				# Combine resources with scores
-				ranked=list(zip(resources, scores))
-				ranked.sort(key=lambda x: x[1], reverse=True)
-				return ranked
-			except Exception as e:
-				logger.warning(f"Resource reranker failed, using original order: {e}")
-		
-		# Fallback: Use original order with decreasing scores
-		ranked=[]
-		for i, resource in enumerate(resources):
-			# Score from 0.5 to 0.3 based on position
-			score=0.5 - (0.2 * (i / max(len(resources), 1)))
-			ranked.append((resource, score))
-		
-		return ranked
-	
-	@staticmethod
-	def _tool_result_priority(message: BaseMessage,
-							  tool_metadata_by_name: Optional[Dict[str, Dict[str, Any]]] = None) -> Tuple[int, int]:
-		tool_name=str(getattr(message, "name", "") or "")
-		metadata=(tool_metadata_by_name or {}).get(tool_name, {})
-		provides=metadata.get("provides") or []
-		category=str(metadata.get("category", "") or "").lower()
-		category_rank={
-			"search": 0,
-			"analysis": 1,
-			"generation": 2,
-			"lookup": 3,
-		}.get(category, 4)
-		return (0 if provides else 1, category_rank)
-
-	def _prioritize_tool_results(self, tool_results: List[BaseMessage], max_tokens: int,
-								 tool_metadata_by_name: Optional[Dict[str, Dict[str, Any]]] = None) -> Tuple[
-		List[BaseMessage], int]:
-		"""
-		Prioritize and truncate tool results to fit token budget.
-		
-		Strategy:
-		1. Provider/evidence tools are prioritized over downstream synthesis tools
-		2. Keep the best evidence-bearing results in full when possible
-		3. Envelope-aware truncation: drop ``data`` first, keep ``summary`` + ``citations``
-		4. Preserve original chronological order in the final prompt
-		
-		Args:
-			tool_results: List of tool result messages
-			max_tokens: Maximum tokens available for tool results
-			
-		Returns:
-			Tuple of (selected tool results, count of dropped results)
-		"""
-		if not tool_results:
-			return [], 0
-		
-		# Calculate total tokens needed
-		total_tokens=sum(self._count_message_tokens(msg) for msg in tool_results)
-		
-		# If all results fit, return them as-is
-		if total_tokens <= max_tokens:
-			return tool_results, 0
-		
-		# Otherwise, prioritize irreplaceable evidence providers first, then
-		# consumer/synthesis tools. Preserve original order in the final prompt.
-		selected: List[Tuple[int, BaseMessage]]=[]
-		remaining_tokens=max_tokens
-		dropped_count=0
-		truncated_once=False
-		
-		candidates=sorted(
-			enumerate(tool_results),
-			key=lambda item: (self._tool_result_priority(item[1], tool_metadata_by_name), item[0]),
-		)
-		for original_index, result in candidates:
-			result_tokens=self._count_message_tokens(result)
-			
-			if result_tokens <= remaining_tokens:
-				# Result fits, include as-is
-				selected.append((original_index, result))
-				remaining_tokens-=result_tokens
-			elif not truncated_once and remaining_tokens > 100:  # Truncate if we have meaningful space
-				# Envelope-aware truncation: drop data, keep summary + citations
-				truncated_msg=self._truncate_envelope_or_raw(result, remaining_tokens)
-				selected.append((original_index, truncated_msg))
-				remaining_tokens-=self._count_message_tokens(truncated_msg)
-				dropped_count+=1
-				truncated_once=True
-			else:
-				# No more space, count as dropped
-				dropped_count+=1
-		
-		selected.sort(key=lambda item: item[0])
-		return [result for _, result in selected], dropped_count
-	
-	def _truncate_envelope_or_raw(self, message: BaseMessage, max_tokens: int) -> BaseMessage:
-		"""
-		Truncate a tool result message, preferring envelope-aware truncation.
-		
-		If the content is a ToolResultEnvelope JSON, drops ``data`` first while
-		preserving ``summary`` and ``citations``. Falls back to raw truncation.
-		"""
-		import json
-		content=str(message.content)
-		
-		try:
-			parsed=json.loads(content)
-			# Check if it's an envelope (has tool_name + status)
-			if isinstance(parsed, dict) and "tool_name" in parsed and "status" in parsed:
-				# Drop data first — summary + citations are the priority
-				parsed["data"]=None
-				parsed["truncated"]=True
-				slim=json.dumps(parsed)
-				slim_tokens=self.token_counter(slim)
-				if slim_tokens <= max_tokens:
-					return self._create_message_from_type(message, slim)
-				# Even without data it's too big — truncate summary
-				parsed["summary"]=self._truncate_text(parsed.get("summary", ""), max_tokens // 2)
-				return self._create_message_from_type(message, json.dumps(parsed))
-		except (json.JSONDecodeError, TypeError):
-			pass
-		
-		# Fallback: raw string truncation
-		truncated_content=self._truncate_text(content, max_tokens)
-		return self._create_message_from_type(message, truncated_content)
-	
-	def _create_message_from_type(self, original: BaseMessage, content: str) -> BaseMessage:
-		"""Create a new message of the same type with new content."""
-		if isinstance(original, HumanMessage):
-			return HumanMessage(content=content)
-		elif isinstance(original, AIMessage):
-			return AIMessage(
-				content=content,
-				additional_kwargs=getattr(original, "additional_kwargs", {}) or {},
-				response_metadata=getattr(original, "response_metadata", {}) or {},
-				tool_calls=getattr(original, "tool_calls", []) or [],
-				invalid_tool_calls=getattr(original, "invalid_tool_calls", []) or [],
-			)
-		elif isinstance(original, ToolMessage):
-			return ToolMessage(
-				content=content,
-				tool_call_id=getattr(original, "tool_call_id", ""),
-				name=getattr(original, "name", None),
-			)
-		elif isinstance(original, SystemMessage):
-			return SystemMessage(content=content)
-		else:
-			return AIMessage(content=content)
-	
 	def _truncate_text(self, text: str, max_tokens: int) -> str:
 		"""
 		Truncate text to fit within token budget.
