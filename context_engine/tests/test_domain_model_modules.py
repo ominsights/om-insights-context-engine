@@ -12,7 +12,7 @@ DOMAIN_MODELS = {
 		"ToolResultEnvelope",
 		"ToolStageResult",
 	],
-	"context_engine.evaluation.models": ["EvalEvent"],
+	"context_engine.grounding.evaluation.models": ["EvalEvent"],
 	"context_engine.grounding.models": [
 		"GroundingAction",
 		"GroundingEvaluationInput",
@@ -21,7 +21,7 @@ DOMAIN_MODELS = {
 		"GroundingMode",
 	],
 	"context_engine.memory.context_loading.models": ["ParallelLoadResult"],
-	"context_engine.phases.llm.models": ["ModelSelectionResult"],
+	"context_engine.pipeline.phases.llm.models": ["ModelSelectionResult"],
 }
 
 
@@ -33,8 +33,17 @@ REMOVED_CENTRAL_MODEL_MODULES = [
 	"context_engine.models.grounding",
 	"context_engine.models.model_selection",
 	"context_engine.models.tool_result_envelope",
+	"context_engine.evaluation.models",
 	"context_engine.fusion.models",
+	"context_engine.phases.llm.models",
 ]
+
+
+def _module_absent(module_name: str) -> bool:
+	try:
+		return importlib.util.find_spec(module_name) is None
+	except ModuleNotFoundError:
+		return True
 
 
 def test_domain_model_modules_import_cleanly():
@@ -53,7 +62,7 @@ def test_domain_model_modules_export_expected_names():
 
 def test_removed_central_model_modules_do_not_return():
 	for module_name in REMOVED_CENTRAL_MODEL_MODULES:
-		assert importlib.util.find_spec(module_name) is None
+		assert _module_absent(module_name)
 
 
 def test_central_models_package_has_no_domain_reexports():

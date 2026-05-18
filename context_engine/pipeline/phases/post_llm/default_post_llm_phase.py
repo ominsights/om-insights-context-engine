@@ -1,4 +1,4 @@
-# context_engine/phases/post_llm/default_post_llm_phase.py
+# context_engine/pipeline/phases/post_llm/default_post_llm_phase.py
 """
 Default Post-LLM Phase Implementation.
 
@@ -13,15 +13,15 @@ from context_engine.adapters.business_service.protocols import KnowledgeBaseUsag
 from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 from context_engine.models.request import Request
-from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
-from context_engine.phases.protocols import PostLLMPhaseProtocol
-from context_engine.phases.post_llm.hooks import (
+from context_engine.pipeline.phases.post_llm.protocols import PostTurnHookProtocol
+from context_engine.pipeline.phases.protocols import PostLLMPhaseProtocol
+from context_engine.pipeline.phases.post_llm.hooks import (
 	build_post_turn_hook_payload,
 	grounding_guard_result_for_hooks,
 	serialize_tool_results_for_hooks,
 	track_post_turn_hooks,
 )
-from context_engine.phases.post_llm.kb_usage import kb_entry_ids_from_context
+from context_engine.pipeline.phases.post_llm.kb_usage import kb_entry_ids_from_context
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")

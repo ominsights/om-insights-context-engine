@@ -1,4 +1,4 @@
-# context_engine/phases/llm/default_llm_phase.py
+# context_engine/pipeline/phases/llm/default_llm_phase.py
 """
 Default LLM Phase Implementation.
 
@@ -11,10 +11,10 @@ from typing import Any, List, Dict, Optional
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage
 
-from context_engine.phases.llm.protocols import ModelSelectorProtocol
-from context_engine.phases.protocols import LLMPhaseProtocol
+from context_engine.pipeline.phases.llm.protocols import ModelSelectorProtocol
+from context_engine.pipeline.phases.protocols import LLMPhaseProtocol
 from context_engine.exceptions.service import LLMInvocationError
-from context_engine.phases.llm.models import ModelSelectionResult
+from context_engine.pipeline.phases.llm.models import ModelSelectionResult
 from context_engine.models.phase_results import LLMResult
 from shared_layer.logging import StructuredLogger
 

@@ -3,10 +3,10 @@
 import asyncio
 from typing import Any, Dict, List, Optional
 
-from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
+from context_engine.pipeline.phases.post_llm.protocols import PostTurnHookProtocol
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
-from context_engine.phases.post_llm.kb_usage import (
+from context_engine.pipeline.phases.post_llm.kb_usage import (
 	build_token_usage,
 	kb_entry_ids_from_context,
 	normalized_values,

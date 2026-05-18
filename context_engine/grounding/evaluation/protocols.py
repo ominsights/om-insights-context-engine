@@ -8,7 +8,7 @@ Wired in: AnswerQualityContainer
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-	from context_engine.evaluation.models import EvalEvent
+	from context_engine.grounding.evaluation.models import EvalEvent
 
 __all__ = ["EvalEventStoreProtocol"]
 

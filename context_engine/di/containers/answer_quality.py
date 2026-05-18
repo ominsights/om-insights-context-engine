@@ -3,8 +3,8 @@
 from dependency_injector import containers, providers
 
 from context_engine.di.infra.config_values import as_bool, get_config_value
-from context_engine.evaluation.event_store import MongoEvalEventStore
-from context_engine.evaluation.event_writer import EvalEventWriter
+from context_engine.grounding.evaluation.event_store import MongoEvalEventStore
+from context_engine.grounding.evaluation.event_writer import EvalEventWriter
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver

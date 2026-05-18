@@ -73,7 +73,7 @@ from dependency_injector import providers
 
 class ContextEngineContainer(CoreInfraContainer):
     # Add providers to the smallest matching sub-container first.
-    # The parent should only wire phases/service boundaries or preserve aliases.
+    # The parent should only wire pipeline phase/cache boundaries or preserve aliases.
     answer_quality = providers.Container(AnswerQualityContainer, ...)
 ```
 

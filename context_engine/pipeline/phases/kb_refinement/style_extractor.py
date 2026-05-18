@@ -1,4 +1,4 @@
-# context_engine/phases/kb_refinement/style_extractor.py
+# context_engine/pipeline/phases/kb_refinement/style_extractor.py
 """
 Style Extractor — Level 2 KB Architecture.
 

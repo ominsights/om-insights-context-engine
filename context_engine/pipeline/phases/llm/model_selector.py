@@ -2,8 +2,8 @@
 
 from typing import Any, Dict, Optional
 
-from context_engine.phases.llm.protocols import ModelSelectorProtocol
-from context_engine.phases.llm.models import ModelSelectionResult
+from context_engine.pipeline.phases.llm.protocols import ModelSelectorProtocol
+from context_engine.pipeline.phases.llm.models import ModelSelectionResult
 
 
 class DefaultModelSelector(ModelSelectorProtocol):

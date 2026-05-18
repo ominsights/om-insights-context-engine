@@ -192,7 +192,7 @@ I found that in the document evidence used for this answer."
 
 | Component | File | Purpose |
 |-----------|------|---------|
-| LLM Invocation | `phases/llm/default_llm_phase.py` | Provider call and response extraction |
+| LLM Invocation | `pipeline/phases/llm/default_llm_phase.py` | Provider call and response extraction |
 | Pipeline Orchestration | `pipeline/orchestrator.py` | Select and run the query/semantic-cache recipes |
 
 ### Timeouts & Error Handling
@@ -456,6 +456,7 @@ om-insights-context-engine/
 │   │   ├── orchestrator.py             # Thin recipe selector
 │   │   ├── protocols.py                # Request processor + step contracts
 │   │   ├── recipes/                    # Query, semantic-cache, structured extraction
+│   │   ├── phases/                     # Coarse phase adapters used by recipes
 │   │   └── steps/                      # Query and Pre-LLM capability steps
 │   │
 │   ├── memory/
@@ -516,8 +517,8 @@ om-insights-context-engine/
 │   │   ├── container_manager.py
 │   │   └── context_engine_container.py
 │   │
-│   ├── grounding/                      # Answer grounding guard
-│   ├── evaluation/                     # Eval event writer/store
+│   ├── grounding/                      # Answer grounding guard + eval telemetry
+│   │   └── evaluation/                 # Eval event writer/store
 │   └── observability/                  # Telemetry & logging
 │
 ├── pyproject.toml          # Dependency source of truth

@@ -3,10 +3,10 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from context_engine.evaluation.models import EvalEvent
-from context_engine.evaluation.protocols import EvalEventStoreProtocol
+from context_engine.grounding.evaluation.models import EvalEvent
+from context_engine.grounding.evaluation.protocols import EvalEventStoreProtocol
 from context_engine.grounding.models import GroundingGuardResult
-from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
+from context_engine.pipeline.phases.post_llm.protocols import PostTurnHookProtocol
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine.eval")
