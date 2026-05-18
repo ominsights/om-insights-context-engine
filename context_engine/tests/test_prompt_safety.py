@@ -4,9 +4,9 @@ from types import SimpleNamespace
 import pytest
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
-from context_engine.client.mcp.artifacts import ToolArtifact
-from context_engine.client.mcp.tool_result_prompt_safety import prompt_safe_tool_result_text
-from context_engine.client.mcp.tool_executor import ToolInvoker
+from context_engine.integrations.mcp_server.materialization.artifact_board import ToolArtifact
+from context_engine.integrations.mcp_server.postprocessing.tool_result_prompt_safety import prompt_safe_tool_result_text
+from context_engine.integrations.mcp_server.execution.invoker import ToolInvoker
 from context_engine.fusion.prompt.prompt_builder import PromptBuilder
 
 

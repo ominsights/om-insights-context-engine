@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from context_engine.client.mcp.protocols import ToolExecutorProtocol
+from context_engine.integrations.mcp_server.protocols import ToolExecutorProtocol
 from context_engine.fusion.protocols import (
     ActiveFocusResolverProtocol,
     ContextNeedsDetectorProtocol,

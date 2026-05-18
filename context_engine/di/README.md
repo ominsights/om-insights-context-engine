@@ -51,7 +51,7 @@ provider wiring lives in responsibility-named sub-containers.
 | `containers/model_routing.py` | Request-aware model selector |
 | `containers/answer_quality.py` | Grounding guard and eval-event hook/store |
 | `containers/post_turn.py` | Post-response persistence coordinator |
-| `mcp_client_container.py` | CE-to-MCP client boundary |
+| `mcp_server_integration_container.py` | CE-to-MCP Server adapter boundary |
 | `container_manager.py` | Singleton lifecycle management |
 
 ## Usage

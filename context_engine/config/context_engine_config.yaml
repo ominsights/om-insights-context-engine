@@ -304,7 +304,7 @@ mcp:
 
   # Tool Execution Configuration
   tool_execution:
-    # Per-tool cap. The MCP client also bounds this by the remaining request
+    # Per-tool cap. The MCP Server adapter also bounds this by the remaining request
     # deadline before each execution/recovery attempt.
     timeout_seconds: 18.0
 

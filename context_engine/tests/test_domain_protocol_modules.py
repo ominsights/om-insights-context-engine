@@ -10,8 +10,15 @@ DOMAIN_PROTOCOLS = {
 		"ResponseCacheProtocol",
 		"SimilarityEvaluatorProtocol",
 	],
-	"context_engine.client.mcp.protocols": [
+	"context_engine.integrations.mcp_server.protocols": [
+		"LLMClient",
+		"MCPTransport",
+		"PostProcessor",
+		"ToolExecutor",
 		"ToolExecutorProtocol",
+		"ToolLoader",
+		"ToolSelector",
+		"Tracer",
 	],
 	"context_engine.evaluation.protocols": [
 		"EvalEventStoreProtocol",

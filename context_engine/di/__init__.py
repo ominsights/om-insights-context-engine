@@ -7,7 +7,7 @@ Architecture:
 - context_engine.di.infra: Foundation factories, env overlays, guards, validation
 - ContextEngineContainer: Pipeline-story feature orchestrator
 - context_engine.di.containers: Responsibility-named feature sub-containers
-- MCPClientContainer: MCP client subcontainer
+- MCPServerIntegrationContainer: MCP Server integration subcontainer
 - ContainerManager: Singleton lifecycle management
 
 To extend with new features:
@@ -21,9 +21,9 @@ To extend with new features:
 from context_engine.di.container_manager import ContainerManager
 from context_engine.di.context_engine_container import (ContextEngineContainer, validate_container_configuration, )
 from context_engine.di.core_infra_container import (CoreInfraContainer, validate_core_configuration, )
-from context_engine.di.mcp_client_container import MCPClientContainer
+from context_engine.di.mcp_server_integration_container import MCPServerIntegrationContainer
 
 __all__=[  # Containers
-	"CoreInfraContainer", "ContextEngineContainer", "MCPClientContainer",  # Lifecycle
+	"CoreInfraContainer", "ContextEngineContainer", "MCPServerIntegrationContainer",  # Lifecycle
 	"ContainerManager",  # Validation
 	"validate_core_configuration", "validate_container_configuration", ]

@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from context_engine.client.mcp.protocols import ToolExecutorProtocol
+from context_engine.integrations.mcp_server.protocols import ToolExecutorProtocol
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol
 

@@ -19,7 +19,7 @@ from context_engine.di.containers import (
     PostTurnContainer,
 )
 from context_engine.di.core_infra_container import CoreInfraContainer, validate_core_configuration
-from context_engine.di.mcp_client_container import MCPClientContainer
+from context_engine.di.mcp_server_integration_container import MCPServerIntegrationContainer
 from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.phases.kb_refinement.default_kb_refinement_phase import KBRefinementPhase
 from context_engine.phases.kb_refinement.style_extractor import StyleExtractor
@@ -79,7 +79,7 @@ class ContextEngineContainer(CoreInfraContainer):
 
     # Step 1: Tool discovery, selection, preparation, execution, and recovery.
     mcp = providers.Container(
-        MCPClientContainer,
+        MCPServerIntegrationContainer,
         config=CoreInfraContainer.config.mcp,
         tool_cache=mcp_tool_cache,
         shared_llm=CoreInfraContainer.fast_llm,
@@ -151,7 +151,7 @@ class ContextEngineContainer(CoreInfraContainer):
         context_loader=context_loader,
         parallel_loader=parallel_context_loader,
         mcp_assembler=mcp_context_assembler,
-        tool_executor=mcp.mcp_client,
+        tool_executor=mcp.tool_stage_adapter,
         prompt_builder=prompt_builder,
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,

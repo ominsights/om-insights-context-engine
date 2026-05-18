@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional
 
 from langchain_core.messages import BaseMessage, HumanMessage
 
-from context_engine.client.mcp.tool_result_prompt_safety import prompt_safe_tool_message
+from context_engine.integrations.mcp_server.postprocessing.tool_result_prompt_safety import prompt_safe_tool_message
 from context_engine.fusion.protocols import PromptBuilderProtocol
 from context_engine.fusion.prompt.message_builder import DefaultMessageBuilder
 from context_engine.fusion.optimization.smart_context_manager import SmartContextManager
@@ -207,7 +207,7 @@ class PromptBuilder(PromptBuilderProtocol):
 		1. System prefix with instructions and context from MCP context
 		2. Conversation history from memory (optimized if context manager available)
 		3. Current user query
-		4. Tool selection message (if tools were selected by MCP client)
+		4. Tool selection message (if tools were selected by the MCP Server adapter)
 		5. Tool result messages (if tools were executed, optimized if context manager available)
 		6. Rolling summary for long-term context awareness (optimized if context manager available)
 		
