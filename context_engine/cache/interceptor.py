@@ -29,11 +29,12 @@ from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.response.hit_response_builder import build_exact_cache_hit_bundle
 from context_engine.cache.response.strategy_metadata import merge_cache_strategy
 from context_engine.cache.response.write_back import cache_write_allowed, schedule_response_cache_write
-from context_engine.cache.cache_hit_hooks import (
-	build_cache_hit_hook_payload,
-	run_cache_hit_hooks,
+from context_engine.cache.exact_cache_hit_hooks import (
+	build_exact_cache_hit_hook_payload,
+	run_exact_cache_hit_hooks,
 )
-from context_engine.cache.interceptor_helpers import inject_recent_messages, should_cache
+from context_engine.cache.request_enrichment import inject_recent_messages
+from context_engine.cache.write_eligibility import is_response_cacheable
 from context_engine.cache.protocols import ResponseCacheProtocol
 from context_engine.models.mcp_response import (
 	CacheMetadata,
@@ -117,7 +118,7 @@ class CacheInterceptor:
 				"severity": "info",
 			})
 
-		# ── DEDUP CHECK (Layer 2) ────────────────────────────────
+		# ── RESPONSE CACHE LOOKUP (Layer 2) ──────────────────────
 		if not skip_cache:
 			try:
 				# Inject recent user messages for context-aware session cache matching.
@@ -130,7 +131,7 @@ class CacheInterceptor:
 				cache_check_time = time.time() - cache_start
 
 				if cached:
-					tier = cached.get("cache_tier", "dedup")
+					tier = cached.get("cache_tier", "unknown")
 					logger.info(
 						f"[{trace_id}] Cache hit ({tier}) for business {request.business_id} "
 						f"session {request.session_id} "
@@ -144,7 +145,7 @@ class CacheInterceptor:
 							cached=cached,
 							cache_check_time_ms=cache_check_time * 1000,
 						)
-						self._schedule_cache_hit_hooks(
+						self._schedule_exact_cache_hit_hooks(
 							request=request,
 							trace_id=trace_id,
 							tier=tier,
@@ -160,7 +161,7 @@ class CacheInterceptor:
 						# Do not return here. Let the pipeline run Phase 2 and 3.
 
 				logger.debug(
-					f"[{trace_id}] Dedup miss for business {request.business_id} "
+					f"[{trace_id}] Response cache miss for business {request.business_id} "
 					f"(check_time: {cache_check_time * 1000:.2f}ms)"
 				)
 
@@ -185,8 +186,8 @@ class CacheInterceptor:
 			cache_tier = "semantic"
 			cache_hit = True
 
-		# ── DEDUP WRITE (fire-and-forget, never blocks response) ──
-		if should_cache(result) and not cache_hit:
+		# ── RESPONSE CACHE WRITE (fire-and-forget) ───────────────
+		if is_response_cacheable(result) and not cache_hit:
 			if not cache_write_allowed(request):
 				logger.info(f"[{trace_id}] Cache write skipped via execution policy")
 			else:
@@ -215,12 +216,12 @@ class CacheInterceptor:
 
 		return result
 
-	def _schedule_cache_hit_hooks(self, *, request: Request, trace_id: str, tier: str,
-								  cached: Dict[str, Any], response: CEResponseData) -> None:
+	def _schedule_exact_cache_hit_hooks(self, *, request: Request, trace_id: str, tier: str,
+										cached: Dict[str, Any], response: CEResponseData) -> None:
 		"""Dispatch lightweight hook events for cache hits that bypass the service."""
 		if not self.post_turn_hooks:
 			return
-		payload=build_cache_hit_hook_payload(
+		payload=build_exact_cache_hit_hook_payload(
 			request=request,
 			trace_id=trace_id,
 			tier=tier,
@@ -228,7 +229,7 @@ class CacheInterceptor:
 			response=response,
 		)
 		asyncio.create_task(
-			run_cache_hit_hooks(
+			run_exact_cache_hit_hooks(
 				hooks=self.post_turn_hooks,
 				hook_timeout_seconds=self.post_turn_hook_timeout_seconds,
 				payload=payload,

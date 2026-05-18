@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
-from context_engine.client.mcp.prompt_safety import sanitize_artifact_payload_for_prompt
+from context_engine.client.mcp.tool_result_prompt_safety import sanitize_artifact_payload_for_prompt
 from shared_layer.utils import estimate_payload_tokens
 
 _INTRINSIC_CONTEXT_ARTIFACTS = {"request_context"}

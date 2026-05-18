@@ -6,8 +6,9 @@ The cache package has two runtime planes:
 
 cache/
 ├── interceptor.py  Public response-cache facade used by handler.py
-├── cache_hit_hooks.py      Exact-cache-hit hook dispatch
-├── interceptor_helpers.py  Interceptor request enrichment and write eligibility
+├── exact_cache_hit_hooks.py  Exact-cache-hit hook dispatch
+├── request_enrichment.py    Pre-lookup request enrichment
+├── write_eligibility.py     Response-cache write eligibility
 ├── core/           Shared primitives
 │   ├── similarity_evaluator.py   Semantic matching primitive
 │   ├── embedding_service.py      Local embedding model

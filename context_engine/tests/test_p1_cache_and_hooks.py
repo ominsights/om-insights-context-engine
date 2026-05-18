@@ -9,7 +9,10 @@ from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.response.write_back import schedule_response_cache_write
-from context_engine.cache.cache_hit_hooks import build_cache_hit_hook_payload, run_cache_hit_hooks
+from context_engine.cache.exact_cache_hit_hooks import (
+	build_exact_cache_hit_hook_payload,
+	run_exact_cache_hit_hooks,
+)
 from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.grounding.models import GroundingAction, GroundingGuardResult, GroundingMode
@@ -303,7 +306,7 @@ async def test_cache_hit_hook_uses_lightweight_event():
 		response_mode="auto",
 		context_strategy=ContextStrategyTrace().to_response_dict(),
 	)
-	payload=build_cache_hit_hook_payload(
+	payload=build_exact_cache_hit_hook_payload(
 		request=request,
 		trace_id="trace-1",
 		tier="exact",
@@ -311,7 +314,7 @@ async def test_cache_hit_hook_uses_lightweight_event():
 		response=response,
 	)
 
-	await run_cache_hit_hooks(
+	await run_exact_cache_hit_hooks(
 		hooks=interceptor.post_turn_hooks,
 		hook_timeout_seconds=interceptor.post_turn_hook_timeout_seconds,
 		payload=payload,

@@ -10,7 +10,7 @@ from typing import Any
 from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from context_engine.client.mcp.prompt_safety import prompt_safe_tool_result_text
+from context_engine.client.mcp.tool_result_prompt_safety import prompt_safe_tool_result_text
 from context_engine.memory.session_memory.langchain_history_adapter import LCMessageHistoryAdapter
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.mcp_response import InternalResponseBundle
@@ -51,11 +51,11 @@ class SemanticCacheContinuationRecipe:
 		tracker.start_stage("session_cache_prompt")
 
 		cached_response=session_payload.get("response", "")
-		cached_tools=session_payload.get("tool_results", [])
+		cached_tool_results=session_payload.get("tool_results", [])
 
 		context_parts=[]
-		for chunk in cached_tools:
-			content=prompt_safe_tool_result_text(chunk)
+		for cached_tool_result in cached_tool_results:
+			content=prompt_safe_tool_result_text(cached_tool_result)
 			if content:
 				context_parts.append(content)
 
@@ -71,7 +71,7 @@ class SemanticCacheContinuationRecipe:
 			HumanMessage(content=request.query),
 		]
 
-		tracker.end_stage("session_cache_prompt", metadata={"cached_chunks": len(cached_tools)})
+		tracker.end_stage("session_cache_prompt", metadata={"cached_chunks": len(cached_tool_results)})
 
 		cache_strategy=cache_context_trace(
 			cache_tier="semantic",
@@ -91,7 +91,7 @@ class SemanticCacheContinuationRecipe:
 			llm_result=llm_result,
 			context_strategy=cache_strategy,
 			mcp_context=semantic_cache_context,
-			tool_messages=cached_tools,
+			tool_messages=cached_tool_results,
 			tool_stage_summary={},
 			response_mode=session_payload.get("response_mode", "auto"),
 			pass1_response_text=None,
@@ -149,7 +149,7 @@ class SemanticCacheContinuationRecipe:
 			response_mode=session_payload.get("response_mode", "auto"),
 			context_strategy=cache_strategy.to_response_dict(),
 			debug_logs=["Session cache hit - Phase 1 skipped"] if request.debug else [],
-			tool_results=cached_tools,
+			tool_results=cached_tool_results,
 			combined_token_usage=llm_result.token_usage,
 		)
 		return InternalResponseBundle(

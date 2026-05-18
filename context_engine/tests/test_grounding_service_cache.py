@@ -4,7 +4,7 @@ import pytest
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from context_engine.cache.response.strategy_metadata import cache_context_strategy
-from context_engine.cache.cache_hit_hooks import build_cache_hit_hook_payload
+from context_engine.cache.exact_cache_hit_hooks import build_exact_cache_hit_hook_payload
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
@@ -251,7 +251,7 @@ def test_exact_cache_hit_reuses_stored_guard_metadata_in_hook_payload():
 			cached={"context_strategy": strategy.to_response_dict()},
 		),
 	)
-	payload=build_cache_hit_hook_payload(
+	payload=build_exact_cache_hit_hook_payload(
 		request=request,
 		trace_id="trace-ground",
 		tier="exact",
