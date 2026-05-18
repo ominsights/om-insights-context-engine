@@ -8,7 +8,7 @@ with configurable timeouts for graceful degradation.
 import asyncio
 from typing import Optional, Dict, Any
 
-from context_engine.integrations.business_service.protocols import KnowledgeBaseContextClientProtocol
+from context_engine.adapters.business_service.protocols import KnowledgeBaseContextClientProtocol
 from context_engine.memory.context_loading.protocols import ParallelLoaderProtocol
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.context_loading.models import ParallelLoadResult

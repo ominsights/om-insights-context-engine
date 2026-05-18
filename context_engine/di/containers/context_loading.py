@@ -2,7 +2,7 @@
 
 from dependency_injector import containers, providers
 
-from context_engine.integrations.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
+from context_engine.adapters.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
 from context_engine.memory.context_loading.context_loader import ContextLoader
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 

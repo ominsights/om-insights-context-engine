@@ -9,7 +9,7 @@ Runs in background after response is returned to user.
 import asyncio
 from typing import Any, Dict, List, Literal, Optional, Set
 
-from context_engine.integrations.business_service.protocols import KnowledgeBaseUsageTrackerProtocol
+from context_engine.adapters.business_service.protocols import KnowledgeBaseUsageTrackerProtocol
 from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
 from context_engine.models.phase_results import PreLLMResult, LLMResult
 from context_engine.models.request import Request

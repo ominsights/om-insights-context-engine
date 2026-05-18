@@ -6,6 +6,6 @@ Memory owns conversation state only:
 - ``persistence``: post-turn session and summary writes
 - ``session_memory`` / ``business_memory``: storage adapters
 
-External HTTP adapters live under ``integrations/``. LLM provider wrappers live
+External HTTP adapters live under ``adapters/``. LLM provider wrappers live
 under ``llm/``.
 """
