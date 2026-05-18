@@ -5,7 +5,6 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 from context_engine.cache.response.strategy_metadata import cache_context_strategy
 from context_engine.cache.cache_hit_hooks import build_cache_hit_hook_payload
-from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
@@ -239,7 +238,6 @@ def test_exact_cache_hit_reuses_stored_guard_metadata_in_hook_payload():
 		grounding_reason="document_grounded_evidence_present",
 		guard_schema_version="grounding_guard.v1",
 	)
-	interceptor=CacheInterceptor(service=object(), enabled=False)
 	response=CEResponseData(
 		request_id=request.request_id,
 		trace_id="trace-ground",
