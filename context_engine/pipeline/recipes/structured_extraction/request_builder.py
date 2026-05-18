@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from context_engine.models.request import Request
-from context_engine.structured_extraction.models import StructuredExtractionRequest
+from context_engine.pipeline.recipes.structured_extraction.models import StructuredExtractionRequest
 
 
 def build_structured_extraction_request(

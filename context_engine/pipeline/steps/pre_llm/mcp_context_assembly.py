@@ -1,0 +1,64 @@
+"""Pre-LLM MCP context assembly step."""
+
+from typing import Any
+
+from context_engine.fusion.protocols import MCPContextAssemblerProtocol
+from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.protocols import PipelineStepProtocol
+
+
+class MCPContextAssemblyStep(PipelineStepProtocol):
+    """Assemble MCPContext and attach response-safe strategy tracing."""
+
+    name = "mcp_context_assembly"
+
+    def __init__(self, mcp_assembler: MCPContextAssemblerProtocol):
+        self.mcp_assembler = mcp_assembler
+
+    def should_run(self, context: PipelineContext) -> bool:
+        return True
+
+    async def execute(self, context: PipelineContext) -> PipelineContext:
+        request = context.request
+        context_needs = context.context_needs
+        mcp_context = self.mcp_assembler.assemble(
+            request,
+            context.langchain_memory,
+            context.business_resources,
+            context.tracker,
+        )
+        mcp_context.context_strategy = ContextStrategyTrace.from_plan(context_needs)
+        if context.active_focus:
+            mcp_context.memory["active_focus"] = context.active_focus.model_dump()
+            mcp_context.context_strategy.set_active_focus(context.active_focus)
+        mcp_context.context_strategy.mark_actual(
+            cross_session_loaded=bool(mcp_context.memory.get("previous_session_context")),
+            kb_entries_loaded=self._count_kb_entries(getattr(mcp_context, "kb_context", None)),
+            idempotency_key_present=bool(
+                getattr(request, "idempotency_key", None)
+                or (getattr(request, "metadata", None) or {}).get("idempotency_key")
+            ),
+        )
+
+        if context_needs and getattr(context_needs, "refinement_applied", False):
+            mcp_context.memory["query_rewrite"] = (
+                f"Original query: {getattr(context_needs, 'original_query', context.original_query)}\n"
+                f"Effective query: {getattr(context_needs, 'effective_query', request.query)}\n"
+                f"Intent: {getattr(context_needs, 'refinement_intent', context_needs.query_type)}"
+            )
+
+        context.mcp_context = mcp_context
+        return context
+
+    @staticmethod
+    def _count_kb_entries(kb_context: Any) -> int:
+        """Count resolved KB entries without exposing their content."""
+        if not kb_context:
+            return 0
+        if getattr(kb_context, "trace", None):
+            return len(kb_context.trace or [])
+        total = 0
+        for field in ("policies", "style_guides", "checklists", "terminologies", "templates", "exemplars"):
+            total += len(getattr(kb_context, field, None) or [])
+        return total

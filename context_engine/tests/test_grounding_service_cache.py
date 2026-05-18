@@ -13,7 +13,7 @@ from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.mcp_response import CEResponseData
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
-from context_engine.service.context_engine_service import ContextEngineService
+from context_engine.pipeline.orchestrator import ContextEnginePipelineOrchestrator
 
 
 def _request(**overrides):
@@ -113,7 +113,7 @@ class _FailingGuard:
 def _service(*, pre_llm=None, llm_text="The payment cap is 100.", guard=None, post=None, telemetry=None):
 	post=post or _Post()
 	llm=_LLM(llm_text)
-	return ContextEngineService(
+	return ContextEnginePipelineOrchestrator(
 		pre_llm_phase=_PreLLM(pre_llm) if pre_llm else None,
 		llm_phase=llm,
 		post_llm_phase=post,

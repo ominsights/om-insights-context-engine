@@ -1,6 +1,6 @@
 """Observability contracts.
 
-Used by: ContextEngineService
+Used by: ContextEnginePipelineOrchestrator
 Implemented by: TelemetryCoordinator
 Wired in: CoreInfraContainer
 """

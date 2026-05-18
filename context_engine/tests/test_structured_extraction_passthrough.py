@@ -6,7 +6,7 @@ pytest.importorskip("langchain_classic")
 
 from langchain_core.messages import ToolMessage
 
-from context_engine.structured_extraction.result_extractor import StructuredToolResultExtractor
+from context_engine.pipeline.recipes.structured_extraction.result_extractor import StructuredToolResultExtractor
 
 
 def test_structured_passthrough_uses_tool_structured_data_without_rewrite():
