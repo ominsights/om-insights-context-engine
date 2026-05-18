@@ -37,7 +37,7 @@ class ContextEngineException(OmInsightsException):
 		raise ContextEngineException(
 			message="Failed to process request",
 			stage="tool_execution",
-			component="MCPClient",
+			component="MCPServerToolStageAdapter",
 			details={"tool_name": "get_data"}
 		)
 	"""
@@ -50,7 +50,7 @@ class ContextEngineException(OmInsightsException):
 			message: Human-readable error message
 			details: Optional dictionary containing additional error context
 			stage: Processing stage where error occurred (e.g., context_loading, tool_execution)
-			component: Component name where error originated (e.g., MCPClient, RedisStore)
+			component: Component name where error originated (e.g., MCPServerToolStageAdapter, RedisStore)
 			cause: Original exception that caused this error (for exception chaining)
 		"""
 		super().__init__(message=message, details=details, stage=stage, component=component, cause=cause)

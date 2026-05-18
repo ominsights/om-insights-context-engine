@@ -128,7 +128,7 @@ STEP 4: Build Prompt
 |-----------|------|---------|
 | Context Loader | `memory/context_loading/context_loader.py` | Load session from Redis |
 | Parallel Loader | `memory/context_loading/parallel_context_loader.py` | Load resources, KB, and summaries |
-| MCP Client | `client/mcp/client.py` | Coordinate MCP tool discovery, selection, preparation, execution, recovery, and materialization |
+| MCP Server Adapter | `integrations/mcp_server/adapter.py` | Coordinate MCP Server tool discovery, selection, preparation, execution, recovery, materialization, and postprocessing |
 | Prompt Builder | `fusion/prompt/prompt_builder.py` | Assemble final prompt |
 
 ### Timeouts & Error Handling
@@ -534,7 +534,7 @@ om-insights-context-engine/
 | `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
 | `memory/context_loading/context_loader.py` | PRE-LLM session loading |
 | `fusion/prompt/prompt_builder.py` | How prompts are assembled |
-| `client/mcp/client.py` | How tools are executed |
+| `integrations/mcp_server/adapter.py` | How MCP Server tools are discovered, selected, prepared, executed, and recovered |
 | `scope/evidence_scope.py` | Trusted document/project evidence-scope policy |
 | `config/context_engine_config.yaml` | All configuration |
 
@@ -546,7 +546,7 @@ The Context Engine is designed to be **pluggable** and **lean**:
 
 **Protocol Interfaces**:
 - `memory/context_loading/protocols.py` - Swap context loading implementations
-- `client/mcp/protocols.py` - Swap tool execution implementations
+- `integrations/mcp_server/protocols.py` - Swap the CE-facing MCP Server tool-stage adapter
 - `fusion/protocols.py` - Swap prompt/context assembly implementations
 - `memory/persistence/protocols.py` - Swap persistence implementations
 - `cache/protocols.py`, `grounding/protocols.py`, and `service/protocols.py` - Keep cache, guard, and facade boundaries plug-and-play
