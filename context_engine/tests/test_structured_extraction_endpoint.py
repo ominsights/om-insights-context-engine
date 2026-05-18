@@ -1,3 +1,8 @@
+"""Structured extraction router tests."""
+
+# Keep importorskip before route imports so optional LangChain deps skip cleanly.
+# ruff: noqa: E402
+
 from types import SimpleNamespace
 
 import pytest

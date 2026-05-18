@@ -1,7 +1,7 @@
-"""Semantic session-cache hit continuation for the CE pipeline.
+"""Semantic session-cache hit continuation recipe for the CE pipeline.
 
-This module keeps the cache-hit continuation path out of the main service
-orchestrator without changing the public request-processing contract.
+This module keeps the cache-hit continuation path out of the main orchestrator
+without changing the public request-processing contract.
 """
 
 from types import SimpleNamespace
@@ -15,15 +15,32 @@ from context_engine.memory.session_memory.langchain_history_adapter import LCMes
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.phase_results import PreLLMResult
+from context_engine.pipeline.response_builder import build_public_response, cache_context_trace
+from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
 from shared_layer.logging import StructuredLogger
 
 logger=StructuredLogger.get_logger("context-engine")
 
 
-class SemanticCacheHitMixin:
-	"""Mixin for the semantic session-cache continuation path."""
+class SemanticCacheContinuationRecipe:
+	"""Run the semantic session-cache continuation path as an explicit recipe."""
 
-	async def _handle_semantic_cache_hit(
+	def __init__(
+		self,
+		*,
+		llm_phase: Any,
+		post_llm_phase: Any,
+		session_memory_store: Any,
+		summarization_language_model: Any,
+		grounding_step: AnswerGroundingStep,
+	):
+		self.llm_phase=llm_phase
+		self.post_llm_phase=post_llm_phase
+		self.session_memory_store=session_memory_store
+		self.summarization_language_model=summarization_language_model
+		self.grounding_step=grounding_step
+
+	async def run(
 		self,
 		*,
 		request: Any,
@@ -56,7 +73,7 @@ class SemanticCacheHitMixin:
 
 		tracker.end_stage("session_cache_prompt", metadata={"cached_chunks": len(cached_tools)})
 
-		cache_strategy=self._cache_context_trace(
+		cache_strategy=cache_context_trace(
 			cache_tier="semantic",
 			cache_hit=True,
 			base=session_payload.get("context_strategy"),
@@ -69,7 +86,7 @@ class SemanticCacheHitMixin:
 		)
 
 		llm_result=await self.llm_phase.execute(messages, semantic_cache_context, tracker)
-		grounding_result=await self._run_grounding_guard(
+		grounding_result=await self.grounding_step.run(
 			request=request,
 			llm_result=llm_result,
 			context_strategy=cache_strategy,
@@ -109,7 +126,7 @@ class SemanticCacheHitMixin:
 				response_mode=session_payload.get("response_mode", "auto"),
 				_tool_stage_summary={},
 				policy=semantic_cache_context.policy,
-				grounding_guard_result=self._grounding_result_to_dict(grounding_result),
+				grounding_guard_result=AnswerGroundingStep.result_to_dict(grounding_result),
 			)
 			synthetic_pre_llm=PreLLMResult(
 				final_messages=[],
@@ -125,7 +142,7 @@ class SemanticCacheHitMixin:
 		tracker.record_metric("token_usage", llm_result.token_usage)
 		tracker.complete(response=llm_result.response_text, status="success", metadata={"session_cache_hit": True})
 
-		public=self._build_public_response(
+		public=build_public_response(
 			request=request,
 			tracker=tracker,
 			response_text=llm_result.response_text,
@@ -138,5 +155,5 @@ class SemanticCacheHitMixin:
 		return InternalResponseBundle(
 			public=public,
 			tool_messages=[],
-			grounding_guard_result=self._grounding_result_to_dict(grounding_result),
+			grounding_guard_result=AnswerGroundingStep.result_to_dict(grounding_result),
 		)

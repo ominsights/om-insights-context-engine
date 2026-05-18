@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from context_engine.models.execution_warning import ExecutionWarning
 from context_engine.models.request import Request
-from context_engine.pipeline.orchestrator import ContextEnginePipelineOrchestrator
+from context_engine.pipeline.response_builder import build_public_response
 
 
 def test_public_response_filters_info_only_execution_warnings():
@@ -29,7 +29,7 @@ def test_public_response_filters_info_only_execution_warnings():
 		],
 	)
 
-	response=ContextEnginePipelineOrchestrator._build_public_response(
+	response=build_public_response(
 		request=request,
 		tracker=tracker,
 		response_text="Hello!",

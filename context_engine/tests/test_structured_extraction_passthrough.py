@@ -1,3 +1,8 @@
+"""Structured extraction passthrough tests."""
+
+# Keep importorskip before LangChain imports so optional deps skip cleanly.
+# ruff: noqa: E402
+
 import json
 
 import pytest

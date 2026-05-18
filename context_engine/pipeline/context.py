@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
 
@@ -24,6 +25,14 @@ class PipelineContext:
     final_messages: Any = None
     debug_logs: list[str] = field(default_factory=list)
     pre_llm_result: Optional[PreLLMResult] = None
+    llm_result: Any = None
+    pass1_response_text: Optional[str] = None
+    response_mode: str = "auto"
+    evidence_messages: list[Any] = field(default_factory=list)
+    context_strategy: Any = None
+    kb_refinement_triggered: bool = False
+    grounding_result: Any = None
+    response_bundle: Optional[InternalResponseBundle] = None
 
     def __post_init__(self) -> None:
         if not self.original_query:

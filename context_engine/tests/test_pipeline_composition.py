@@ -5,8 +5,11 @@ from dataclasses import dataclass
 import pytest
 
 from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.registry import StepRegistry
 from context_engine.pipeline.recipes.pre_llm import build_pre_llm_pipeline
+from context_engine.pipeline.recipes.query import QueryPipelineRecipe
 from context_engine.pipeline.runner import PipelineRunner
+from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
 
 
 @dataclass
@@ -63,3 +66,54 @@ def test_pre_llm_recipe_preserves_canonical_step_order():
         "tool_execution",
         "prompt_build",
     ]
+
+
+def test_query_recipe_preserves_canonical_step_order():
+    recipe = QueryPipelineRecipe(
+        pre_llm_phase=object(),
+        llm_phase=object(),
+        post_llm_phase=object(),
+        kb_refinement_phase=None,
+        grounding_step=AnswerGroundingStep(
+            grounding_guard=None,
+            grounding_mode_deriver=None,
+            grounding_evidence_extractor=None,
+        ),
+    )
+
+    assert recipe._runner.name == "query"
+    assert [step.name for step in recipe._runner.steps] == [
+        "query_pre_llm",
+        "structured_passthrough",
+        "llm_synthesis",
+        "kb_refinement",
+        "answer_grounding",
+        "post_llm",
+        "public_response",
+    ]
+
+
+def test_step_registry_resolves_named_factories_without_global_state():
+    registry = StepRegistry()
+    calls: list[str] = []
+
+    registry.register("first", lambda: _Step("first", calls))
+
+    step = registry.resolve("first")
+
+    assert step.name == "first"
+    assert registry.available() == ["first"]
+
+
+def test_step_registry_rejects_ambiguous_or_unknown_names():
+    registry = StepRegistry()
+    registry.register("first", lambda: _Step("first", []))
+
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register("first", lambda: _Step("duplicate", []))
+
+    with pytest.raises(ValueError, match="required"):
+        registry.register("", lambda: _Step("empty", []))
+
+    with pytest.raises(KeyError, match="Unknown pipeline step"):
+        registry.resolve("missing")

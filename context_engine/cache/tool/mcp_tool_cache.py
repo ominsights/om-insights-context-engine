@@ -322,7 +322,6 @@ class MCPToolCache:
 		Embedding computation is offloaded to a thread pool (CPU-bound, ~5ms).
 		"""
 		biz = business_id or "_global_"
-		scope = self._tenant_cache_scope(biz, user_id)
 		meta_key = self._build_meta_key(tool_name, tool_args, biz, user_id)
 		query_text = tool_args.get("query", "")
 
