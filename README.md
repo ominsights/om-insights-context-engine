@@ -128,7 +128,7 @@ STEP 4: Build Prompt
 |-----------|------|---------|
 | Context Loader | `memory/context_loading/context_loader.py` | Load session from Redis |
 | Parallel Loader | `memory/context_loading/parallel_context_loader.py` | Load resources, KB, and summaries |
-| MCP Server Adapter | `integrations/mcp_server/adapter.py` | Coordinate MCP Server tool discovery, selection, preparation, execution, recovery, materialization, and postprocessing |
+| MCP Server Adapter | `adapters/mcp_server/adapter.py` | Coordinate MCP Server tool discovery, selection, preparation, execution, recovery, materialization, and postprocessing |
 | Prompt Builder | `fusion/prompt/prompt_builder.py` | Assemble final prompt |
 
 ### Timeouts & Error Handling
@@ -192,8 +192,8 @@ I found that in the document evidence used for this answer."
 
 | Component | File | Purpose |
 |-----------|------|---------|
-| LLM Invocation | `service/context_engine_service.py` | `_llm_phase()` method |
-| Token Extraction | `service/context_engine_service.py` | `_extract_token_usage()` |
+| LLM Invocation | `phases/llm/default_llm_phase.py` | Provider call and response extraction |
+| Pipeline Orchestration | `pipeline/orchestrator.py` | Select and run the query/semantic-cache recipes |
 
 ### Timeouts & Error Handling
 
@@ -452,9 +452,11 @@ om-insights-context-engine/
 │   │       ├── structured_extraction.py
 │   │       └── health.py               # /health, /version
 │   │
-│   ├── service/
-│   │   ├── context_engine_service.py   # Canonical turn coordinator
-│   │   └── semantic_cache_handler.py   # Semantic-cache hit path
+│   ├── pipeline/                       # Request orchestration, recipes, steps
+│   │   ├── orchestrator.py             # Thin recipe selector
+│   │   ├── protocols.py                # Request processor + step contracts
+│   │   ├── recipes/                    # Query, semantic-cache, structured extraction
+│   │   └── steps/                      # Query and Pre-LLM capability steps
 │   │
 │   ├── memory/
 │   │   ├── session_memory/             # Redis session storage
@@ -469,11 +471,23 @@ om-insights-context-engine/
 │   │   ├── compression/                # Compression strategies
 │   │   └── persistence/                # POST-LLM persistence
 │   │
-│   ├── integrations/
-│   │   └── business_service/           # Narrow CE -> BS adapters
-│   │       ├── transport.py
+│   ├── adapters/
+│   │   ├── business_service/           # Narrow CE -> BS adapter boundary
+│   │   │   ├── transport.py
+│   │   │   ├── protocols.py
+│   │   │   └── knowledge_base_client.py
+│   │   └── mcp_server/                 # CE -> MCP Server adapter boundary
+│   │       ├── adapter.py              # Thin tool-stage coordinator
+│   │       ├── README.md               # Tool-stage flow map
 │   │       ├── protocols.py
-│   │       └── knowledge_base_client.py
+│   │       ├── discovery/
+│   │       ├── selection/
+│   │       ├── preparation/
+│   │       ├── execution/
+│   │       ├── recovery/
+│   │       ├── materialization/
+│   │       ├── postprocessing/
+│   │       └── transport/
 │   │
 │   ├── llm/                            # LLM provider wrappers used by DI
 │   │   ├── local_deterministic.py
@@ -484,16 +498,6 @@ om-insights-context-engine/
 │   │   ├── assembly/                   # MCPContext and KB-context assembly
 │   │   ├── prompt/                     # Prompt composer, builder, message formatter
 │   │   └── optimization/               # Token-budget and context-window optimization
-│   │
-│   ├── client/
-│   │   └── mcp/                        # MCP Server client
-│   │       ├── client.py               # Thin MCP coordinator
-│   │       ├── discovery.py
-│   │       ├── selection.py
-│   │       ├── preparation.py
-│   │       ├── execution.py
-│   │       ├── recovery.py
-│   │       └── materialization.py
 │   │
 │   ├── models/                         # Shared cross-domain pipeline contracts only
 │   │   ├── request.py                  # API request model
@@ -514,8 +518,6 @@ om-insights-context-engine/
 │   │
 │   ├── grounding/                      # Answer grounding guard
 │   ├── evaluation/                     # Eval event writer/store
-│   ├── structured_extraction/          # Raw structured extraction flow
-│   │
 │   └── observability/                  # Telemetry & logging
 │
 ├── pyproject.toml          # Dependency source of truth
@@ -528,13 +530,14 @@ om-insights-context-engine/
 
 | File | Purpose |
 |------|---------|
-| `service/context_engine_service.py` | **Start here** - Lean orchestrator of all 3 phases |
+| `pipeline/orchestrator.py` | **Start here** - Thin selector for query and cache-continuation recipes |
+| `pipeline/recipes/query.py` | Canonical query turn recipe |
 | `{domain}/protocols.py` | Co-located protocol contracts owned by each domain |
 | `api/routers/query.py` | API endpoints - easy to add new endpoints |
 | `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
 | `memory/context_loading/context_loader.py` | PRE-LLM session loading |
 | `fusion/prompt/prompt_builder.py` | How prompts are assembled |
-| `integrations/mcp_server/adapter.py` | How MCP Server tools are discovered, selected, prepared, executed, and recovered |
+| `adapters/mcp_server/adapter.py` | How MCP Server tools are discovered, selected, prepared, executed, and recovered |
 | `scope/evidence_scope.py` | Trusted document/project evidence-scope policy |
 | `config/context_engine_config.yaml` | All configuration |
 
@@ -546,10 +549,10 @@ The Context Engine is designed to be **pluggable** and **lean**:
 
 **Protocol Interfaces**:
 - `memory/context_loading/protocols.py` - Swap context loading implementations
-- `integrations/mcp_server/protocols.py` - Swap the CE-facing MCP Server tool-stage adapter
+- `adapters/mcp_server/protocols.py` - Swap the CE-facing MCP Server tool-stage adapter
 - `fusion/protocols.py` - Swap prompt/context assembly implementations
 - `memory/persistence/protocols.py` - Swap persistence implementations
-- `cache/protocols.py`, `grounding/protocols.py`, and `service/protocols.py` - Keep cache, guard, and facade boundaries plug-and-play
+- `cache/protocols.py`, `grounding/protocols.py`, and `pipeline/protocols.py` - Keep cache, guard, and facade boundaries plug-and-play
 
 **Router-based API** (`api/routers/`):
 - Add new endpoints without touching existing ones
@@ -557,11 +560,12 @@ The Context Engine is designed to be **pluggable** and **lean**:
 
 **Future Agent Integration**:
 ```python
-# In your agent repo, import and use Context Engine
-from context_engine.service.context_engine_service import ContextEngineService
+# In your agent repo, use Context Engine through the DI entry provider
+from context_engine.di.context_engine_container import ContextEngineContainer
 from context_engine.memory.context_loading.protocols import ContextLoaderProtocol
 
 # Use default implementation
+container = ContextEngineContainer()
 engine = container.context_engine_service()
 response = await engine.process_request(request)
 

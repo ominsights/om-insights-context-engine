@@ -10,7 +10,7 @@ DOMAIN_PROTOCOLS = {
 		"ResponseCacheProtocol",
 		"SimilarityEvaluatorProtocol",
 	],
-	"context_engine.integrations.mcp_server.protocols": [
+	"context_engine.adapters.mcp_server.protocols": [
 		"LLMClient",
 		"MCPTransport",
 		"PostProcessor",
@@ -36,7 +36,7 @@ DOMAIN_PROTOCOLS = {
 		"GroundingEvidenceExtractorProtocol",
 		"GroundingModeDeriverProtocol",
 	],
-	"context_engine.integrations.business_service.protocols": [
+	"context_engine.adapters.business_service.protocols": [
 		"KnowledgeBaseClientProtocol",
 		"KnowledgeBaseContextClientProtocol",
 		"KnowledgeBaseUsageTrackerProtocol",
@@ -93,6 +93,7 @@ def test_domain_protocol_modules_export_expected_contracts():
 def test_central_core_protocol_registry_is_removed():
 	assert importlib.util.find_spec("context_engine.core") is None
 	assert importlib.util.find_spec("context_engine.service") is None
+	assert importlib.util.find_spec("context_engine.integrations") is None
 	assert importlib.util.find_spec("context_engine.memory.protocols") is None
 	assert importlib.util.find_spec("context_engine.memory.session_memory.session_memory_store") is None
 
@@ -123,8 +124,8 @@ def test_response_cache_implementation_declares_protocol_parent():
 
 
 def test_business_service_kb_client_declares_protocol_parent():
-	from context_engine.integrations.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
-	from context_engine.integrations.business_service.protocols import KnowledgeBaseClientProtocol
+	from context_engine.adapters.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
+	from context_engine.adapters.business_service.protocols import KnowledgeBaseClientProtocol
 
 	assert KnowledgeBaseClientProtocol in BusinessServiceKnowledgeBaseClient.__mro__
 

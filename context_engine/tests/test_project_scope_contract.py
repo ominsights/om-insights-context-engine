@@ -1,7 +1,7 @@
 import pytest
 from langchain_core.tools import StructuredTool
 
-from context_engine.integrations.mcp_server.discovery.loader import MCPToolLoader
+from context_engine.adapters.mcp_server.discovery.loader import MCPToolLoader
 
 
 @pytest.mark.asyncio

@@ -5,7 +5,8 @@ import time
 import pytest
 from langchain_core.messages import ToolMessage
 
-from context_engine.integrations.mcp_server.adapter import MCPServerToolStageAdapter
+from context_engine.adapters.mcp_server.adapter import MCPServerToolStageAdapter
+from context_engine.adapters.mcp_server.selection.selection import ToolSelection
 from context_engine.models.context_strategy import ContextStrategyTrace
 
 
@@ -59,6 +60,7 @@ def _client_for_preparation_tests():
 	client.auto_materialization_enabled=True
 	client.auto_materialization_max_insertions=2
 	client.auto_materialization_allowed_side_effects={"none", "read"}
+	client._initialize_delegates()
 	return client
 
 
@@ -69,7 +71,7 @@ def test_select_explicit_tools_accepts_name_slug_and_reports_invalid_identifier(
 		metadata={"mcp_tool": {"slug": "custom_biz_risk_review_tool"}},
 	)
 
-	selection_message, tool_calls, warnings=client._select_explicit_tools(
+	selection_message, tool_calls, warnings=client.selection._select_explicit_tools(
 		query="review this risk",
 		active_tools=["custom_biz_risk_review_tool", "Risk Review Tool", "missing_tool"],
 		tools=[tool],
@@ -90,7 +92,7 @@ def test_explicit_retrieval_tool_uses_clean_retrieval_query_metadata():
 	)
 	request=SimpleNamespace(metadata={"retrieval_query": "What did the court say about costs?"})
 
-	_, tool_calls, warnings=client._select_explicit_tools(
+	_, tool_calls, warnings=client.selection._select_explicit_tools(
 		query="Matter: A v B\nCourt: District Court\n\nLawyer question:\nWhat did the court say about costs?",
 		active_tools=["document_search"],
 		tools=[tool],
@@ -110,7 +112,7 @@ def test_explicit_non_retrieval_tool_keeps_full_query_even_with_retrieval_query_
 	)
 	request=SimpleNamespace(metadata={"retrieval_query": "short search"})
 
-	_, tool_calls, _=client._select_explicit_tools(
+	_, tool_calls, _=client.selection._select_explicit_tools(
 		query="Full extraction prompt with schema",
 		active_tools=["structured_extractor"],
 		tools=[tool],
@@ -129,7 +131,7 @@ def test_dedupe_identical_tool_calls_collapses_same_name_and_args():
 		{"name": "document_search", "args": {"query": "termination"}, "id": "call-3"},
 	]
 
-	deduped=client._dedupe_identical_tool_calls(tool_calls, business_id="biz-123")
+	deduped=client.preparation._dedupe_identical_tool_calls(tool_calls, business_id="biz-123")
 
 	assert [call["id"] for call in deduped] == ["call-1", "call-3"]
 
@@ -142,7 +144,7 @@ def test_collapse_duplicate_read_only_calls_preserves_first_call_for_auto_select
 		{"name": "document_search", "args": {"query": "termination"}, "id": "call-2"},
 	]
 
-	collapsed=client._collapse_duplicate_read_only_calls(
+	collapsed=client.preparation._collapse_duplicate_read_only_calls(
 		tool_calls,
 		tool_by_name={"document_search": tool},
 		active_tools=None,
@@ -176,7 +178,7 @@ def test_prepare_tool_calls_caps_before_injecting_document_and_project_filters()
 	policy=SimpleNamespace(max_tool_calls=1)
 	mcp_context=SimpleNamespace(context_strategy=None)
 
-	prepared, warnings=client._prepare_tool_calls(
+	prepared, warnings=client.preparation._prepare_tool_calls(
 		query="lease",
 		tool_calls=tool_calls,
 		tools=tools,
@@ -207,7 +209,7 @@ def test_prepare_tool_calls_does_not_inject_request_filters_into_undeclared_sche
 		}},
 	)
 
-	prepared, warnings=client._prepare_tool_calls(
+	prepared, warnings=client.preparation._prepare_tool_calls(
 		query="analyze this",
 		tool_calls=[{"name": "generic_analysis", "args": {"query": "analyze this"}, "id": "call-1"}],
 		tools=[tool],
@@ -243,7 +245,7 @@ def test_prepare_tool_calls_does_not_treat_filename_provenance_as_scope():
 		memory={},
 	)
 
-	prepared, warnings=client._prepare_tool_calls(
+	prepared, warnings=client.preparation._prepare_tool_calls(
 		query="summarize my docs",
 		tool_calls=[{"name": "document_search", "args": {"query": "summarize my docs"}, "id": "call-1"}],
 		tools=[tool],
@@ -276,7 +278,7 @@ def test_prepare_tool_calls_does_not_inject_passive_uploaded_document_inventory(
 		memory={},
 	)
 
-	prepared, warnings=client._prepare_tool_calls(
+	prepared, warnings=client.preparation._prepare_tool_calls(
 		query="what is the law on delay condonation?",
 		tool_calls=[{"name": "document_search", "args": {"query": "what is the law on delay condonation?"}, "id": "call-1"}],
 		tools=[tool],
@@ -327,7 +329,7 @@ def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_
 		memory={},
 	)
 
-	prepared, warnings=client._prepare_tool_calls(
+	prepared, warnings=client.preparation._prepare_tool_calls(
 		query="I also have other docs can you summarize them as well",
 		tool_calls=[
 			{"name": "document_analyzer", "args": {"query": "summarize General A.pdf"}, "id": "call-1"},
@@ -370,7 +372,7 @@ def test_prepare_tool_calls_does_not_inject_document_ids_into_undeclared_schema(
 		memory={},
 	)
 
-	prepared, warnings=client._prepare_tool_calls(
+	prepared, warnings=client.preparation._prepare_tool_calls(
 		query="summarize these docs",
 		tool_calls=[{"name": "retrieval_without_scope", "args": {"query": "summarize these docs"}, "id": "call-1"}],
 		tools=[tool],
@@ -407,7 +409,7 @@ def test_prepare_tool_calls_injects_single_document_id_only_when_declared():
 		memory={},
 	)
 
-	prepared, warnings=client._prepare_tool_calls(
+	prepared, warnings=client.preparation._prepare_tool_calls(
 		query="summarize this file",
 		tool_calls=[{"name": "single_doc_tool", "args": {"query": "summarize this file"}, "id": "call-1"}],
 		tools=[tool],
@@ -428,7 +430,7 @@ def test_prepare_tool_calls_injects_single_document_id_only_when_declared():
 async def test_select_tool_calls_skips_conversational_queries_without_llm_selection():
 	client=_client_for_preparation_tests()
 
-	selection_message, tool_calls, generic_help_query, warnings=await client._select_tool_calls(
+	selection_message, tool_calls, generic_help_query, warnings=await client.selection._select_tool_calls(
 		query="Say hello in one short sentence.",
 		tools=[SimpleNamespace(name="document_search")],
 		mcp_context=SimpleNamespace(),
@@ -458,7 +460,7 @@ def test_auto_materialization_base_args_uses_active_document_focus():
 		},
 	)
 
-	args=client._auto_materialization_base_args(mcp_context, [])
+	args=client.materialization._auto_materialization_base_args(mcp_context, [])
 
 	assert args["query"] == "summarize payment impact"
 	assert args["document_id"] == "02_Vendor_Services_Agreement_and_Change_Orders.docx"
@@ -485,7 +487,7 @@ def test_auto_materialization_base_args_uses_concrete_document_list_filter_for_p
 			memory={},
 		)
 
-	args=client._auto_materialization_base_args(mcp_context, [], provider)
+	args=client.materialization._auto_materialization_base_args(mcp_context, [], provider)
 
 	assert args["query"] == "summarize the other docs"
 	assert args["document_ids"] == ["doc-a", "doc-b"]
@@ -503,7 +505,7 @@ def test_auto_materialization_scope_values_do_not_mix_document_labels_with_ids()
 		memory={},
 	)
 
-	assert client._request_document_scope_values(mcp_context) == ["doc-123"]
+	assert client.materialization._request_document_scope_values(mcp_context) == ["doc-123"]
 
 
 def test_optional_evidence_tool_does_not_materialize_without_trusted_scope():
@@ -532,7 +534,7 @@ def test_optional_evidence_tool_does_not_materialize_without_trusted_scope():
 	tool_calls=[{"name": "research_tool", "args": {"query": "general research question"}, "id": "call-1"}]
 	mcp_context=SimpleNamespace(request=SimpleNamespace(query="general research question", filters={}, metadata={}), policy=None)
 
-	updated, inserted, warnings=client._auto_materialize_missing_providers(
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
 		tool_calls, [provider, consumer], {"document_search": provider, "research_tool": consumer}, mcp_context)
 
 	assert updated == tool_calls
@@ -570,7 +572,7 @@ def test_optional_evidence_tool_materializes_with_trusted_scope():
 		memory={},
 	)
 
-	updated, inserted, warnings=client._auto_materialize_missing_providers(
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
 		tool_calls, [provider, consumer], {"document_search": provider, "research_tool": consumer}, mcp_context)
 
 	assert inserted == ["document_search"]
@@ -610,7 +612,7 @@ def test_optional_evidence_tool_materializes_with_active_focus_scope():
 		memory={"active_focus": {"focus_type": "document", "document_id": "doc-prior"}},
 	)
 
-	updated, inserted, warnings=client._auto_materialize_missing_providers(
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
 		tool_calls, [provider, consumer], {"document_search": provider, "research_tool": consumer}, mcp_context)
 
 	assert inserted == ["document_search"]
@@ -647,7 +649,7 @@ def test_required_evidence_tool_does_not_search_documents_for_unscoped_general_q
 		memory={},
 	)
 
-	updated, inserted, warnings=client._auto_materialize_missing_providers(
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
 		tool_calls, [provider, consumer], {"document_search": provider, "document_dependent_tool": consumer}, mcp_context)
 
 	assert updated == tool_calls
@@ -688,7 +690,7 @@ async def test_selected_evidence_provider_is_blocked_without_concrete_scope():
 		langchain_config=None,
 	)
 
-	results, executed, warnings=await client._execute_selected_tools(
+	results, executed, warnings=await client.execution._execute_selected_tools(
 		tool_calls=[{"name": "document_search", "args": {"query": "general legal procedure"}, "id": "call-1"}],
 		tools=[tool],
 		mcp_context=mcp_context,
@@ -728,7 +730,7 @@ async def test_retrieval_recovery_executes_alternative_queries_after_empty_origi
 		langchain_config=None,
 	)
 
-	results, calls, warnings=await client._attempt_retrieval_recovery(
+	results, calls, warnings=await client.recovery._attempt_retrieval_recovery(
 		original_query="payment terms",
 		tools=[tool],
 		mcp_context=mcp_context,
@@ -746,28 +748,28 @@ async def test_retrieval_recovery_executes_alternative_queries_after_empty_origi
 
 
 def test_retrieval_fallback_does_not_treat_generic_help_as_document_grounded():
-	assert MCPServerToolStageAdapter._is_capability_help_query("hello, what can you do?")
-	assert not MCPServerToolStageAdapter._looks_document_grounded_query("hello, what can you do?", "comparative")
+	assert ToolSelection._is_capability_help_query("hello, what can you do?")
+	assert not ToolSelection._looks_document_grounded_query("hello, what can you do?", "comparative")
 
 
 def test_retrieval_fallback_does_not_treat_general_comparison_as_document_grounded():
 	query="what is the difference between an llc and a partnership?"
 
-	assert not MCPServerToolStageAdapter._looks_document_grounded_query(query, "comparative")
+	assert not ToolSelection._looks_document_grounded_query(query, "comparative")
 
 
 def test_retrieval_fallback_keeps_document_comparison_coverage():
 	query="compare the payment terms across my uploaded contracts"
 
-	assert MCPServerToolStageAdapter._looks_document_grounded_query(query, "comparative")
+	assert ToolSelection._looks_document_grounded_query(query, "comparative")
 
 
 def test_retrieval_fallback_does_not_treat_legal_procedure_words_as_document_scope():
 	query="written statement not filed and ex parte evidence marked before judgment"
 
-	assert not MCPServerToolStageAdapter._looks_document_grounded_query(query, "analytical")
+	assert not ToolSelection._looks_document_grounded_query(query, "analytical")
 
 
 def test_draft_arg_inference_stays_domain_neutral():
-	assert MCPServerToolStageAdapter._infer_draft_tool_args("draft a notice")["document_type"] == "notice"
-	assert MCPServerToolStageAdapter._infer_draft_tool_args("prepare a reply")["document_type"] == "reply"
+	assert ToolSelection._infer_draft_tool_args("draft a notice")["document_type"] == "notice"
+	assert ToolSelection._infer_draft_tool_args("prepare a reply")["document_type"] == "reply"

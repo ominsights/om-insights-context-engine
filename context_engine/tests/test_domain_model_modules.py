@@ -6,7 +6,7 @@ import importlib.util
 
 DOMAIN_MODELS = {
 	"context_engine.cache.tool.models": ["ToolCacheEntry"],
-	"context_engine.integrations.mcp_server.models": [
+	"context_engine.adapters.mcp_server.models": [
 		"BusinessContext",
 		"ExecuteResult",
 		"ToolResultEnvelope",

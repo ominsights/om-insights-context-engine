@@ -6,7 +6,7 @@ from context_engine.fusion.planning.active_focus_resolver import ActiveFocusReso
 from context_engine.fusion.planning.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.fusion.planning.context_plan_refiner import ContextPlanRefiner
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
-from context_engine.integrations.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
+from context_engine.adapters.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_strategy import ActiveFocus, ContextPlan
 from context_engine.models.request import Request
