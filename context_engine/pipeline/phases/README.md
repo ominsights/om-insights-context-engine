@@ -9,7 +9,8 @@ the coarse phase adapters that sit inside those recipes:
 ┌─────────────────────────────────────────────────────────────────────┐
 │        ContextEnginePipelineOrchestrator (Recipe Selector)          │
 │                                                                     │
-│  QueryPipelineRecipe → pre_llm → llm → kb_refinement → post_llm    │
+│  QueryPipelineRecipe → pre_llm → llm → kb_refinement → grounding  │
+│                      → public_response → post_llm                  │
 └─────────────────────────────────────────────────────────────────────┘
                               │
         ┌─────────────────────┼─────────────────────┐
@@ -26,7 +27,7 @@ the coarse phase adapters that sit inside those recipes:
 |-------------------------------|----------------------------------------------------------------|
 | `PreLLMPhaseProtocol`         | Context loading, MCP assembly, tool execution, prompt building |
 | `LLMPhaseProtocol`            | Language model invocation                                      |
-| `PostLLMPhaseProtocol`        | Persistence (async, non-blocking)                              |
+| `PostLLMPhaseProtocol`        | Post-response persistence and hooks (async, non-blocking)      |
 | `KBRefinementPhaseProtocol`   | Optional Pass 2 KB refinement                                  |
 
 `MCPContextAssemblerProtocol` lives with the fusion implementation in
@@ -46,26 +47,12 @@ pipeline/phases/
     └── default_post_llm_phase.py   # Background persistence
 ```
 
-## Extending Phases (Decorator Pattern)
+## Extension Rule
 
-```python
-# Example: Add caching to pre-LLM phase
-class CachedPreLLMPhase(PreLLMPhaseProtocol):
-	def __init__(self, base: PreLLMPhaseProtocol, cache: SemanticCache):
-		self.base=base
-		self.cache=cache
-	
-	async def execute(self, request, tracker) -> PreLLMResult:
-		cached=await self.cache.get(request.query)
-		if cached:
-			return cached
-		result=await self.base.execute(request, tracker)
-		await self.cache.set(request.query, result)
-		return result
-
-# Wire in DI container:
-# pre_llm_phase = CachedPreLLMPhase(DefaultPreLLMPhase(...), cache)
-```
+Prefer adding new capabilities as named recipe steps under `pipeline/steps/`.
+Only create a new phase adapter when the capability is a coarse protocol
+boundary such as LLM invocation, KB refinement, or PostLLM persistence.
+Do not put request-shape branches in `ContextEnginePipelineOrchestrator`.
 
 ## Swapping LLM Provider
 
@@ -93,4 +80,4 @@ class AnthropicLLMPhase(LLMPhaseProtocol):
 - **O**pen/Closed: Add new implementations without modifying orchestrator
 - **L**iskov Substitution: Any protocol implementation can replace another
 - **I**nterface Segregation: Small, focused protocols
-- **D**ependency Inversion: pipeline recipes depend on protocols, not concrete classes
+- **D**ependency Inversion: pipeline recipes, steps, and phase adapters depend on protocols, not concrete classes

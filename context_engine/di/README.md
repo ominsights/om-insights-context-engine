@@ -29,7 +29,7 @@ provider wiring lives in responsibility-named sub-containers.
 │  ├── answer_quality → grounding guard, eval event hooks             │
 │  ├── post_turn → memory/summary persistence                         │
 │  ├── phases → pre_llm, llm, kb_refinement, post_llm                 │
-│  └── service boundary → context_engine_service, cache_interceptor   │
+│  └── pipeline boundary → context_engine_service alias, cache_interceptor │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
