@@ -12,8 +12,8 @@ from shared_layer.logging import StructuredLogger
 logger = StructuredLogger.get_logger("cache-interceptor")
 
 
-def build_cache_hit_hook_payload(*, request: Request, trace_id: str, tier: str,
-								 cached: Dict[str, Any], response: CEResponseData) -> Dict[str, Any]:
+def build_exact_cache_hit_hook_payload(*, request: Request, trace_id: str, tier: str,
+									   cached: Dict[str, Any], response: CEResponseData) -> Dict[str, Any]:
 	tool_results = list(cached.get("tool_results", []) or [])
 	return {
 		"event_name": "cache_hit_served",
@@ -39,14 +39,14 @@ def build_cache_hit_hook_payload(*, request: Request, trace_id: str, tier: str,
 	}
 
 
-async def run_cache_hit_hooks(
+async def run_exact_cache_hit_hooks(
 	*,
 	hooks: List[PostTurnHookProtocol],
 	hook_timeout_seconds: float,
 	payload: Dict[str, Any],
 ) -> None:
 	results = await asyncio.gather(
-		*[run_cache_hit_hook(hook=hook, payload=payload, timeout_seconds=hook_timeout_seconds) for hook in hooks],
+		*[run_exact_cache_hit_hook(hook=hook, payload=payload, timeout_seconds=hook_timeout_seconds) for hook in hooks],
 		return_exceptions=True,
 	)
 	succeeded = sum(1 for ok in results if ok is True)
@@ -61,7 +61,12 @@ async def run_cache_hit_hooks(
 	)
 
 
-async def run_cache_hit_hook(*, hook: PostTurnHookProtocol, payload: Dict[str, Any], timeout_seconds: float) -> bool:
+async def run_exact_cache_hit_hook(
+	*,
+	hook: PostTurnHookProtocol,
+	payload: Dict[str, Any],
+	timeout_seconds: float,
+) -> bool:
 	hook_name = hook.__class__.__name__
 	try:
 		await asyncio.wait_for(
