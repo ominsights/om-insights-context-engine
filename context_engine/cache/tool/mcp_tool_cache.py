@@ -19,57 +19,27 @@ Type safety: Payloads are JSON-serialized on write and JSON-deserialized on read
 """
 
 import asyncio
-import hashlib
 import json
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 
 from redis.asyncio import Redis as AsyncRedis
 
-from context_engine.cache.tool.models import ToolCacheEntry
-from context_engine.observability.safe_payloads import query_log_meta, text_log_meta
+from context_engine.cache.tool.exact_strategy import ExactToolCacheStrategy
+from context_engine.cache.tool.key_builder import (
+	build_meta_key,
+	build_payload_key,
+	compute_exact_cache_key,
+	normalized_scope_values,
+	query_hash,
+	sanitize_args_for_cache_entry,
+	semantic_scope_suffix,
+	tenant_cache_scope,
+)
+from context_engine.cache.tool.semantic_strategy import SemanticToolCacheStrategy
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-tool-cache")
-
-# Lua script for atomic evict-and-insert on semantic scope hashes.
-# Guarantees bounded growth even under concurrent writes.
-# KEYS[1] = metadata hash key
-# ARGV[1] = max_entries, ARGV[2] = entry_id, ARGV[3] = entry_json
-_LUA_EVICT_AND_INSERT = """
-local current = redis.call('HLEN', KEYS[1])
-local max_entries = tonumber(ARGV[1])
-if current >= max_entries then
-    -- Find and remove the oldest entry by created_at
-    local all = redis.call('HGETALL', KEYS[1])
-    local oldest_key = nil
-    local oldest_time = nil
-    for i = 1, #all, 2 do
-        local ok, entry = pcall(cjson.decode, all[i+1])
-        if ok and entry then
-            local ct = entry['created_at'] or ''
-            if oldest_time == nil or ct < oldest_time then
-                oldest_time = ct
-                oldest_key = all[i]
-            end
-        else
-            -- Unparseable entry: remove immediately
-            oldest_key = all[i]
-            break
-        end
-    end
-    if oldest_key then
-        -- Also extract payload_key to clean up the separate payload
-        local ok, old_entry = pcall(cjson.decode, redis.call('HGET', KEYS[1], oldest_key) or '{}')
-        redis.call('HDEL', KEYS[1], oldest_key)
-        if ok and old_entry and old_entry['payload_key'] then
-            redis.call('DEL', old_entry['payload_key'])
-        end
-    end
-end
-redis.call('HSET', KEYS[1], ARGV[2], ARGV[3])
-return 1
-"""
 
 
 class MCPToolCache:
@@ -103,8 +73,23 @@ class MCPToolCache:
 		self._last_health_check = datetime.now(timezone.utc)
 		self._health_check_interval = 60
 
-		# Pre-register Lua script (registered lazily on first use)
-		self._lua_evict_sha: Optional[str] = None
+		self._exact_strategy=ExactToolCacheStrategy(
+			self.redis_client,
+			self.cache_prefix,
+			check_redis_health=self._check_redis_health,
+			record_hit=self._record_hit,
+			record_miss=self._record_miss,
+		)
+		self._semantic_strategy=SemanticToolCacheStrategy(
+			self.redis_client,
+			self.cache_prefix,
+			self._evaluator,
+			similarity_threshold=self._similarity_threshold,
+			max_entries_per_scope=self._max_entries_per_scope,
+			check_redis_health=self._check_redis_health,
+			record_hit=self._record_hit,
+			record_miss=self._record_miss,
+		)
 
 	# ═══════════════════════════════════════════════════════════════════
 	# KEY BUILDERS
@@ -113,52 +98,32 @@ class MCPToolCache:
 	def _compute_cache_key(self, tool_name: str, tool_args: Dict[str, Any],
 						   business_id: Optional[str] = None, user_id: Optional[str] = None) -> str:
 		"""Deterministic key for exact-match tools: business + tool + hash(args)."""
-		biz = self._tenant_cache_scope(business_id, user_id)
 		if not business_id:
 			logger.warning(f"Tool cache without business_id for {tool_name}",
 						   extra={"tool_name": tool_name, "security_warning": True})
-		args_str = json.dumps(tool_args, sort_keys=True)
-		args_hash = hashlib.sha256(args_str.encode()).hexdigest()[:16]
-		return f"{self.cache_prefix}:{biz}:{tool_name}:{args_hash}"
+		return compute_exact_cache_key(self.cache_prefix, tool_name, tool_args, business_id, user_id)
 
 	def _build_meta_key(self, tool_name: str, tool_args: Dict[str, Any],
 						business_id: str, user_id: Optional[str] = None) -> str:
 		"""Metadata hash key for semantic scope: embeddings + timestamps only."""
-		scope = self._tenant_cache_scope(business_id, user_id)
-		return f"{self.cache_prefix}:sem_meta:{scope}:{tool_name}:{self._semantic_scope_suffix(tool_args)}"
+		return build_meta_key(self.cache_prefix, tool_name, tool_args, business_id, user_id)
 
 	@staticmethod
 	def _tenant_cache_scope(business_id: Optional[str], user_id: Optional[str] = None) -> str:
-		biz = business_id or "_global_"
-		if not user_id:
-			return biz
-		user_hash = hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:16]
-		return f"{biz}:user_{user_hash}"
+		return tenant_cache_scope(business_id, user_id)
 
 	def _semantic_scope_suffix(self, tool_args: Dict[str, Any]) -> str:
 		"""Scope semantic search-tool cache by retrieval-affecting filters."""
-		scope_payload={
-			"document_id": tool_args.get("document_id"),
-			"document_ids": self._normalized_scope_values(tool_args.get("document_ids")),
-			"project_id": tool_args.get("project_id"),
-		}
-		payload=json.dumps(scope_payload, sort_keys=True, default=str, separators=(",", ":"))
-		return f"scope_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+		return semantic_scope_suffix(tool_args)
 
 	@staticmethod
 	def _normalized_scope_values(value: Any) -> list[str]:
-		if value is None:
-			return []
-		if isinstance(value, (list, tuple, set)):
-			values=value
-		else:
-			values=[value]
-		return sorted({str(item).strip() for item in values if str(item).strip()})
+		return normalized_scope_values(value)
 
 	@staticmethod
 	def _build_payload_key(entry_id: str) -> str:
 		"""Separate key for the heavy tool result payload."""
-		return f"tool_cache:sem_data:{entry_id}"
+		return build_payload_key(entry_id)
 
 	def _get_ttl_for_tool(self, tool_name: str) -> int:
 		return self.tool_ttl_config.get(tool_name, self.default_ttl)
@@ -168,29 +133,12 @@ class MCPToolCache:
 
 	@staticmethod
 	def _query_hash(query_text: str) -> str:
-		return hashlib.sha256((query_text or "").encode("utf-8")).hexdigest()[:16]
+		return query_hash(query_text)
 
 	@staticmethod
 	def _sanitize_args_for_cache_entry(tool_args: Dict[str, Any]) -> Dict[str, Any]:
 		"""Keep exact-cache records useful without storing raw free text inputs."""
-		safe: Dict[str, Any] = {}
-		for key, value in (tool_args or {}).items():
-			if key in {"query", "prompt", "document_text", "content", "text"} and isinstance(value, str):
-				safe.update(text_log_meta(key, value))
-			elif isinstance(value, str):
-				if len(value) > 120:
-					safe.update(text_log_meta(key, value))
-				else:
-					safe[key] = value
-			elif isinstance(value, (int, float, bool)) or value is None:
-				safe[key] = value
-			elif isinstance(value, list):
-				safe[f"{key}_count"] = len(value)
-			elif isinstance(value, dict):
-				safe[f"{key}_keys"] = sorted(str(k) for k in value.keys())[:20]
-			else:
-				safe[f"{key}_type"] = type(value).__name__
-		return safe
+		return sanitize_args_for_cache_entry(tool_args)
 
 	# ═══════════════════════════════════════════════════════════════════
 	# REDIS HEALTH
@@ -273,36 +221,12 @@ class MCPToolCache:
 
 	async def _get_exact(self, tool_name: str, tool_args: Dict[str, Any],
 						 business_id: Optional[str], user_id: Optional[str]) -> Optional[Any]:
-		cache_key = self._compute_cache_key(tool_name, tool_args, business_id, user_id)
-		redis_ok = await self._check_redis_health()
-		if not redis_ok:
-			await self._record_miss()
-			return None
-
-		data = await self.redis_client.get(cache_key)
-		if data:
-			entry = ToolCacheEntry(**json.loads(data))
-			await self._record_hit()
-			logger.info(f"Tool cache hit (exact) for {tool_name}",
-						extra={"business_id": business_id})
-			return entry.result
-
-		await self._record_miss()
-		return None
+		return await self._exact_strategy.get(tool_name, tool_args, business_id, user_id)
 
 	async def _set_exact(self, tool_name: str, tool_args: Dict[str, Any],
 						 result: Any, ttl: int, business_id: Optional[str],
 						 user_id: Optional[str]) -> bool:
-		cache_key = self._compute_cache_key(tool_name, tool_args, business_id, user_id)
-		redis_ok = await self._check_redis_health()
-		if not redis_ok:
-			return False
-
-		entry = ToolCacheEntry(
-			tool_name=tool_name, tool_args=self._sanitize_args_for_cache_entry(tool_args), result=result,
-			timestamp=datetime.now(timezone.utc), ttl=ttl, hit_count=0)
-		await self.redis_client.setex(cache_key, ttl, json.dumps(entry.model_dump(), default=str))
-		return True
+		return await self._exact_strategy.set(tool_name, tool_args, result, ttl, business_id, user_id)
 
 	# ═══════════════════════════════════════════════════════════════════
 	# SEMANTIC PATH (search tools)
@@ -317,166 +241,12 @@ class MCPToolCache:
 
 	async def _get_semantic(self, tool_name: str, tool_args: Dict[str, Any],
 							business_id: Optional[str], user_id: Optional[str]) -> Optional[Any]:
-		"""
-		Semantic lookup: embed query → compare against cached embeddings → fetch payload on hit.
-		Embedding computation is offloaded to a thread pool (CPU-bound, ~5ms).
-		"""
-		biz = business_id or "_global_"
-		meta_key = self._build_meta_key(tool_name, tool_args, biz, user_id)
-		query_text = tool_args.get("query", "")
-
-		if not query_text:
-			return None
-
-		redis_ok = await self._check_redis_health()
-		if not redis_ok:
-			await self._record_miss()
-			return None
-
-		try:
-			# Fetch ONLY metadata (embeddings + timestamps, NOT payloads)
-			raw_meta = await self.redis_client.hgetall(meta_key)
-			if not raw_meta:
-				await self._record_miss()
-				return None
-
-			# Parse metadata entries — lightweight, no payload parsing
-			meta_entries: List[Dict] = []
-			embeddings: List[List[float]] = []
-			for _eid, meta_json in raw_meta.items():
-				try:
-					meta = json.loads(meta_json)
-					emb = meta.get("query_embedding")
-					if emb and isinstance(emb, list):
-						meta_entries.append(meta)
-						embeddings.append(emb)
-				except (json.JSONDecodeError, TypeError):
-					# P1 fix: clean up corrupted entries instead of ignoring
-					try:
-						await self.redis_client.hdel(meta_key, _eid)
-					except Exception:
-						pass
-					continue
-
-			if not embeddings:
-				await self._record_miss()
-				return None
-
-			# P1 fix: offload CPU-bound embedding to thread pool
-			query_embedding = await asyncio.to_thread(self._evaluator.embed, query_text)
-			if not query_embedding:
-				await self._record_miss()
-				return None
-
-			match = self._evaluator.find_best_match(
-				query_embedding, embeddings, threshold=self._similarity_threshold)
-
-			if match and match.matched:
-				matched_meta = meta_entries[match.index]
-				payload_key = matched_meta.get("payload_key")
-				if not payload_key:
-					await self._record_miss()
-					return None
-
-				# Fetch the actual payload (only on confirmed hit)
-				raw_payload = await self.redis_client.get(payload_key)
-				if not raw_payload:
-					await self._record_miss()
-					return None
-
-				# P0 fix: deserialize JSON back to native Python types
-				try:
-					result = json.loads(raw_payload)
-				except (json.JSONDecodeError, TypeError):
-					result = raw_payload  # Last resort: return as string
-
-				await self._record_hit()
-				logger.info(
-					f"Tool cache hit (semantic, score={match.score:.3f}) for {tool_name}",
-					extra={
-						"business_id": business_id,
-						"cached_query_hash": matched_meta.get("query_hash")
-							or self._query_hash(matched_meta.get("query_text", "")),
-						"cached_query_length": matched_meta.get("query_length"),
-						"similarity": match.score,
-					},
-				)
-				return result
-
-			await self._record_miss()
-			return None
-
-		except Exception as e:
-			logger.warning(f"Semantic cache get failed for {tool_name}: {e}",
-						   extra={"business_id": business_id})
-			await self._record_miss()
-			return None
+		return await self._semantic_strategy.get(tool_name, tool_args, business_id, user_id)
 
 	async def _set_semantic(self, tool_name: str, tool_args: Dict[str, Any],
 							result: Any, ttl: int, business_id: Optional[str],
 							user_id: Optional[str]) -> bool:
-		"""
-		Store tool result with query embedding. Uses Lua script for atomic eviction.
-		Metadata and payload stored in separate Redis keys.
-		"""
-		import uuid as _uuid
-
-		biz = business_id or "_global_"
-		meta_key = self._build_meta_key(tool_name, tool_args, biz, user_id)
-		query_text = tool_args.get("query", "")
-
-		if not query_text:
-			return False
-
-		redis_ok = await self._check_redis_health()
-		if not redis_ok:
-			return False
-
-		try:
-			# P1 fix: offload CPU-bound embedding to thread pool
-			query_embedding = await asyncio.to_thread(self._evaluator.embed, query_text)
-			if not query_embedding:
-				return False
-
-			entry_id = f"e_{_uuid.uuid4().hex[:10]}"
-			payload_key = self._build_payload_key(entry_id)
-
-			# Store payload separately — P0 fix: always JSON-serialize for type-safe round-trip
-			payload_json = json.dumps(result, default=str)
-			await self.redis_client.setex(payload_key, ttl, payload_json)
-
-			# Build lightweight metadata entry (no payload, just pointer)
-			qmeta = query_log_meta(query_text)
-			meta_entry = {
-				"query_hash": qmeta["query_hash"],
-				"query_length": qmeta["query_length"],
-				"query_token_est": qmeta["query_token_est"],
-				"query_embedding": query_embedding,
-				"payload_key": payload_key,
-				"created_at": datetime.now(timezone.utc).isoformat(),
-			}
-			meta_json = json.dumps(meta_entry, default=str)
-
-			# P0 fix: atomic evict-and-insert via Lua script
-			if self._lua_evict_sha is None:
-				self._lua_evict_sha = await self.redis_client.script_load(_LUA_EVICT_AND_INSERT)
-
-			await self.redis_client.evalsha(
-				self._lua_evict_sha, 1, meta_key,
-				str(self._max_entries_per_scope), entry_id, meta_json,
-			)
-			await self.redis_client.expire(meta_key, ttl)
-
-			logger.info(
-				f"Cached tool result (semantic) for {tool_name} TTL={ttl}s",
-				extra={"business_id": business_id, **qmeta},
-			)
-			return True
-
-		except Exception as e:
-			logger.warning(f"Semantic cache set failed for {tool_name}: {e}",
-						   extra={"business_id": business_id})
-			return False
+		return await self._semantic_strategy.set(tool_name, tool_args, result, ttl, business_id, user_id)
 
 	# ═══════════════════════════════════════════════════════════════════
 	# Generic key-value compatibility helpers.

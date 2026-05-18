@@ -12,22 +12,22 @@ ENHANCEMENT:
 """
 
 import asyncio
-import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Optional, Dict, Any, List, Literal
+from typing import Optional, Dict, Any, Literal
 
 from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
 from context_engine.memory.compression.protocols import MemoryCompressionProtocol
+from context_engine.memory.persistence.business_summary_checkpoint import BusinessSummaryCheckpointWriter
 from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
+from context_engine.memory.persistence.session_writer import SessionMemoryWriter
+from context_engine.memory.persistence.turn_metadata import extract_turn_metadata
 from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
 from context_engine.memory.session_memory.base_store import BaseSessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
-from context_engine.models.session import SessionContext, ChatMessage as CEChatMessage
-from context_engine.scope import trusted_document_filenames
+from context_engine.models.session import SessionContext
 from shared_layer.logging import StructuredLogger, log_operation
 
 logger=StructuredLogger.get_logger("context-engine")
@@ -106,6 +106,23 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		self._executor=ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ce-persist")
 
 		self.compression_strategy=compression_strategy if compression_enabled else None
+		self._session_writer=SessionMemoryWriter(
+			session_memory_store,
+			language_model,
+			max_token_limit=max_token_limit,
+			rollup_every_n_turns=rollup_every_n_turns,
+			keep_last_messages=keep_last_messages,
+			compression_keep_recent=compression_keep_recent,
+			summary_update_every_n_turns=summary_update_every_n_turns,
+			compression_strategy=self.compression_strategy,
+		)
+		self._summary_checkpoint_writer=BusinessSummaryCheckpointWriter(
+			summary_store,
+			mongo_persist_every_n_turns=mongo_persist_every_n_turns,
+			mongo_keep_messages=mongo_keep_messages,
+			mongo_retry_attempts=mongo_retry_attempts,
+			mongo_retry_backoff_seconds=mongo_retry_backoff_seconds,
+		)
 
 	@log_operation(component="PersistenceCoordinator")
 	async def persist_turn_async(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
@@ -162,7 +179,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			persist_start=time.time()
 
 			session_result=await self._run_blocking(
-				self._persist_session_memory,
+				self._session_writer.persist,
 				langchain_memory,
 				business_id,
 				session_id,
@@ -170,7 +187,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 				user_query,
 				ai_response,
 				session_context,
-				self._extract_turn_metadata(mcp_context),
+				extract_turn_metadata(mcp_context),
 				mode,
 				timeout=self.session_timeout_seconds,
 			)
@@ -186,7 +203,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			if mode=="full":
 				try:
 					summary_result=await self._run_blocking(
-						self._persist_business_summaries,
+						self._summary_checkpoint_writer.persist,
 						mcp_context,
 						actual_turn_for_mongo,
 						conversation_history,
@@ -225,337 +242,6 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 						 extra={"business_id": business_id, "session_id": session_id, "error_type": type(e).__name__},
 						 exc_info=True)
 			raise
-
-	def _persist_session_memory(self, memory: ConversationSummaryBufferMemory, business_id: str, session_id: str,
-								user_id: Optional[str], user_text: str, ai_text: str,
-								context: Optional[SessionContext] = None, turn_meta: Optional[Dict[str, Any]] = None,
-								mode: Literal["full", "essential"] = "full") -> Dict[str, Any]:
-		"""
-		Persist session memory with unified compression/rollup logic.
-
-		OPTIMIZED FLOW (max 1 LLM call per turn):
-		┌─────────────────────────────────────────────────────────────────────┐
-		│ 1. Save user/AI exchange directly to session storage                │
-		│ 2. Reload fresh context to avoid stale data                         │
-		│ 3. Check triggers via CompressionStrategy:                          │
-		│    ├─ Token budget > 80% → Unified Compress+Rollup (LLM call)       │
-		│    ├─ Turn count >= 10   → Unified Compress+Rollup (LLM call)       │
-		│    └─ Turn count % 5 == 0 AND no compress → Rolling Summary (LLM)   │
-		│ 4. Update metadata and trim history if needed                       │
-		└─────────────────────────────────────────────────────────────────────┘
-
-		Args:
-			memory: LangChain memory instance for the session
-			business_id: Unique identifier for the business/tenant
-			session_id: Unique identifier for the conversation session
-			user_text: User's message in this turn
-			ai_text: AI's response in this turn
-			context: Optional existing session context (unused, kept for compatibility)
-
-		Returns:
-			Dictionary containing persistence metrics and rolling_summary for reuse
-		"""
-		timings={}
-
-		# Step 1: Persist the new turn directly to the session store so per-message
-		# metadata survives end-to-end.
-		redis_write_start=time.time()
-		new_messages=[
-			CEChatMessage(role="human", content=user_text, meta={}),
-			CEChatMessage(role="ai", content=ai_text, meta=turn_meta or {}),
-		]
-		self.session_memory_store.append_messages(business_id, session_id, new_messages, user_id)
-		timings["redis_initial_write_ms"]=(time.time() - redis_write_start) * 1000
-
-		# Step 2: Reload fresh context
-		reload_start=time.time()
-		latest_context=self.session_memory_store.load_context(business_id, session_id, user_id) or SessionContext(
-			business_id=business_id, session_id=session_id, user_id=user_id, history=[], meta={})
-		latest_context.meta=dict(latest_context.meta or {})
-		timings["redis_reload_ms"]=(time.time() - reload_start) * 1000
-
-		# Convert to LangChain messages
-		langchain_messages: List[BaseMessage]=[self._to_langchain_message(msg) for msg in
-											   (latest_context.history or [])]
-
-		# Calculate turn counts
-		turn_count=int(latest_context.meta.get("turn_count", 0)) + 1
-		total_turns=int(latest_context.meta.get("total_turns", 0)) + 1
-		prior_summary=latest_context.meta.get("rolling_summary", "") or ""
-
-		compression_applied=False
-		rollup_applied=False
-		summary_updated=False
-		updated_summary=prior_summary
-
-		# Pre-commit turn counters before any expensive summary generation.
-		# This keeps follow-up turns, Mongo checkpoint cadence, and cache-heavy
-		# rapid-fire sessions truthful even when rolling-summary generation is
-		# slower than ideal.
-		precommit_start=time.time()
-		self.session_memory_store.update_meta(
-			business_id,
-			session_id,
-			{
-				"turn_count": turn_count,
-				"total_turns": total_turns,
-			},
-			user_id,
-		)
-		timings["redis_meta_precommit_ms"]=(time.time() - precommit_start) * 1000
-
-		# Step 3: Summary/compression is optional maintenance work. Under degraded
-		# mode we still commit the turn but skip expensive summarization so the
-		# background lane cannot pile up under load.
-		if mode=="essential":
-			timings["summary_generation_ms"]=0.0
-		elif self.compression_strategy and langchain_messages:
-			should_compress, reason=self.compression_strategy.should_compress(langchain_messages, turn_count)
-
-			if should_compress:
-				# Use compression strategy for unified compress+rollup
-				keep_count=min(self.compression_keep_recent, self.keep_last_messages)
-
-				result=self.compression_strategy.compress_and_rollup(messages=langchain_messages,
-																	 prior_summary=prior_summary,
-																	 keep_recent=keep_count,
-																	 max_token_limit=self.max_token_limit, )
-
-				updated_summary=result["summary"]
-				compression_applied=result["compression_applied"]
-				rollup_applied=result["rollup_applied"]
-				summary_updated=result["summary_updated"]
-				timings.update(result.get("timings", {}))
-
-				# Save compressed history
-				if result["retained_messages"]:
-					retained_ce_messages=[self._to_context_engine_message(msg) for msg in result["retained_messages"]]
-					latest_context.history=retained_ce_messages
-					self.session_memory_store.save_context(latest_context)
-
-				# Reset turn count if rollup was triggered
-				if reason=="turn_threshold_reached":
-					turn_count=0
-
-			elif turn_count % self.summary_update_every_n_turns==0 and turn_count >= 2:
-				# Rolling summary update (no full compression needed)
-				summary_gen_start=time.time()
-				# When prior_summary is empty (first generation), summarize ALL session
-				# messages so the summary covers the full session, not just the last turn.
-				if not prior_summary and langchain_messages:
-					updated_summary=self.compression_strategy.generate_rolling_summary(
-						user_text, ai_text, prior_summary, full_history=langchain_messages)
-				else:
-					updated_summary=self.compression_strategy.generate_rolling_summary(user_text, ai_text, prior_summary)
-				summary_updated=True
-				timings["summary_generation_ms"]=(time.time() - summary_gen_start) * 1000
-
-		elif turn_count % self.summary_update_every_n_turns==0 and turn_count >= 2 and not self.compression_strategy:
-			# Fallback: rolling summary without compression strategy
-			summary_gen_start=time.time()
-			delta_messages: List[BaseMessage]=[]
-			if user_text:
-				delta_messages.append(HumanMessage(content=user_text))
-			if ai_text:
-				delta_messages.append(AIMessage(content=ai_text))
-
-			if delta_messages:
-				temporary_memory=ConversationSummaryBufferMemory(llm=self.language_model, return_messages=True)
-				updated_summary=temporary_memory.predict_new_summary(delta_messages, prior_summary)
-				summary_updated=True
-
-			timings["summary_generation_ms"]=(time.time() - summary_gen_start) * 1000
-
-		# Step 4: Update metadata with the latest summary state. Counter fields are
-		# written again here so rollup-triggered resets remain authoritative.
-		meta_update_start=time.time()
-		meta_patch={
-			"turn_count": turn_count,
-			"total_turns": total_turns,
-			"rolling_summary": str(updated_summary),
-			"rolling_summary_turn": total_turns,
-		}
-		self.session_memory_store.update_meta(business_id, session_id, meta_patch, user_id)
-		timings["redis_meta_update_ms"]=(time.time() - meta_update_start) * 1000
-
-		# Trim history if rollup was applied
-		if rollup_applied:
-			trim_start=time.time()
-			self.session_memory_store.trim_history_keep_last(business_id, session_id, self.keep_last_messages, user_id)
-			timings["redis_trim_history_ms"]=(time.time() - trim_start) * 1000
-
-		return {"compression_applied": compression_applied, "rollup_applied": rollup_applied,
-				"summary_updated": summary_updated, "turn_count": turn_count, "total_turns": total_turns,
-				"actual_turn_for_mongo": total_turns, "rolling_summary": updated_summary, "timings": timings,
-				"degraded_mode": mode=="essential"}
-
-	def _persist_business_summaries(self, mcp_context: MCPContext, total_turns: int,
-									conversation_history: List[BaseMessage], rolling_summary: str = "") -> Dict[
-		str, Any]:
-		"""
-		Persist business summaries to long-term storage (MongoDB).
-
-		OPTIMIZED: Reuses rolling_summary from session persistence instead of
-		making a separate LLM call. The rolling summary already captures user
-		intent and conversation context - no need to generate it twice.
-
-		If business owners need a different "intent" view in the future,
-		that can be a read-time transformation or a separate batch job.
-
-		Args:
-			mcp_context: MCP context containing request, response, and metadata
-			total_turns: Total cumulative turn count for the session (never resets)
-			conversation_history: Full conversation history (for fallback only)
-			rolling_summary: Pre-computed rolling summary from session persistence
-
-		Returns:
-			Dictionary containing timing metrics:
-				- timings: Sub-timers for MongoDB operations (ms)
-				- summary_persisted: Whether summary was written to MongoDB
-		"""
-		import time
-
-		timings={}
-		summary_persisted=False
-
-		# Once a session reaches the checkpoint threshold, keep Mongo current on
-		# subsequent turns. This preserves high-fidelity restoration and truthful
-		# long-term summaries for active sessions instead of letting Mongo lag
-		# behind by multiple turns.
-		should_persist=(total_turns >= self.mongo_persist_every_n_turns)
-
-		if should_persist:
-			mongo_start=time.time()
-
-			# Reuse rolling_summary - NO separate LLM call needed
-			# The rolling summary already captures conversation context and user intent
-			summary_to_store=rolling_summary if rolling_summary else "No summary available yet"
-
-			# Save last N raw messages for session restoration
-			# When Redis TTL expires and user returns, these messages provide
-			# specific recall instead of just vague summary context
-			recent_messages_for_restore=[]
-			if conversation_history:
-				keep_count=min(self.mongo_keep_messages, len(conversation_history))
-				for msg in conversation_history[-keep_count:]:
-					role="human" if isinstance(msg, HumanMessage) else "ai"
-					content=getattr(msg, "content", "") or ""
-					recent_messages_for_restore.append({"role": role, "content": content})
-
-			# Build a lightweight proxy so we never mutate the caller's mcp_context.
-			# Steering rule: fire-and-forget tasks must not close over response
-			# dictionaries that the main path may still reference.
-			summary_payload={"session_summary": summary_to_store, "session_id": mcp_context.session_id,
-							 "turn_count": total_turns,
-							 "recent_messages": recent_messages_for_restore}
-
-			from types import SimpleNamespace
-			summary_proxy=SimpleNamespace(
-				request=mcp_context.request,
-				session_id=mcp_context.session_id,
-				response=summary_payload,
-			)
-
-			last_error=None
-			for attempt in range(1, self.mongo_retry_attempts + 1):
-				if self.summary_store.update_summaries(summary_proxy):
-					timings["mongo_write_ms"]=(time.time() - mongo_start) * 1000
-					summary_persisted=True
-					break
-				last_error="upsert_returned_false"
-				if attempt < self.mongo_retry_attempts:
-					time.sleep(self.mongo_retry_backoff_seconds)
-			if not summary_persisted:
-				timings["mongo_write_ms"]=(time.time() - mongo_start) * 1000
-				raise RuntimeError(f"Mongo summary checkpoint failed after {self.mongo_retry_attempts} attempts: {last_error}")
-		else:
-			timings["mongo_write_ms"]=0.0
-
-		return {"timings": timings, "summary_persisted": summary_persisted}
-
-	@staticmethod
-	def _extract_turn_metadata(mcp_context: MCPContext) -> Dict[str, Any]:
-		"""
-		Extract structured metadata from the current turn's MCP context.
-
-		This metadata enriches the AI message in session history, making
-		rolling summaries more informative. Vertical-agnostic — works for
-		any professional domain.
-		"""
-		meta={}
-
-		# Tools that were executed this turn
-		active_tools=getattr(mcp_context.request, "active_tools", None)
-		if active_tools:
-			meta["tools_used"]=active_tools
-
-		# Documents referenced (from request filters or filenames)
-		filters=getattr(mcp_context.request, "filters", None) or {}
-		doc_id=filters.get("document_id")
-		if doc_id:
-			meta["document_id"]=doc_id
-
-		doc_filenames=trusted_document_filenames(mcp_context.request)
-		if doc_filenames:
-			meta["documents_referenced"]=doc_filenames[:5]
-
-		# Domain context
-		domain=getattr(mcp_context.request, "domain", None)
-		if domain and domain!="all":
-			meta["domain"]=domain
-
-		# KB entries applied this turn (for summary enrichment)
-		kb_context=getattr(mcp_context, "kb_context", None)
-		if kb_context and hasattr(kb_context, "trace") and kb_context.trace:
-			kb_titles=[t.title for t in kb_context.trace if t.title]
-			if kb_titles:
-				meta["kb_entries_applied"]=kb_titles[:5]
-
-		return meta
-
-	@staticmethod
-	def _to_langchain_message(message: CEChatMessage) -> BaseMessage:
-		"""
-		Convert Context Engine message to LangChain message format.
-
-		Args:
-			message: Context Engine ChatMessage instance
-
-		Returns:
-			BaseMessage: Corresponding LangChain message (HumanMessage, AIMessage, or SystemMessage)
-		"""
-		role=(message.role or "").lower()
-		additional_kwargs={"ce_meta": dict(message.meta or {})} if (message.meta or {}) else {}
-		if role in ("human", "user"):
-			return HumanMessage(content=message.content or "", additional_kwargs=additional_kwargs)
-		if role in ("ai", "assistant"):
-			return AIMessage(content=message.content or "", additional_kwargs=additional_kwargs)
-		if role=="system":
-			return SystemMessage(content=message.content or "", additional_kwargs=additional_kwargs)
-		return AIMessage(content=message.content or "", additional_kwargs=additional_kwargs)
-
-	@staticmethod
-	def _to_context_engine_message(message: BaseMessage) -> CEChatMessage:
-		"""
-		Convert LangChain message to Context Engine message format.
-
-		Args:
-			message: LangChain BaseMessage instance
-
-		Returns:
-			CEChatMessage: Corresponding Context Engine message with role and content
-		"""
-		if isinstance(message, HumanMessage):
-			return CEChatMessage(role="human", content=message.content or "",
-								meta=dict(getattr(message, "additional_kwargs", {}) or {}).get("ce_meta") or {})
-		if isinstance(message, AIMessage):
-			return CEChatMessage(role="ai", content=message.content or "",
-								meta=dict(getattr(message, "additional_kwargs", {}) or {}).get("ce_meta") or {})
-		if isinstance(message, SystemMessage):
-			return CEChatMessage(role="system", content=message.content or "",
-								meta=dict(getattr(message, "additional_kwargs", {}) or {}).get("ce_meta") or {})
-		return CEChatMessage(role="ai", content=getattr(message, "content", "") or "",
-							meta=dict(getattr(message, "additional_kwargs", {}) or {}).get("ce_meta") or {})
 
 	async def _run_blocking(self, func, *args, timeout: int):
 		"""Run blocking persistence work in the dedicated executor with bounded time."""
