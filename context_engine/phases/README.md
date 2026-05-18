@@ -6,9 +6,9 @@ The Context Engine uses a three-phase pipeline architecture where each phase is 
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                    ContextEngineService (Lean Orchestrator)         │
+│        ContextEnginePipelineOrchestrator (Lean Orchestrator)        │
 │                                                                     │
-│  process_request() → pre_llm → llm → post_llm → return response    │
+│  process_request() → pre_llm → llm → kb_refinement → post_llm      │
 └─────────────────────────────────────────────────────────────────────┘
                               │
         ┌─────────────────────┼─────────────────────┐
@@ -36,9 +36,11 @@ The Context Engine uses a three-phase pipeline architecture where each phase is 
 ```
 phases/
 ├── pre_llm/
-│   └── default_pre_llm_phase.py    # Orchestrates pre-LLM sub-steps
+│   └── default_pre_llm_phase.py    # Thin adapter around pipeline/recipes/pre_llm.py
 ├── llm/
 │   └── default_llm_phase.py        # LangChain LLM invocation
+├── kb_refinement/
+│   └── default_kb_refinement_phase.py # Optional Pass 2 KB formatting
 └── post_llm/
     └── default_post_llm_phase.py   # Background persistence
 ```

@@ -14,7 +14,7 @@ from context_engine.models.mcp_response import (
 )
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
-from context_engine.structured_extraction.result_extractor import StructuredToolResultExtractor
+from context_engine.pipeline.recipes.structured_extraction.result_extractor import StructuredToolResultExtractor
 
 
 def is_raw_structured_extraction(request: Request) -> bool:

@@ -1,6 +1,6 @@
 """Top-level Context Engine phase contracts.
 
-Used by: ContextEngineService
+Used by: ContextEnginePipelineOrchestrator
 Implemented by: DefaultPreLLMPhase, DefaultLLMPhase, DefaultPostLLMPhase,
 KBRefinementPhase
 Wired in: ContextEngineContainer

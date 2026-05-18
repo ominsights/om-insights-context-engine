@@ -1,8 +1,7 @@
-"""Semantic session-cache hit handling for ContextEngineService.
+"""Semantic session-cache hit continuation for the CE pipeline.
 
 This module keeps the cache-hit continuation path out of the main service
-orchestrator without changing the public service contract or creating a new
-pipeline phase.
+orchestrator without changing the public request-processing contract.
 """
 
 from types import SimpleNamespace

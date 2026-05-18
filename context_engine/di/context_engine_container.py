@@ -26,7 +26,7 @@ from context_engine.phases.kb_refinement.style_extractor import StyleExtractor
 from context_engine.phases.llm.default_llm_phase import DefaultLLMPhase
 from context_engine.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
 from context_engine.phases.pre_llm.default_pre_llm_phase import DefaultPreLLMPhase
-from context_engine.service.context_engine_service import ContextEngineService
+from context_engine.pipeline.orchestrator import ContextEnginePipelineOrchestrator
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("context-engine")
@@ -197,7 +197,7 @@ class ContextEngineContainer(CoreInfraContainer):
 
     # Canonical turn service. The grounding guard is an inline collaborator, not a phase.
     context_engine_service = providers.Singleton(
-        ContextEngineService,
+        ContextEnginePipelineOrchestrator,
         pre_llm_phase=pre_llm_phase,
         llm_phase=llm_phase,
         post_llm_phase=post_llm_phase,

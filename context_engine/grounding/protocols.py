@@ -1,6 +1,6 @@
 """Answer-grounding contracts.
 
-Used by: ContextEngineService
+Used by: ContextEnginePipelineOrchestrator
 Implemented by: DefaultAnswerGroundingGuard, GroundingModeDeriver,
 GroundingEvidenceExtractor
 Wired in: AnswerQualityContainer

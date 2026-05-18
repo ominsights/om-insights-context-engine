@@ -42,14 +42,14 @@ from context_engine.models.mcp_response import (
 )
 from context_engine.models.request import Request
 from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
-from context_engine.service.protocols import ContextEngineRequestProcessorProtocol
+from context_engine.pipeline.protocols import ContextEngineRequestProcessorProtocol
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("cache-interceptor")
 
 class CacheInterceptor:
 	"""
-	Wraps ContextEngineService with the Layer 2 response cache.
+	Wraps the Context Engine pipeline with the Layer 2 response cache.
 
 	On any cache error, falls through to the real service — never returns
 	degraded answers.
@@ -157,7 +157,7 @@ class CacheInterceptor:
 						if getattr(request, "metadata", None) is None:
 							request.metadata = {}
 						request.metadata["session_cache_payload"] = cached
-						# Do not return here! Let ContextEngineService run Phase 2 and 3.
+						# Do not return here. Let the pipeline run Phase 2 and 3.
 
 				logger.debug(
 					f"[{trace_id}] Dedup miss for business {request.business_id} "
