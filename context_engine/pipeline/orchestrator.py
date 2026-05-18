@@ -13,7 +13,7 @@ from context_engine.memory.session_memory.protocols import SessionMemoryStorePro
 from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.request import Request
 from context_engine.observability.protocols import TelemetryProtocol
-from context_engine.phases.protocols import (
+from context_engine.pipeline.phases.protocols import (
 	KBRefinementPhaseProtocol,
 	LLMPhaseProtocol,
 	PostLLMPhaseProtocol,

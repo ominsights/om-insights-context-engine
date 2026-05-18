@@ -1,6 +1,6 @@
 """LLM synthesis step for the canonical query recipe."""
 
-from context_engine.phases.protocols import LLMPhaseProtocol
+from context_engine.pipeline.phases.protocols import LLMPhaseProtocol
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol
 from context_engine.pipeline.response_builder import internal_tool_messages

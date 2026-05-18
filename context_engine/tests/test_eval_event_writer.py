@@ -1,7 +1,7 @@
 import pytest
 
-from context_engine.evaluation.event_store import MongoEvalEventStore
-from context_engine.evaluation.event_writer import EvalEventWriter
+from context_engine.grounding.evaluation.event_store import MongoEvalEventStore
+from context_engine.grounding.evaluation.event_writer import EvalEventWriter
 
 
 class _Store:

@@ -3,7 +3,7 @@
 from dependency_injector import containers, providers
 
 from context_engine.di.infra.config_values import get_config_value
-from context_engine.phases.llm.model_selector import DefaultModelSelector
+from context_engine.pipeline.phases.llm.model_selector import DefaultModelSelector
 
 
 def provide_model_selector(config, default_model, fast_model, strong_model):

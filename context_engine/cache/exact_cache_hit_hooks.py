@@ -4,7 +4,7 @@ import asyncio
 from typing import Any, Dict, List
 
 from context_engine.cache.response.strategy_metadata import cached_grounding_guard_result
-from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
+from context_engine.pipeline.phases.post_llm.protocols import PostTurnHookProtocol
 from context_engine.models.mcp_response import CEResponseData
 from context_engine.models.request import Request
 from shared_layer.logging import StructuredLogger

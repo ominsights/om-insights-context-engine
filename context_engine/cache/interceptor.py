@@ -42,7 +42,7 @@ from context_engine.models.mcp_response import (
 	InternalResponseBundle,
 )
 from context_engine.models.request import Request
-from context_engine.phases.post_llm.protocols import PostTurnHookProtocol
+from context_engine.pipeline.phases.post_llm.protocols import PostTurnHookProtocol
 from context_engine.pipeline.protocols import ContextEngineRequestProcessorProtocol
 from shared_layer.logging import StructuredLogger
 

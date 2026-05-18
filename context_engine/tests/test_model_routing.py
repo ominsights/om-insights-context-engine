@@ -6,8 +6,8 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.llm.local_deterministic import LocalDeterministicChatModel
-from context_engine.phases.llm.default_llm_phase import DefaultLLMPhase
-from context_engine.phases.llm.model_selector import DefaultModelSelector
+from context_engine.pipeline.phases.llm.default_llm_phase import DefaultLLMPhase
+from context_engine.pipeline.phases.llm.model_selector import DefaultModelSelector
 
 
 class _FakeModel:

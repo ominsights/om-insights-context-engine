@@ -1,4 +1,4 @@
-# context_engine/phases/kb_refinement/default_kb_refinement_phase.py
+# context_engine/pipeline/phases/kb_refinement/default_kb_refinement_phase.py
 """
 KB Refinement Phase — constrained Pass 2 formatting.
 
@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
-from context_engine.phases.protocols import KBRefinementPhaseProtocol
+from context_engine.pipeline.phases.protocols import KBRefinementPhaseProtocol
 from context_engine.models.phase_results import LLMResult
 from shared_layer.logging import StructuredLogger
 from shared_layer.model.kb_contracts import ResolvedKBContext

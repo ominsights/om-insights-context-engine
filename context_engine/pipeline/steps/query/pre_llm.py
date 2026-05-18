@@ -1,6 +1,6 @@
 """Pre-LLM phase execution step for the canonical query recipe."""
 
-from context_engine.phases.protocols import PreLLMPhaseProtocol
+from context_engine.pipeline.phases.protocols import PreLLMPhaseProtocol
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol
 

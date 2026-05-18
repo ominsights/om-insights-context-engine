@@ -7,7 +7,7 @@ Wired in: ModelRoutingContainer
 
 from typing import Any, Optional, Protocol, runtime_checkable
 
-from context_engine.phases.llm.models import ModelSelectionResult
+from context_engine.pipeline.phases.llm.models import ModelSelectionResult
 
 __all__ = ["ModelSelectorProtocol"]
 

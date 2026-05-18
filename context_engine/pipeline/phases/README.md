@@ -1,14 +1,15 @@
-# Phase-Based Pipeline Architecture
+# Pipeline Phase Adapters
 
 ## Overview
 
-The Context Engine uses a three-phase pipeline architecture where each phase is injectable via protocols.
+The Context Engine uses recipe-driven pipeline orchestration. This package owns
+the coarse phase adapters that sit inside those recipes:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│        ContextEnginePipelineOrchestrator (Lean Orchestrator)        │
+│        ContextEnginePipelineOrchestrator (Recipe Selector)          │
 │                                                                     │
-│  process_request() → pre_llm → llm → kb_refinement → post_llm      │
+│  QueryPipelineRecipe → pre_llm → llm → kb_refinement → post_llm    │
 └─────────────────────────────────────────────────────────────────────┘
                               │
         ┌─────────────────────┼─────────────────────┐
@@ -19,7 +20,7 @@ The Context Engine uses a three-phase pipeline architecture where each phase is 
 └───────────────┘     └─────────────┘     └────────────────┘
 ```
 
-## Protocols (`context_engine/phases/protocols.py`)
+## Protocols (`context_engine/pipeline/phases/protocols.py`)
 
 | Protocol                      | Responsibility                                                 |
 |-------------------------------|----------------------------------------------------------------|
@@ -31,10 +32,10 @@ The Context Engine uses a three-phase pipeline architecture where each phase is 
 `MCPContextAssemblerProtocol` lives with the fusion implementation in
 `context_engine/fusion/protocols.py`.
 
-## Default Implementations (phases/)
+## Default Implementations
 
 ```
-phases/
+pipeline/phases/
 ├── pre_llm/
 │   └── default_pre_llm_phase.py    # Thin adapter around pipeline/recipes/pre_llm.py
 ├── llm/
@@ -92,4 +93,4 @@ class AnthropicLLMPhase(LLMPhaseProtocol):
 - **O**pen/Closed: Add new implementations without modifying orchestrator
 - **L**iskov Substitution: Any protocol implementation can replace another
 - **I**nterface Segregation: Small, focused protocols
-- **D**ependency Inversion: Service depends on protocols, not concrete classes
+- **D**ependency Inversion: pipeline recipes depend on protocols, not concrete classes

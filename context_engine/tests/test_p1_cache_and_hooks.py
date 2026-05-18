@@ -19,7 +19,7 @@ from context_engine.grounding.models import GroundingAction, GroundingGuardResul
 from context_engine.models.mcp_response import CEResponseData, InternalResponseBundle
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
-from context_engine.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
+from context_engine.pipeline.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
 
 
 def _request(**overrides):
