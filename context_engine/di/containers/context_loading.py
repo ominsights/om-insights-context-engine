@@ -3,6 +3,7 @@
 from dependency_injector import containers, providers
 
 from context_engine.adapters.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
+from context_engine.config.settings import PostLLMSettings
 from context_engine.memory.context_loading.context_loader import ContextLoader
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 
@@ -13,6 +14,7 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
     wiring_config = containers.WiringConfiguration()
 
     config = providers.Configuration()
+    post_llm_settings = providers.Dependency(instance_of=PostLLMSettings)
     session_memory_store = providers.Dependency()
     summary_store = providers.Dependency()
     llm = providers.Dependency()
@@ -25,7 +27,7 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
         default_token_budget=config.kb.default_token_budget,
         auto_apply_token_budget=config.kb.auto_apply_token_budget,
         auto_apply_max_entries=config.kb.auto_apply_max_entries,
-        kb_usage_timeout=config.post_llm.kb_usage_timeout_seconds,
+        kb_usage_timeout=post_llm_settings.provided.kb_usage_timeout_seconds,
     )
 
     parallel_context_loader = providers.Singleton(

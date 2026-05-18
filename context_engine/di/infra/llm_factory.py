@@ -3,6 +3,7 @@
 import os
 from typing import Any
 
+from context_engine.config.settings import LLMSettings
 from context_engine.di.infra.config_values import get_config_value
 from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.llm.local_deterministic import LocalDeterministicChatModel
@@ -15,6 +16,8 @@ logger = StructuredLogger.get_logger("context-engine")
 
 def _get_role_config_value(config: Any, role: str, key: str, default: Any = None) -> Any:
     """Resolve `llm.roles.<role>.<key>` with fallback to legacy `llm.<key>`."""
+    if isinstance(config, LLMSettings):
+        return config.role_value(role, key, default)
     role_path = f"llm.roles.{role}.{key}" if role else None
     if role_path:
         role_value = get_config_value(config, role_path, None)
@@ -58,7 +61,8 @@ def _create_llm_from_config(config: Any, role: str = "synthesis"):
 
     model = os.getenv("CONTEXT_ENGINE_MODEL") or _get_role_config_value(config, role, "model", "gpt-4.1")
     temperature = float(_get_role_config_value(config, role, "temperature", 0.1) or 0.1)
-    api_key = get_config_value(config, "llm.api_key", "") or os.getenv("OPENAI_API_KEY", "")
+    api_key = getattr(config, "api_key", None) if isinstance(config, LLMSettings) else get_config_value(config, "llm.api_key", "")
+    api_key = api_key or os.getenv("OPENAI_API_KEY", "")
     logger.info("Using TokenAwareChatOpenAI LLM", role=role, model=model)
     return TokenAwareChatOpenAI(
         model=model,

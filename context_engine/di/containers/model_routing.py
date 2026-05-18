@@ -2,36 +2,19 @@
 
 from dependency_injector import containers, providers
 
-from context_engine.di.infra.config_values import get_config_value
+from context_engine.config.settings import LLMSettings
 from context_engine.pipeline.phases.llm.model_selector import DefaultModelSelector
 
 
-def provide_model_selector(config, default_model, fast_model, strong_model):
+def provide_model_selector(llm_settings: LLMSettings, default_model, fast_model, strong_model):
     """Create request-policy based synthesis model selector."""
-    default_timeout = float(get_config_value(config, "llm.timeout_seconds", 45) or 45)
-    tier_timeouts = {
-        "fast": float(get_config_value(config, "llm.tier_timeouts.fast", default_timeout) or default_timeout),
-        "standard": float(get_config_value(config, "llm.tier_timeouts.standard", default_timeout) or default_timeout),
-        "strong": float(get_config_value(config, "llm.tier_timeouts.strong", default_timeout) or default_timeout),
-    }
-    model_labels = {
-        "fast": str(get_config_value(config, "llm.roles.fast.model", "fast") or "fast"),
-        "standard": str(get_config_value(config, "llm.model", "standard") or "standard"),
-        "strong": str(
-            get_config_value(
-                config,
-                "llm.roles.strong.model",
-                get_config_value(config, "llm.model", "strong"),
-            ) or "strong"
-        ),
-    }
     return DefaultModelSelector(
         default_model=default_model,
         fast_model=fast_model,
         strong_model=strong_model,
-        default_timeout_seconds=default_timeout,
-        tier_timeouts=tier_timeouts,
-        model_labels=model_labels,
+        default_timeout_seconds=llm_settings.timeout_seconds,
+        tier_timeouts=llm_settings.tier_timeout_map(),
+        model_labels=llm_settings.model_label_map(),
     )
 
 
@@ -40,14 +23,14 @@ class ModelRoutingContainer(containers.DeclarativeContainer):
 
     wiring_config = containers.WiringConfiguration()
 
-    config = providers.Configuration()
+    llm_settings = providers.Dependency()
     default_model = providers.Dependency()
     fast_model = providers.Dependency()
     strong_model = providers.Dependency()
 
     model_selector = providers.Singleton(
         provide_model_selector,
-        config=config,
+        llm_settings=llm_settings,
         default_model=default_model,
         fast_model=fast_model,
         strong_model=strong_model,

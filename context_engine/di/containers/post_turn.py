@@ -2,6 +2,7 @@
 
 from dependency_injector import containers, providers
 
+from context_engine.config.settings import PostLLMSettings
 from context_engine.memory.compression.compression_strategy import DefaultCompressionStrategy
 from context_engine.memory.persistence.persistence_coordinator import PersistenceCoordinator
 
@@ -39,6 +40,7 @@ class PostTurnContainer(containers.DeclarativeContainer):
     wiring_config = containers.WiringConfiguration()
 
     config = providers.Configuration()
+    post_llm_settings = providers.Dependency(instance_of=PostLLMSettings)
     session_memory_store = providers.Dependency()
     summary_store = providers.Dependency()
     summarization_llm = providers.Dependency()
@@ -74,9 +76,9 @@ class PostTurnContainer(containers.DeclarativeContainer):
         mongo_persist_every_n_turns=config.memory.mongo_persist_every_n_turns,
         mongo_keep_messages=config.memory.mongo_keep_messages,
         track_kb_in_summary=config.memory.track_kb_in_summary,
-        session_timeout_seconds=config.post_llm.persistence.session_timeout_seconds,
-        business_summary_timeout_seconds=config.post_llm.persistence.business_summary_timeout_seconds,
-        mongo_retry_attempts=config.post_llm.persistence.mongo_retry_attempts,
-        mongo_retry_backoff_seconds=config.post_llm.persistence.mongo_retry_backoff_seconds,
-        max_workers=config.post_llm.persistence.max_workers,
+        session_timeout_seconds=post_llm_settings.provided.persistence.session_timeout_seconds,
+        business_summary_timeout_seconds=post_llm_settings.provided.persistence.business_summary_timeout_seconds,
+        mongo_retry_attempts=post_llm_settings.provided.persistence.mongo_retry_attempts,
+        mongo_retry_backoff_seconds=post_llm_settings.provided.persistence.mongo_retry_backoff_seconds,
+        max_workers=post_llm_settings.provided.persistence.max_workers,
     )
