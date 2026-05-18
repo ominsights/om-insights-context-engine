@@ -38,6 +38,8 @@ def validate_container_configuration(container: containers.DeclarativeContainer)
 
     try:
         ConfigValidator.validate_required_paths(container.config())
+        container.llm_settings()
+        container.post_llm_settings()
         mcp_servers = container.config.mcp.servers()
         if not mcp_servers:
             raise ConfigurationError("MCP servers configuration is required", details={"key": "mcp.servers"})
@@ -89,6 +91,7 @@ class ContextEngineContainer(CoreInfraContainer):
     context_loading = providers.Container(
         ContextLoadingContainer,
         config=CoreInfraContainer.config,
+        post_llm_settings=CoreInfraContainer.post_llm_settings,
         session_memory_store=CoreInfraContainer.session_memory_store,
         summary_store=CoreInfraContainer.summary_store,
         llm=CoreInfraContainer.llm,
@@ -115,7 +118,7 @@ class ContextEngineContainer(CoreInfraContainer):
     # Step 4: Request-aware model selection. Provider clients stay in CoreInfraContainer.
     model_routing = providers.Container(
         ModelRoutingContainer,
-        config=CoreInfraContainer.config,
+        llm_settings=CoreInfraContainer.llm_settings,
         default_model=CoreInfraContainer.llm,
         fast_model=CoreInfraContainer.fast_llm,
         strong_model=CoreInfraContainer.strong_llm,
@@ -139,6 +142,7 @@ class ContextEngineContainer(CoreInfraContainer):
     post_turn = providers.Container(
         PostTurnContainer,
         config=CoreInfraContainer.config,
+        post_llm_settings=CoreInfraContainer.post_llm_settings,
         session_memory_store=CoreInfraContainer.session_memory_store,
         summary_store=CoreInfraContainer.summary_store,
         summarization_llm=CoreInfraContainer.summarization_llm,
@@ -162,7 +166,7 @@ class ContextEngineContainer(CoreInfraContainer):
     llm_phase = providers.Singleton(
         DefaultLLMPhase,
         llm_model=CoreInfraContainer.llm,
-        timeout_seconds=CoreInfraContainer.config.llm.timeout_seconds,
+        timeout_seconds=CoreInfraContainer.llm_settings.provided.timeout_seconds,
         model_selector=model_selector,
     )
 
@@ -186,13 +190,13 @@ class ContextEngineContainer(CoreInfraContainer):
     post_llm_phase = providers.Singleton(
         DefaultPostLLMPhase,
         persistence_coordinator=persistence_coordinator,
-        timeout_seconds=CoreInfraContainer.config.post_llm.timeout_seconds,
+        timeout_seconds=CoreInfraContainer.post_llm_settings.provided.timeout_seconds,
         kb_usage_tracker=knowledge_base_client,
-        max_inflight_tasks=CoreInfraContainer.config.post_llm.max_inflight_tasks,
-        kb_usage_timeout_seconds=CoreInfraContainer.config.post_llm.kb_usage_timeout_seconds,
-        dispatch_mode=CoreInfraContainer.config.post_llm.dispatch_mode,
+        max_inflight_tasks=CoreInfraContainer.post_llm_settings.provided.max_inflight_tasks,
+        kb_usage_timeout_seconds=CoreInfraContainer.post_llm_settings.provided.kb_usage_timeout_seconds,
+        dispatch_mode=CoreInfraContainer.post_llm_settings.provided.dispatch_mode,
         post_turn_hooks=post_turn_hooks,
-        post_turn_hook_timeout_seconds=CoreInfraContainer.config.post_llm.post_turn_hook_timeout_seconds,
+        post_turn_hook_timeout_seconds=CoreInfraContainer.post_llm_settings.provided.post_turn_hook_timeout_seconds,
     )
 
     # Canonical turn service. The grounding guard is an inline collaborator, not a phase.
@@ -218,5 +222,5 @@ class ContextEngineContainer(CoreInfraContainer):
         enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
         session_memory_store=CoreInfraContainer.session_memory_store,
         post_turn_hooks=post_turn_hooks,
-        post_turn_hook_timeout_seconds=CoreInfraContainer.config.post_llm.post_turn_hook_timeout_seconds,
+        post_turn_hook_timeout_seconds=CoreInfraContainer.post_llm_settings.provided.post_turn_hook_timeout_seconds,
     )

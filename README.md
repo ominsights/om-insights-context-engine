@@ -511,7 +511,8 @@ om-insights-context-engine/
 │   │   └── session.py                  # Session/ChatMessage models
 │   │
 │   ├── config/
-│   │   └── context_engine_config.yaml  # Main configuration
+│   │   ├── context_engine_config.yaml  # Main YAML source of truth
+│   │   └── settings/                   # Typed validated views over YAML
 │   │
 │   ├── di/                             # Dependency injection
 │   │   ├── container_manager.py

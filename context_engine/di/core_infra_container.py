@@ -10,6 +10,7 @@ import os
 
 from dependency_injector import containers, providers
 
+from context_engine.config.settings import build_llm_settings, build_post_llm_settings
 from context_engine.di.infra import (
     _create_llm_from_config,
     load_runtime_overrides,
@@ -35,6 +36,8 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     # `apply_runtime_overrides()` after container instantiation.
     config = providers.Configuration()
     config.from_yaml(os.path.join(os.path.dirname(__file__), "..", "config", "context_engine_config.yaml"))
+    llm_settings = providers.Singleton(build_llm_settings, config=config)
+    post_llm_settings = providers.Singleton(build_post_llm_settings, config=config)
 
     # Shared-layer clients: Redis/Valkey, AWS helpers, and future common infra.
     core = providers.Container(CoreContainer)
@@ -60,11 +63,11 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     async_redis_client = providers.Singleton(provide_async_redis_client, core=core)
 
     # Named model roles. Provider construction lives in infra/llm_factory.py.
-    llm = providers.Singleton(_create_llm_from_config, config=config, role="synthesis")
-    fast_llm = providers.Singleton(_create_llm_from_config, config=config, role="fast")
-    strong_llm = providers.Singleton(_create_llm_from_config, config=config, role="strong")
-    refinement_llm = providers.Singleton(_create_llm_from_config, config=config, role="refinement")
-    summarization_llm = providers.Singleton(_create_llm_from_config, config=config, role="summarization")
+    llm = providers.Singleton(_create_llm_from_config, config=llm_settings, role="synthesis")
+    fast_llm = providers.Singleton(_create_llm_from_config, config=llm_settings, role="fast")
+    strong_llm = providers.Singleton(_create_llm_from_config, config=llm_settings, role="strong")
+    refinement_llm = providers.Singleton(_create_llm_from_config, config=llm_settings, role="refinement")
+    summarization_llm = providers.Singleton(_create_llm_from_config, config=llm_settings, role="summarization")
 
     telemetry_coordinator = providers.Singleton(
         TelemetryCoordinator,
@@ -77,6 +80,10 @@ def apply_runtime_overrides(container: containers.DeclarativeContainer) -> None:
     overrides = load_runtime_overrides()
     if overrides:
         container.config.from_dict(overrides)
+        for provider_name in ("llm_settings", "post_llm_settings"):
+            provider = getattr(container, provider_name, None)
+            if provider is not None:
+                provider.reset()
 
 
 __all__ = [
