@@ -1,6 +1,6 @@
 """Session-memory storage contracts.
 
-Used by: ContextEnginePipelineOrchestrator, CacheInterceptor
+Used by: RecipeRequestProcessor, CacheInterceptor, SessionMemoryLoadingStep
 Implemented by: RedisSessionMemoryStore, InMemorySessionMemoryStore
 Wired in: CoreInfraContainer
 """

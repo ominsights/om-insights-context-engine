@@ -6,6 +6,7 @@ from context_engine.pipeline.context import PipelineContext
 
 __all__ = [
     "ContextEngineRequestProcessorProtocol",
+    "PipelineRecipeProtocol",
     "PipelineStepProtocol",
 ]
 
@@ -16,6 +17,17 @@ class ContextEngineRequestProcessorProtocol(Protocol):
 
     async def process_request(self, request: Any, trace_id: Optional[str] = None) -> Any:
         """Process a CE request and return an internal response bundle."""
+        ...
+
+
+@runtime_checkable
+class PipelineRecipeProtocol(Protocol):
+    """One route-level Context Engine use-case recipe."""
+
+    name: str
+
+    async def run(self, *, request: Any, tracker: Any) -> Any:
+        """Run a named recipe for one request and return an internal response bundle."""
         ...
 
 

@@ -1,4 +1,4 @@
-"""Python-composed Pre-LLM pipeline recipe."""
+"""Pre-LLM profile for the conversational query recipe."""
 
 from typing import Optional
 
@@ -26,7 +26,7 @@ from context_engine.pipeline.steps.pre_llm import (
 )
 
 
-def build_pre_llm_pipeline(
+def build_conversational_query_pre_llm_runner(
     *,
     context_loader: ContextLoaderProtocol,
     parallel_loader: ParallelLoaderProtocol,
@@ -37,9 +37,10 @@ def build_pre_llm_pipeline(
     context_needs_detector: Optional[ContextNeedsDetectorProtocol],
     active_focus_resolver: Optional[ActiveFocusResolverProtocol],
 ) -> PipelineRunner:
-    """Build the canonical Pre-LLM recipe in runtime order."""
+    """Build the canonical conversational-query Pre-LLM profile."""
+
     return PipelineRunner(
-        name="pre_llm",
+        name="conversational_query_pre_llm",
         steps=[
             ContextNeedsStep(context_needs_detector),
             ParallelStepGroup(

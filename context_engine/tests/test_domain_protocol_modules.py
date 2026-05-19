@@ -67,16 +67,16 @@ DOMAIN_PROTOCOLS = {
 	"context_engine.pipeline.phases.post_llm.protocols": [
 		"PostTurnHookProtocol",
 	],
-	"context_engine.pipeline.phases.protocols": [
-		"KBRefinementPhaseProtocol",
-		"LLMPhaseProtocol",
-		"PostLLMPhaseProtocol",
-		"PreLLMPhaseProtocol",
-	],
-	"context_engine.pipeline.protocols": [
-		"ContextEngineRequestProcessorProtocol",
-		"PipelineStepProtocol",
-	],
+		"context_engine.pipeline.phases.protocols": [
+			"KBRefinementPhaseProtocol",
+			"LLMPhaseProtocol",
+			"PostLLMPhaseProtocol",
+		],
+		"context_engine.pipeline.protocols": [
+			"ContextEngineRequestProcessorProtocol",
+			"PipelineRecipeProtocol",
+			"PipelineStepProtocol",
+		],
 }
 
 
@@ -99,6 +99,7 @@ def test_central_core_protocol_registry_is_removed():
 	assert importlib.util.find_spec("context_engine.service") is None
 	assert importlib.util.find_spec("context_engine.integrations") is None
 	assert importlib.util.find_spec("context_engine.phases") is None
+	assert importlib.util.find_spec("context_engine.pipeline.orchestrator") is None
 	assert importlib.util.find_spec("context_engine.evaluation") is None
 	assert importlib.util.find_spec("context_engine.memory.protocols") is None
 	assert importlib.util.find_spec("context_engine.memory.session_memory.session_memory_store") is None
@@ -112,7 +113,7 @@ def test_protocol_imports_do_not_pull_heavy_implementations():
 		"context_engine.memory.persistence.persistence_coordinator",
 		"context_engine.evidence.planner",
 		"context_engine.pipeline.phases.post_llm.default_post_llm_phase",
-		"context_engine.pipeline.orchestrator",
+		"context_engine.pipeline.processor",
 	}
 	for module_name in heavy_modules:
 		sys.modules.pop(module_name, None)

@@ -2,43 +2,34 @@
 
 ## Overview
 
-The Context Engine uses recipe-driven pipeline orchestration. This package owns
-the coarse phase adapters that sit inside those recipes:
+The Context Engine uses named route recipes. This package owns only the coarse
+phase adapters that are still true protocol boundaries inside those recipes:
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│        ContextEnginePipelineOrchestrator (Recipe Selector)          │
-│                                                                     │
-│  QueryPipelineRecipe → pre_llm → llm → kb_refinement → grounding  │
-│                      → public_response → post_llm                  │
-└─────────────────────────────────────────────────────────────────────┘
+Route -> RecipeRequestProcessor -> one named recipe
                               │
         ┌─────────────────────┼─────────────────────┐
         ▼                     ▼                     ▼
-┌───────────────┐     ┌─────────────┐     ┌────────────────┐
-│ PreLLMPhase   │     │  LLMPhase   │     │  PostLLMPhase  │
-│  (Protocol)   │     │  (Protocol) │     │   (Protocol)   │
-└───────────────┘     └─────────────┘     └────────────────┘
+recipe-owned Pre-LLM    LLMPhaseProtocol     PostLLMPhaseProtocol
+profile runner          KBRefinementPhase    background persistence
 ```
 
 ## Protocols (`context_engine/pipeline/phases/protocols.py`)
 
 | Protocol                      | Responsibility                                                 |
 |-------------------------------|----------------------------------------------------------------|
-| `PreLLMPhaseProtocol`         | Context loading, MCP assembly, tool execution, prompt building |
 | `LLMPhaseProtocol`            | Language model invocation                                      |
 | `PostLLMPhaseProtocol`        | Post-response persistence and hooks (async, non-blocking)      |
 | `KBRefinementPhaseProtocol`   | Optional Pass 2 KB refinement                                  |
 
-`MCPContextAssemblerProtocol` lives with the fusion implementation in
-`context_engine/fusion/protocols.py`.
+Pre-LLM is not a phase adapter anymore. Each route recipe owns a named Pre-LLM
+profile under its recipe folder, and that profile composes universal steps from
+`context_engine/pipeline/steps/`.
 
 ## Default Implementations
 
 ```
 pipeline/phases/
-├── pre_llm/
-│   └── default_pre_llm_phase.py    # Thin adapter around pipeline/recipes/pre_llm.py
 ├── llm/
 │   └── default_llm_phase.py        # LangChain LLM invocation
 ├── kb_refinement/
@@ -52,7 +43,9 @@ pipeline/phases/
 Prefer adding new capabilities as named recipe steps under `pipeline/steps/`.
 Only create a new phase adapter when the capability is a coarse protocol
 boundary such as LLM invocation, KB refinement, or PostLLM persistence.
-Do not put request-shape branches in `ContextEnginePipelineOrchestrator`.
+Do not put request-shape branches in existing recipes. Add a new route, a new
+recipe folder, and a new Pre-LLM profile when a use case needs a different
+composition.
 
 ## Swapping LLM Provider
 

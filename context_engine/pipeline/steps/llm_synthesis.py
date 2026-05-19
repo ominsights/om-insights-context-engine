@@ -1,13 +1,13 @@
-"""LLM synthesis step for the canonical query recipe."""
+"""LLM synthesis step for conversational query recipes."""
 
-from context_engine.pipeline.phases.protocols import LLMPhaseProtocol
 from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.phases.protocols import LLMPhaseProtocol
 from context_engine.pipeline.protocols import PipelineStepProtocol
 from context_engine.pipeline.response_builder import internal_tool_messages
 
 
-class QueryLLMSynthesisStep(PipelineStepProtocol):
-    """Run the existing LLM phase with the prepared messages/context."""
+class LLMSynthesisStep(PipelineStepProtocol):
+    """Run the LLM phase with prepared messages and context."""
 
     name = "llm_synthesis"
 

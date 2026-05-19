@@ -1,12 +1,12 @@
-"""Post-LLM dispatch step for the canonical query recipe."""
+"""Post-LLM dispatch step for conversational query recipes."""
 
-from context_engine.pipeline.phases.protocols import PostLLMPhaseProtocol
 from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.phases.protocols import PostLLMPhaseProtocol
 from context_engine.pipeline.protocols import PipelineStepProtocol
 
 
-class QueryPostLLMStep(PipelineStepProtocol):
-    """Run the existing non-blocking PostLLM phase and complete the tracker."""
+class PostLLMStep(PipelineStepProtocol):
+    """Run non-blocking PostLLM dispatch and complete the tracker."""
 
     name = "post_llm"
 

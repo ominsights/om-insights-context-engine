@@ -1,6 +1,6 @@
 """Fusion contracts for planning, context assembly, prompting, and optimization.
 
-Used by: DefaultPreLLMPhase, PromptBuilder
+Used by: recipe-owned Pre-LLM profiles, PromptBuilder
 Implemented by: fusion/planning, fusion/assembly, fusion/prompt, and fusion/optimization modules
 Wired in: FusionContainer
 """

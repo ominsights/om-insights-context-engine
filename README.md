@@ -540,8 +540,9 @@ om-insights-context-engine/
 
 | File | Purpose |
 |------|---------|
-| `pipeline/orchestrator.py` | **Start here** - Thin selector for query and cache-continuation recipes |
-| `pipeline/recipes/query.py` | Canonical query turn recipe |
+| `pipeline/processor.py` | Route-facing telemetry/error wrapper that runs exactly one named recipe |
+| `pipeline/recipes/conversational_query/recipe.py` | Canonical conversational query recipe |
+| `pipeline/recipes/structured_extraction/recipe.py` | Dedicated structured extraction recipe |
 | `{domain}/protocols.py` | Co-located protocol contracts owned by each domain |
 | `api/routers/query.py` | API endpoints - easy to add new endpoints |
 | `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
