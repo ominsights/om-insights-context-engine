@@ -10,6 +10,7 @@ import pytest
 from context_engine.fusion.assembly.mcp_context_assembler import (
     DefaultMCPContextAssembler,
 )
+from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.parallel import ParallelStepGroup
@@ -30,6 +31,10 @@ from context_engine.pipeline.executors.grounding import (
 from context_engine.pipeline.steps.pre_llm import (
     KnowledgeBaseLoadingStep,
     SessionMemoryLoadingStep,
+)
+from context_engine.pipeline.steps.run_pre_llm_profile import (
+    PreLLMProfileOutputContract,
+    RunPreLLMProfileStep,
 )
 
 
@@ -382,6 +387,193 @@ def test_structured_extraction_recipe_is_dedicated_raw_json_path():
         "structured_extraction_pre_llm",
         "structured_response",
     ]
+
+
+@pytest.mark.asyncio
+async def test_pre_llm_profile_step_rejects_missing_boundary_fields():
+    class _BrokenProfileStep:
+        name = "broken_profile"
+        contract = StepContract(
+            name=name,
+            provides=frozenset({"pre_llm_result"}),
+        )
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            context.pre_llm_result = PreLLMResult(
+                final_messages=[],
+                mcp_context=None,
+                langchain_memory=None,
+            )
+            return context
+
+    profile = PipelineRunner(
+        name="broken_pre_llm",
+        steps=[_BrokenProfileStep()],
+    )
+    step = RunPreLLMProfileStep(
+        profile,
+        name="broken_pre_llm",
+        output_contract=PreLLMProfileOutputContract(
+            required_context_fields=frozenset({"mcp_context", "tool_result"}),
+            required_result_fields=frozenset({"mcp_context", "final_messages"}),
+            non_empty_result_fields=frozenset({"final_messages"}),
+        ),
+    )
+    context = PipelineContext(
+        request=Request(request_id="req", business_id="biz", query="hello"),
+        tracker=_Tracker(),
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await step.execute(context)
+
+    message = str(exc_info.value)
+    assert "Pre-LLM profile 'broken_pre_llm' did not satisfy output contract" in message
+    assert "missing context field(s): mcp_context, tool_result" in message
+    assert "missing pre_llm_result field(s): mcp_context" in message
+    assert "empty pre_llm_result field(s): final_messages" in message
+
+
+@pytest.mark.asyncio
+async def test_pre_llm_profile_step_allows_lean_structured_output_contract():
+    class _StructuredProfileStep:
+        name = "structured_profile"
+        contract = StepContract(
+            name=name,
+            provides=frozenset({"mcp_context", "tool_result", "pre_llm_result"}),
+        )
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            context.mcp_context = object()
+            context.tool_result = object()
+            context.pre_llm_result = PreLLMResult(
+                final_messages=[],
+                mcp_context=context.mcp_context,
+                langchain_memory=None,
+            )
+            return context
+
+    profile = PipelineRunner(
+        name="lean_structured_pre_llm",
+        steps=[_StructuredProfileStep()],
+    )
+    step = RunPreLLMProfileStep(
+        profile,
+        name="structured_extraction_pre_llm",
+        output_contract=PreLLMProfileOutputContract(
+            required_context_fields=frozenset({"mcp_context", "tool_result"}),
+            required_result_fields=frozenset({"mcp_context"}),
+        ),
+    )
+    context = PipelineContext(
+        request=Request(
+            request_id="req",
+            business_id="biz",
+            query="extract",
+            response_mode="raw_json",
+        ),
+        tracker=_Tracker(),
+    )
+
+    assert await step.execute(context) is context
+
+
+@pytest.mark.asyncio
+async def test_conversational_recipe_fails_at_profile_boundary_before_llm():
+    class _BrokenConversationalProfile:
+        name = "broken_conversational_profile"
+        contract = StepContract(
+            name=name,
+            provides=frozenset({"pre_llm_result"}),
+        )
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            context.pre_llm_result = PreLLMResult(
+                final_messages=[],
+                mcp_context=None,
+                langchain_memory=None,
+            )
+            return context
+
+    class _FailIfCalledLLM:
+        called = False
+
+        async def execute(self, *_args, **_kwargs):
+            self.called = True
+            raise AssertionError("LLM should not run after invalid Pre-LLM output")
+
+    llm = _FailIfCalledLLM()
+    recipe = ConversationalQueryRecipe(
+        pre_llm_runner=PipelineRunner(
+            name="broken_conversational_pre_llm",
+            steps=[_BrokenConversationalProfile()],
+        ),
+        llm_executor=llm,
+        post_llm_executor=object(),
+        kb_refinement_executor=None,
+        grounding_guard_executor=_grounding_executor(),
+        session_memory_store=None,
+        summarization_language_model=None,
+    )
+
+    with pytest.raises(RuntimeError, match="did not satisfy output contract"):
+        await recipe.run(
+            request=Request(request_id="req", business_id="biz", query="hello"),
+            tracker=_Tracker(),
+        )
+
+    assert llm.called is False
+
+
+@pytest.mark.asyncio
+async def test_structured_recipe_requires_tool_result_at_profile_boundary():
+    class _BrokenStructuredProfile:
+        name = "broken_structured_profile"
+        contract = StepContract(
+            name=name,
+            provides=frozenset({"mcp_context", "pre_llm_result"}),
+        )
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            context.mcp_context = object()
+            context.pre_llm_result = PreLLMResult(
+                final_messages=[],
+                mcp_context=context.mcp_context,
+                langchain_memory=None,
+            )
+            return context
+
+    recipe = StructuredExtractionRecipe(
+        pre_llm_runner=PipelineRunner(
+            name="broken_structured_pre_llm",
+            steps=[_BrokenStructuredProfile()],
+        )
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await recipe.run(
+            request=Request(
+                request_id="req",
+                business_id="biz",
+                query="extract",
+                response_mode="raw_json",
+            ),
+            tracker=_Tracker(),
+        )
+
+    assert "missing context field(s): tool_result" in str(exc_info.value)
 
 
 def test_pipeline_runner_rejects_invalid_step_order_at_construction():

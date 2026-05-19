@@ -24,6 +24,28 @@ from context_engine.pipeline.executors.grounding import (
 )
 
 
+def _memory():
+    return SimpleNamespace(
+        chat_memory=SimpleNamespace(messages=[]),
+        moving_summary_buffer="",
+    )
+
+
+def _tool_result_from(pre_llm):
+    return SimpleNamespace(
+        selection_message=None,
+        tool_result_messages=[
+            message
+            for message in pre_llm.final_messages
+            if isinstance(message, ToolMessage)
+        ],
+        tool_calls=[],
+        tool_metadata_by_name={},
+        execution_warnings=[],
+        debug_logs=[],
+    )
+
+
 def _request(**overrides):
     data = {
         "request_id": "req-ground-service",
@@ -97,7 +119,14 @@ class _PreLLMRunner:
             name=self.name,
             requires=frozenset({"request", "tracker"}),
             provides=frozenset(
-                {"pre_llm_result", "mcp_context", "final_messages", "debug_logs"}
+                {
+                    "pre_llm_result",
+                    "mcp_context",
+                    "tool_result",
+                    "langchain_memory",
+                    "final_messages",
+                    "debug_logs",
+                }
             ),
         )
 
@@ -106,6 +135,8 @@ class _PreLLMRunner:
             raise AssertionError("Pre-LLM runner should not execute for this fixture")
         context.pre_llm_result = self.pre_llm
         context.mcp_context = self.pre_llm.mcp_context
+        context.tool_result = _tool_result_from(self.pre_llm)
+        context.langchain_memory = self.pre_llm.langchain_memory
         context.final_messages = self.pre_llm.final_messages
         context.debug_logs = self.pre_llm.debug_logs
         return context
@@ -181,7 +212,7 @@ async def test_service_full_pipeline_runs_guard_before_post_llm():
             kb_context=None,
             _tool_stage_summary={"selected_tools": ["evidence_tool"]},
         ),
-        langchain_memory=None,
+        langchain_memory=_memory(),
     )
     service, post = _service(pre_llm=pre_llm)
 
@@ -197,14 +228,14 @@ async def test_service_full_pipeline_runs_guard_before_post_llm():
 async def test_service_grounding_guard_error_fails_open_with_warning():
     strategy = ContextStrategyTrace()
     pre_llm = PreLLMResult(
-        final_messages=[],
+        final_messages=[HumanMessage(content="Question")],
         mcp_context=SimpleNamespace(
             context_strategy=strategy,
             response_mode="auto",
             kb_context=None,
             _tool_stage_summary={},
         ),
-        langchain_memory=None,
+        langchain_memory=_memory(),
     )
     telemetry = _Telemetry()
     service, _post = _service(

@@ -24,6 +24,21 @@ from context_engine.pipeline.steps.structured_response import (
 )
 
 
+def _tool_result_from(pre_llm_result):
+    return SimpleNamespace(
+        selection_message=None,
+        tool_result_messages=[
+            message
+            for message in pre_llm_result.final_messages
+            if isinstance(message, ToolMessage)
+        ],
+        tool_calls=[],
+        tool_metadata_by_name={},
+        execution_warnings=[],
+        debug_logs=list(pre_llm_result.debug_logs or []),
+    )
+
+
 class _Tracker:
     def __init__(self):
         self.context = SimpleNamespace(trace_id="trace-structured")
@@ -43,13 +58,20 @@ class _PreLLMRunner:
             name=self.name,
             requires=frozenset({"request", "tracker"}),
             provides=frozenset(
-                {"pre_llm_result", "mcp_context", "final_messages", "debug_logs"}
+                {
+                    "pre_llm_result",
+                    "mcp_context",
+                    "tool_result",
+                    "final_messages",
+                    "debug_logs",
+                }
             ),
         )
 
     async def run(self, context):
         context.pre_llm_result = self.pre_llm_result
         context.mcp_context = self.pre_llm_result.mcp_context
+        context.tool_result = _tool_result_from(self.pre_llm_result)
         context.final_messages = self.pre_llm_result.final_messages
         context.debug_logs = self.pre_llm_result.debug_logs
         return context

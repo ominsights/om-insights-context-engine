@@ -16,7 +16,10 @@ from context_engine.pipeline.executors.grounding import (
 from context_engine.pipeline.steps.kb_refinement import KBRefinementStep
 from context_engine.pipeline.steps.llm_synthesis import LLMSynthesisStep
 from context_engine.pipeline.steps.post_llm import PostLLMStep
-from context_engine.pipeline.steps.run_pre_llm_profile import RunPreLLMProfileStep
+from context_engine.pipeline.steps.run_pre_llm_profile import (
+    PreLLMProfileOutputContract,
+    RunPreLLMProfileStep,
+)
 from context_engine.pipeline.steps.public_response import PublicResponseStep
 from context_engine.pipeline.steps.semantic_cache_continuation import (
     SemanticCacheContinuationStep,
@@ -55,7 +58,25 @@ class ConversationalQueryRecipe:
                     grounding_guard_executor=grounding_guard_executor,
                 ),
                 RunPreLLMProfileStep(
-                    pre_llm_runner, name="conversational_query_pre_llm"
+                    pre_llm_runner,
+                    name="conversational_query_pre_llm",
+                    output_contract=PreLLMProfileOutputContract(
+                        required_context_fields=frozenset(
+                            {
+                                "mcp_context",
+                                "tool_result",
+                                "langchain_memory",
+                            }
+                        ),
+                        required_result_fields=frozenset(
+                            {
+                                "mcp_context",
+                                "langchain_memory",
+                                "final_messages",
+                            }
+                        ),
+                        non_empty_result_fields=frozenset({"final_messages"}),
+                    ),
                 ),
                 LLMSynthesisStep(llm_executor),
                 KBRefinementStep(kb_refinement_executor),
