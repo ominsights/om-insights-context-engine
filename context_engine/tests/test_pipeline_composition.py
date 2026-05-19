@@ -7,8 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from context_engine.fusion.assembly.mcp_context_assembler import (
+    DefaultMCPContextAssembler,
+)
+from context_engine.models.request import Request
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.parallel import ParallelStepGroup
+from context_engine.pipeline.protocols import PipelineContractError, StepContract
 from context_engine.pipeline.registry import StepRegistry
 from context_engine.pipeline.recipes.conversational_query import (
     ConversationalQueryRecipe,
@@ -19,8 +24,13 @@ from context_engine.pipeline.recipes.structured_extraction import (
     build_structured_extraction_pre_llm_runner,
 )
 from context_engine.pipeline.runner import PipelineRunner
-from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
-from context_engine.pipeline.steps.pre_llm import KnowledgeBaseLoadingStep, SessionMemoryLoadingStep
+from context_engine.pipeline.executors.grounding import (
+    GroundingGuardExecutor,
+)
+from context_engine.pipeline.steps.pre_llm import (
+    KnowledgeBaseLoadingStep,
+    SessionMemoryLoadingStep,
+)
 
 
 @dataclass
@@ -28,6 +38,7 @@ class _Step:
     name: str
     calls: list[str]
     enabled: bool = True
+    contract: StepContract | None = None
 
     def should_run(self, context: PipelineContext) -> bool:
         return self.enabled
@@ -37,9 +48,39 @@ class _Step:
         return context
 
 
+def _conversational_pre_llm_runner() -> PipelineRunner:
+    return build_conversational_query_pre_llm_runner(
+        context_loader=object(),
+        parallel_loader=object(),
+        mcp_assembler=object(),
+        tool_executor=object(),
+        prompt_builder=object(),
+        context_plan_refiner=None,
+        context_needs_detector=None,
+        active_focus_resolver=None,
+    )
+
+
+def _structured_pre_llm_runner() -> PipelineRunner:
+    return build_structured_extraction_pre_llm_runner(
+        mcp_assembler=object(),
+        tool_executor=object(),
+        context_needs_detector=None,
+    )
+
+
+def _grounding_executor() -> GroundingGuardExecutor:
+    return GroundingGuardExecutor(
+        grounding_guard=None,
+        grounding_mode_deriver=None,
+        grounding_evidence_extractor=None,
+    )
+
+
 class _Tracker:
     def __init__(self):
         self.ended_stages: list[tuple[str, str, dict | None]] = []
+        self.warnings: list[tuple] = []
 
     def start_stage(self, _stage):
         pass
@@ -48,8 +89,8 @@ class _Tracker:
         self.ended_stages.append((_stage, status, metadata))
         pass
 
-    def add_warning(self, *_args, **_kwargs):
-        pass
+    def add_warning(self, *args, **_kwargs):
+        self.warnings.append(args)
 
 
 @pytest.mark.asyncio
@@ -154,7 +195,60 @@ async def test_parallel_step_group_closes_stage_on_child_failure():
         await runner.run(context)
 
     assert calls == ["sibling_completed"]
-    assert tracker.ended_stages == [("parallel_stage", "failed", {"loaded": False, "error": "boom"})]
+    assert tracker.ended_stages == [
+        ("parallel_stage", "failed", {"loaded": False, "error": "boom"})
+    ]
+
+
+@pytest.mark.asyncio
+async def test_parallel_step_group_applies_child_timeout_contracts():
+    calls: list[str] = []
+
+    class _SlowOptionalStep:
+        name = "slow_child"
+        contract = StepContract(
+            name=name,
+            failure_policy="warn_continue",
+            timeout_ms=1,
+        )
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            await asyncio.sleep(0.05)
+            calls.append(self.name)
+            return context
+
+    class _FastStep:
+        name = "fast_child"
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            calls.append(self.name)
+            return context
+
+    tracker = _Tracker()
+    runner = PipelineRunner(
+        name="parallel_timeout",
+        steps=[
+            ParallelStepGroup(
+                name="parallel",
+                steps=[_SlowOptionalStep(), _FastStep()],
+            )
+        ],
+    )
+    request = type("Request", (), {"query": "hello"})()
+    context = PipelineContext(request=request, tracker=tracker)
+
+    result = await runner.run(context)
+
+    assert result is context
+    assert calls == ["fast_child"]
+    assert tracker.warnings[0][0] == "PIPELINE_STEP_TIMEOUT"
+    assert tracker.warnings[0][2] == "slow_child"
 
 
 def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
@@ -185,27 +279,18 @@ def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
     ]
 
 
-def test_structured_extraction_pre_llm_profile_preserves_current_raw_json_behavior():
-    runner = build_structured_extraction_pre_llm_runner(
-        context_loader=object(),
-        parallel_loader=object(),
-        mcp_assembler=object(),
-        tool_executor=object(),
-        prompt_builder=object(),
-        context_plan_refiner=None,
-        context_needs_detector=None,
-        active_focus_resolver=None,
-    )
+def test_structured_extraction_pre_llm_profile_is_lean_tool_only_path():
+    runner = _structured_pre_llm_runner()
 
     assert runner.name == "structured_extraction_pre_llm"
     assert [step.name for step in runner.steps] == [
         "context_needs",
-        "context_loading",
-        "context_plan_refinement",
         "mcp_context_assembly",
         "tool_execution",
-        "prompt_build",
+        "tool_result_pre_llm_result",
     ]
+    assert "context_loading" not in [step.name for step in runner.steps]
+    assert "prompt_build" not in [step.name for step in runner.steps]
 
 
 @pytest.mark.asyncio
@@ -233,7 +318,9 @@ async def test_session_memory_loading_step_is_composable_without_kb_or_cross_ses
         },
     )()
     context = PipelineContext(request=request, tracker=_Tracker())
-    runner = PipelineRunner(name="document_only", steps=[SessionMemoryLoadingStep(_ContextLoader())])
+    runner = PipelineRunner(
+        name="document_only", steps=[SessionMemoryLoadingStep(_ContextLoader())]
+    )
 
     result = await runner.run(context)
 
@@ -247,7 +334,9 @@ def test_knowledge_base_loading_step_runs_only_when_context_needs_or_selected_en
     step = KnowledgeBaseLoadingStep(parallel_loader=object())
     request = type("Request", (), {"query": "hello", "metadata": {}})()
     context_needs = type("ContextNeeds", (), {"candidate_kb_needed": False})()
-    context = PipelineContext(request=request, tracker=_Tracker(), context_needs=context_needs)
+    context = PipelineContext(
+        request=request, tracker=_Tracker(), context_needs=context_needs
+    )
 
     assert step.should_run(context) is False
 
@@ -255,21 +344,19 @@ def test_knowledge_base_loading_step_runs_only_when_context_needs_or_selected_en
     assert step.should_run(context) is True
 
     context.context_needs = type("ContextNeeds", (), {"candidate_kb_needed": False})()
-    context.request = type("Request", (), {"query": "hello", "metadata": {"kb_entry_ids": ["kb_1"]}})()
+    context.request = type(
+        "Request", (), {"query": "hello", "metadata": {"kb_entry_ids": ["kb_1"]}}
+    )()
     assert step.should_run(context) is True
 
 
 def test_conversational_query_recipe_preserves_canonical_step_order_without_extraction_shortcut():
     recipe = ConversationalQueryRecipe(
-        pre_llm_runner=PipelineRunner(name="test_pre_llm", steps=[]),
-        llm_phase=object(),
-        post_llm_phase=object(),
-        kb_refinement_phase=None,
-        grounding_step=AnswerGroundingStep(
-            grounding_guard=None,
-            grounding_mode_deriver=None,
-            grounding_evidence_extractor=None,
-        ),
+        pre_llm_runner=_conversational_pre_llm_runner(),
+        llm_executor=object(),
+        post_llm_executor=object(),
+        kb_refinement_executor=None,
+        grounding_guard_executor=_grounding_executor(),
         session_memory_store=None,
         summarization_language_model=None,
     )
@@ -288,7 +375,7 @@ def test_conversational_query_recipe_preserves_canonical_step_order_without_extr
 
 
 def test_structured_extraction_recipe_is_dedicated_raw_json_path():
-    recipe = StructuredExtractionRecipe(pre_llm_runner=PipelineRunner(name="test_pre_llm", steps=[]))
+    recipe = StructuredExtractionRecipe(pre_llm_runner=_structured_pre_llm_runner())
 
     assert recipe._runner.name == "structured_extraction"
     assert [step.name for step in recipe._runner.steps] == [
@@ -297,13 +384,83 @@ def test_structured_extraction_recipe_is_dedicated_raw_json_path():
     ]
 
 
+def test_pipeline_runner_rejects_invalid_step_order_at_construction():
+    with pytest.raises(PipelineContractError, match="requires missing field"):
+        PipelineRunner(
+            name="invalid",
+            steps=[
+                _Step(
+                    "needs_missing",
+                    [],
+                    contract=StepContract(
+                        name="needs_missing",
+                        requires=frozenset({"missing_field"}),
+                        provides=frozenset({"done"}),
+                    ),
+                )
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_pipeline_runner_records_step_latency_metric():
+    calls: list[str] = []
+    runner = PipelineRunner(name="timed", steps=[_Step("first", calls)])
+    request = type("Request", (), {"query": "hello"})()
+    tracker = type("Tracker", (), {"context": type("Context", (), {"metrics": {}})()})()
+    context = PipelineContext(request=request, tracker=tracker)
+
+    await runner.run(context)
+
+    assert "first" in tracker.context.metrics["pipeline_step_latency_ms"]
+
+
+@pytest.mark.asyncio
+async def test_pipeline_runner_warn_continue_timeout_skips_step_with_warning():
+    calls: list[str] = []
+
+    class _SlowStep(_Step):
+        async def execute(self, context: PipelineContext) -> PipelineContext:
+            await asyncio.sleep(0.05)
+            calls.append(self.name)
+            return context
+
+    tracker = _Tracker()
+    runner = PipelineRunner(
+        name="timeout_recipe",
+        steps=[
+            _SlowStep(
+                "slow_optional",
+                calls,
+                contract=StepContract(
+                    name="slow_optional",
+                    failure_policy="warn_continue",
+                    timeout_ms=1,
+                ),
+            ),
+            _Step("after", calls),
+        ],
+    )
+    request = type("Request", (), {"query": "hello"})()
+    context = PipelineContext(request=request, tracker=tracker)
+
+    result = await runner.run(context)
+
+    assert result is context
+    assert calls == ["after"]
+    assert tracker.warnings[0][0] == "PIPELINE_STEP_TIMEOUT"
+    assert tracker.warnings[0][2] == "slow_optional"
+
+
 def test_universal_steps_do_not_import_recipe_packages():
     steps_root = Path(__file__).parents[1] / "pipeline" / "steps"
     offenders: list[str] = []
     for path in steps_root.rglob("*.py"):
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("context_engine.pipeline.recipes"):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+                "context_engine.pipeline.recipes"
+            ):
                 offenders.append(f"{path.relative_to(steps_root)}:{node.module}")
             elif isinstance(node, ast.Import):
                 for alias in node.names:
@@ -337,3 +494,25 @@ def test_step_registry_rejects_ambiguous_or_unknown_names():
 
     with pytest.raises(KeyError, match="Unknown pipeline step"):
         registry.resolve("missing")
+
+
+def test_mcp_context_assembler_accepts_tool_only_profile_without_session_memory():
+    request = Request(
+        request_id="req-tool-only",
+        business_id="biz-123",
+        query="Extract obligations",
+        response_mode="raw_json",
+        active_tools=["legal_order_obligation_extraction"],
+    )
+    tracker = _Tracker()
+
+    mcp_context = DefaultMCPContextAssembler().assemble(
+        request=request,
+        langchain_memory=None,
+        business_resources=None,
+        tracker=tracker,
+    )
+
+    assert mcp_context.history == []
+    assert mcp_context.summary_memory == ""
+    assert mcp_context.response_mode == "raw_json"

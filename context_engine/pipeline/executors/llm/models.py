@@ -8,9 +8,9 @@ __all__ = ["ModelSelectionResult"]
 
 @dataclass(frozen=True)
 class ModelSelectionResult:
-	"""Resolved LLM model, tier, timeout, and response-safe label."""
+    """Resolved LLM model, tier, timeout, and response-safe label."""
 
-	model: Any
-	tier: str
-	timeout_seconds: float
-	label: str
+    model: Any
+    tier: str
+    timeout_seconds: float
+    label: str

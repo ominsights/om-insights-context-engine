@@ -23,7 +23,7 @@ async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	"""
 	Main query endpoint for Context Engine.
 
-	Flow: PRE-LLM → LLM → POST-LLM (background)
+	Flow: conversational query recipe -> response -> Post-LLM background dispatch
 	Requires X-API-Key header in production.
 	"""
 	trace_id=request.state.trace_id

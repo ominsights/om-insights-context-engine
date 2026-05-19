@@ -4,7 +4,7 @@ from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.request import Request
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.runner import PipelineRunner
-from context_engine.pipeline.steps.pre_llm_profile import PreLLMProfileStep
+from context_engine.pipeline.steps.run_pre_llm_profile import RunPreLLMProfileStep
 from context_engine.pipeline.steps.structured_response import StructuredResponseStep
 
 
@@ -18,7 +18,9 @@ class StructuredExtractionRecipe:
         self._runner = PipelineRunner(
             name=self.name,
             steps=[
-                PreLLMProfileStep(pre_llm_runner, name="structured_extraction_pre_llm"),
+                RunPreLLMProfileStep(
+                    pre_llm_runner, name="structured_extraction_pre_llm"
+                ),
                 StructuredResponseStep(),
             ],
         )
@@ -26,7 +28,11 @@ class StructuredExtractionRecipe:
     async def run(self, *, request: Request, tracker) -> InternalResponseBundle:
         """Execute the structured extraction recipe."""
 
-        context = await self._runner.run(PipelineContext(request=request, tracker=tracker))
+        context = await self._runner.run(
+            PipelineContext(request=request, tracker=tracker)
+        )
         if context.response_bundle is None:
-            raise RuntimeError("Structured extraction recipe completed without a response bundle")
+            raise RuntimeError(
+                "Structured extraction recipe completed without a response bundle"
+            )
         return context.response_bundle

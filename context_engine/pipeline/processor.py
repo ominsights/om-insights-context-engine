@@ -23,7 +23,9 @@ class RecipeRequestProcessor:
         self.telemetry = telemetry
 
     @log_operation(component="ContextEngineService")
-    async def process_request(self, request: Request, trace_id: Optional[str] = None) -> InternalResponseBundle:
+    async def process_request(
+        self, request: Request, trace_id: Optional[str] = None
+    ) -> InternalResponseBundle:
         """Process one request through the configured recipe."""
 
         with self.telemetry.track_request(request, trace_id=trace_id) as tracker:

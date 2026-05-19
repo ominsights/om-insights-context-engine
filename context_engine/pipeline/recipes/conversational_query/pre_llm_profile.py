@@ -10,7 +10,10 @@ from context_engine.fusion.protocols import (
     MCPContextAssemblerProtocol,
     PromptBuilderProtocol,
 )
-from context_engine.memory.context_loading.protocols import ContextLoaderProtocol, ParallelLoaderProtocol
+from context_engine.memory.context_loading.protocols import (
+    ContextLoaderProtocol,
+    ParallelLoaderProtocol,
+)
 from context_engine.pipeline.parallel import ParallelStepGroup
 from context_engine.pipeline.runner import PipelineRunner
 from context_engine.pipeline.steps.pre_llm import (

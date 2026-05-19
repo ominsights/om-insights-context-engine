@@ -14,9 +14,13 @@ from pydantic import BaseModel, Field
 class ExecutionWarning(BaseModel):
     """A single warning about degraded behavior during request processing."""
 
-    code: str = Field(..., description="Machine-readable code, e.g. TOOL_RESULT_TRUNCATED")
+    code: str = Field(
+        ..., description="Machine-readable code, e.g. TOOL_RESULT_TRUNCATED"
+    )
     message: str = Field(..., description="Human-readable explanation")
-    stage: str = Field(..., description="Pipeline stage: cache_intercept, context_loading, etc.")
+    stage: str = Field(
+        ..., description="Pipeline stage: cache_intercept, context_loading, etc."
+    )
     severity: Literal["info", "warning", "degraded"] = "warning"
 
 
@@ -37,3 +41,5 @@ WARN_QUERY_REWRITE_FAILED = "QUERY_REWRITE_FAILED"
 WARN_SUMMARY_TRUNCATED = "SUMMARY_TRUNCATED"
 WARN_HISTORY_TRUNCATED = "HISTORY_TRUNCATED"
 WARN_CONTEXT_BUDGET_EXCEEDED = "CONTEXT_BUDGET_EXCEEDED"
+WARN_PIPELINE_STEP_FAILED = "PIPELINE_STEP_FAILED"
+WARN_PIPELINE_STEP_TIMEOUT = "PIPELINE_STEP_TIMEOUT"

@@ -5,13 +5,19 @@ from typing import Any
 
 from context_engine.adapters.mcp_server.protocols import ToolExecutorProtocol
 from context_engine.pipeline.context import PipelineContext
-from context_engine.pipeline.protocols import PipelineStepProtocol
+from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 
 
 class ToolExecutionStep(PipelineStepProtocol):
     """Execute MCP tools and attach stable tool-stage facts."""
 
     name = "tool_execution"
+    contract = StepContract(
+        name=name,
+        requires=frozenset({"request", "tracker", "mcp_context"}),
+        provides=frozenset({"tool_result", "mcp_context"}),
+        stage_name="tool_execution",
+    )
 
     def __init__(self, tool_executor: ToolExecutorProtocol):
         self.tool_executor = tool_executor
@@ -36,20 +42,34 @@ class ToolExecutionStep(PipelineStepProtocol):
         tracker.end_stage(
             "tool_execution",
             metadata={
-                "tool_calls_count": len(tool_result.tool_calls) if tool_result.tool_calls else 0,
+                "tool_calls_count": len(tool_result.tool_calls)
+                if tool_result.tool_calls
+                else 0,
                 "has_selection_message": tool_result.selection_message is not None,
-                "tool_result_count": len(tool_result.tool_result_messages) if tool_result.tool_result_messages else 0,
+                "tool_result_count": len(tool_result.tool_result_messages)
+                if tool_result.tool_result_messages
+                else 0,
             },
         )
 
         context.tool_result = tool_result
-        context.mcp_context.tool_results = list(getattr(tool_result, "tool_result_messages", None) or [])
-        context.mcp_context.tool_metadata_by_name = getattr(tool_result, "tool_metadata_by_name", {}) or {}
+        context.mcp_context.tool_results = list(
+            getattr(tool_result, "tool_result_messages", None) or []
+        )
+        context.mcp_context.tool_metadata_by_name = (
+            getattr(tool_result, "tool_metadata_by_name", {}) or {}
+        )
         if getattr(context.mcp_context, "context_strategy", None):
             context.mcp_context.context_strategy.mark_actual(
-                tool_calls_count=len(tool_result.tool_calls) if tool_result.tool_calls else 0,
-                tool_result_count=len(tool_result.tool_result_messages) if tool_result.tool_result_messages else 0,
-                tools_skipped=not bool(tool_result.tool_calls or tool_result.tool_result_messages),
+                tool_calls_count=len(tool_result.tool_calls)
+                if tool_result.tool_calls
+                else 0,
+                tool_result_count=len(tool_result.tool_result_messages)
+                if tool_result.tool_result_messages
+                else 0,
+                tools_skipped=not bool(
+                    tool_result.tool_calls or tool_result.tool_result_messages
+                ),
             )
         context.mcp_context._tool_stage_summary = self._build_tool_stage_summary(
             context.request,
@@ -59,7 +79,9 @@ class ToolExecutionStep(PipelineStepProtocol):
         return context
 
     @classmethod
-    def _build_tool_stage_summary(cls, request: Any, mcp_context: Any, tool_result: Any) -> dict:
+    def _build_tool_stage_summary(
+        cls, request: Any, mcp_context: Any, tool_result: Any
+    ) -> dict:
         """Capture stable tool-stage facts for post-LLM analytics."""
         tool_calls = list(getattr(tool_result, "tool_calls", None) or [])
         selected_tools = [
@@ -69,7 +91,9 @@ class ToolExecutionStep(PipelineStepProtocol):
         ]
         warnings = list(getattr(tool_result, "execution_warnings", None) or [])
         strategy = getattr(mcp_context, "context_strategy", None)
-        auto_inserted = list(getattr(getattr(strategy, "actual", None), "auto_inserted_tools", []) or [])
+        auto_inserted = list(
+            getattr(getattr(strategy, "actual", None), "auto_inserted_tools", []) or []
+        )
         retrieval_recovery_used = any(
             str(warning.get("code", "")).strip() == "RETRIEVAL_RECOVERY_USED"
             for warning in warnings
@@ -77,7 +101,9 @@ class ToolExecutionStep(PipelineStepProtocol):
         empty_tools = []
         executed_tools = []
         blocked_tools = []
-        for call, message in zip(tool_calls, getattr(tool_result, "tool_result_messages", None) or []):
+        for call, message in zip(
+            tool_calls, getattr(tool_result, "tool_result_messages", None) or []
+        ):
             name = str(call.get("name", "")).strip()
             if cls._tool_result_is_blocked(message):
                 if name:
@@ -93,7 +119,8 @@ class ToolExecutionStep(PipelineStepProtocol):
             "executed_tools": list(dict.fromkeys(executed_tools)),
             "blocked_tools": list(dict.fromkeys(blocked_tools)),
             "tool_selection_source": (
-                "user" if bool(getattr(request, "active_tools", None))
+                "user"
+                if bool(getattr(request, "active_tools", None))
                 else ("llm" if selected_tools else "none")
             ),
             "auto_inserted_tools": list(dict.fromkeys(auto_inserted)),
@@ -124,7 +151,11 @@ class ToolExecutionStep(PipelineStepProtocol):
                 return True
             data = parsed.get("data")
             if data is not None:
-                if isinstance(data, dict) and "raw_chunks" in data and not data["raw_chunks"]:
+                if (
+                    isinstance(data, dict)
+                    and "raw_chunks" in data
+                    and not data["raw_chunks"]
+                ):
                     return True
                 if not data:
                     return True
@@ -139,14 +170,19 @@ class ToolExecutionStep(PipelineStepProtocol):
             parsed = json.loads(str(content))
         except (json.JSONDecodeError, TypeError):
             return False
-        return isinstance(parsed, dict) and parsed.get("success") is False and parsed.get("error_code") in {
-            "EVIDENCE_SCOPE_REQUIRED",
-            "TOOL_REQUIRED_ARTIFACT_MISSING",
-            "SCOPE_REQUIRED",
-            "CLARIFICATION_REQUIRED",
-            "EVIDENCE_UNAVAILABLE",
-            "PROVIDER_UNAVAILABLE",
-            "PLANNER_INVALID",
-            "POLICY_BLOCKED",
-            "BUDGET_EXCEEDED",
-        }
+        return (
+            isinstance(parsed, dict)
+            and parsed.get("success") is False
+            and parsed.get("error_code")
+            in {
+                "EVIDENCE_SCOPE_REQUIRED",
+                "TOOL_REQUIRED_ARTIFACT_MISSING",
+                "SCOPE_REQUIRED",
+                "CLARIFICATION_REQUIRED",
+                "EVIDENCE_UNAVAILABLE",
+                "PROVIDER_UNAVAILABLE",
+                "PLANNER_INVALID",
+                "POLICY_BLOCKED",
+                "BUDGET_EXCEEDED",
+            }
+        )

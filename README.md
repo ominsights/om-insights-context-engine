@@ -28,9 +28,13 @@ The Context Engine is the **intelligent brain** of OmInsights. It orchestrates e
 
 ## Architecture Overview
 
-### The 3-Phase Pipeline
+### Named Recipe Pipeline
 
-Every user query flows through three distinct phases:
+Every CE route resolves to exactly one named recipe. A recipe owns its step
+composition and uses only the universal step pool under `pipeline/steps/`.
+Coarse executors under `pipeline/executors/` handle stable capability
+boundaries such as LLM invocation, KB refinement, and post-response
+persistence.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -38,37 +42,53 @@ Every user query flows through three distinct phases:
 └─────────────────────────────────────────────────────────────────────────┘
                                   ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ PHASE 1: PRE-LLM                                                        │
-│ Load context, execute tools, build prompt                               │
-│ Latency: ~200-500ms                                                     │
+│ ROUTER                                                                  │
+│ query.py or structured_extraction.py                                    │
 └─────────────────────────────────────────────────────────────────────────┘
                                   ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ PHASE 2: LLM                                                            │
-│ Invoke language model, generate response                                │
-│ Latency: ~500-2000ms                                                    │
+│ RecipeRequestProcessor                                                   │
+│ Tracks telemetry and runs exactly one named recipe                       │
 └─────────────────────────────────────────────────────────────────────────┘
                                   ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ USER GETS RESPONSE  ← Response returned here (fast)                     │
+│ RECIPE                                                                  │
+│ conversational_query or structured_extraction                           │
+│ Recipe composes universal steps and its own Pre-LLM profile             │
 └─────────────────────────────────────────────────────────────────────────┘
                                   ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ PHASE 3: POST-LLM (background, non-blocking)                            │
-│ Persist session, update summaries, store analytics                      │
-│ User doesn't wait for this                                              │
+│ RESPONSE                                                                │
+│ Public CE response or raw structured JSON                               │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Why this architecture:**
-- User gets response fast (POST-LLM is fire-and-forget)
-- Clean separation of concerns (read → process → write)
-- Each phase is testable independently
-- Failures in POST-LLM don't affect user experience
+- New use cases add a route, a recipe folder, and a Pre-LLM profile
+- Existing recipes do not contain request-shape branches for other use cases
+- Steps are reusable atoms with contracts, timing, warnings, and timeout support
+- Structured extraction can stay lean without paying conversational-query latency
 
 ---
 
-## Phase 1: PRE-LLM (Detailed)
+## Conversational Query Recipe
+
+The full query route uses this canonical order:
+
+```
+semantic_cache_continuation
+conversational_query_pre_llm
+llm_synthesis
+kb_refinement
+answer_grounding
+post_llm
+public_response
+```
+
+`semantic_cache_continuation` is a cache-hit variant of the same conversational
+use case. It does not route to structured extraction or any other use case.
+
+## Conversational Pre-LLM Profile
 
 ### Purpose
 Prepare everything the LLM needs to generate a good response.
@@ -146,7 +166,31 @@ STEP 4: Build Prompt
 
 ---
 
-## Phase 2: LLM (Detailed)
+## Structured Extraction Recipe
+
+The structured extraction route is intentionally lean. It does not load KB,
+cross-session summaries, context-plan refinement, or prompt-build artifacts.
+
+```
+structured_extraction_pre_llm
+structured_response
+```
+
+The structured Pre-LLM profile uses:
+
+```
+context_needs
+mcp_context_assembly
+tool_execution
+tool_result_pre_llm_result
+```
+
+This keeps raw JSON extraction tool-backed and avoids conversational synthesis
+latency.
+
+---
+
+## LLM Synthesis Executor
 
 ### Purpose
 Generate the AI response using the assembled prompt.
@@ -196,8 +240,10 @@ I found that in the document evidence used for this answer."
 
 | Component | File | Purpose |
 |-----------|------|---------|
-| LLM Invocation | `pipeline/phases/llm/default_llm_phase.py` | Provider call and response extraction |
-| Pipeline Orchestration | `pipeline/orchestrator.py` | Select and run the query/semantic-cache recipes |
+| LLM Invocation | `pipeline/executors/llm/default_llm_executor.py` | Provider call and response extraction |
+| Recipe Processing | `pipeline/processor.py` | Run exactly one named recipe with telemetry and error wrapping |
+| Recipe Composition | `pipeline/recipes/conversational_query/recipe.py` | Full conversational query orchestration |
+| Structured Extraction | `pipeline/recipes/structured_extraction/recipe.py` | Lean tool-only raw JSON orchestration |
 
 ### Timeouts & Error Handling
 
@@ -208,7 +254,7 @@ I found that in the document evidence used for this answer."
 
 ---
 
-## Phase 3: POST-LLM (Detailed)
+## Post-LLM Executor
 
 ### Purpose
 Persist conversation data for session continuity and bounded cross-session recall. Runs in background after user gets response.
@@ -351,7 +397,7 @@ AFTER COMPRESSION:
 ├─────────────────────────────────────────────────────────────┤
 │  LAYER 4: External Resources (BS/MCP adapters)              │
 │  • KB entries, tools, and document-backed context           │
-│  • Loaded in PRE-LLM phase                                  │
+│  • Loaded by recipes that include the relevant Pre-LLM steps│
 │  • "Available tools: document_search, template_writer..."   │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -410,7 +456,8 @@ mongo:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/v1/query` | Process user query |
+| POST | `/v1/context-engine` | Process conversational query through `conversational_query` |
+| POST | `/v1/context-engine/extract` | Run tool-backed structured extraction through `structured_extraction` |
 | GET | `/health` | Health check |
 
 ### Query Request
@@ -461,11 +508,13 @@ om-insights-context-engine/
 │   │       └── health.py               # /health, /version
 │   │
 │   ├── pipeline/                       # Request orchestration, recipes, steps
-│   │   ├── orchestrator.py             # Thin recipe selector
+│   │   ├── processor.py                # Route-facing one-recipe processor
 │   │   ├── protocols.py                # Request processor + step contracts
-│   │   ├── recipes/                    # Query, semantic-cache, structured extraction
-│   │   ├── phases/                     # Coarse phase adapters used by recipes
-│   │   └── steps/                      # Query and Pre-LLM capability steps
+│   │   ├── runner.py                   # Sequential contract-aware step runner
+│   │   ├── parallel.py                 # Contract-aware concurrent step group
+│   │   ├── recipes/                    # Named route recipes
+│   │   ├── executors/                  # Coarse executors used by recipes
+│   │   └── steps/                      # Universal capability step pool
 │   │
 │   ├── memory/
 │   │   ├── session_memory/             # Redis session storage
@@ -476,9 +525,9 @@ om-insights-context-engine/
 │   │   │   └── langchain_history_adapter.py
 │   │   ├── session_checkpoints/        # MongoDB session restoration/cross-session recall
 │   │   │   └── session_checkpoint_store.py
-│   │   ├── context_loading/            # PRE-LLM context loading
+│   │   ├── context_loading/            # Pre-LLM context loading
 │   │   ├── compression/                # Compression strategies
-│   │   └── persistence/                # POST-LLM persistence
+│   │   └── persistence/                # Post-LLM persistence
 │   │
 │   ├── adapters/
 │   │   ├── business_service/           # Narrow CE -> BS adapter boundary
@@ -512,7 +561,7 @@ om-insights-context-engine/
 │   │   ├── request.py                  # API request model
 │   │   ├── mcp_response.py             # Public/internal response contracts
 │   │   ├── mcp_context.py              # Pipeline context model
-│   │   ├── phase_results.py            # Phase handoff contracts
+│   │   ├── phase_results.py            # Pipeline result envelopes
 │   │   ├── context_strategy.py         # Response-safe strategy trace
 │   │   ├── execution_policy.py         # Request governance
 │   │   ├── execution_warning.py        # Degradation warnings
@@ -545,8 +594,8 @@ om-insights-context-engine/
 | `pipeline/recipes/structured_extraction/recipe.py` | Dedicated structured extraction recipe |
 | `{domain}/protocols.py` | Co-located protocol contracts owned by each domain |
 | `api/routers/query.py` | API endpoints - easy to add new endpoints |
-| `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
-| `memory/context_loading/context_loader.py` | PRE-LLM session loading |
+| `memory/persistence/persistence_coordinator.py` | Post-LLM persistence logic |
+| `memory/context_loading/context_loader.py` | Pre-LLM session loading |
 | `fusion/prompt/prompt_builder.py` | How prompts are assembled |
 | `adapters/mcp_server/adapter.py` | How MCP Server tools are discovered, selected, prepared, evidence-planned, executed, and recovered |
 | `evidence/planner.py` | CE-owned evidence graph planning and strict optional-evidence validation |
@@ -617,7 +666,8 @@ make run
 
 | Event | What Happens |
 |-------|--------------|
-| User sends message | PRE-LLM → LLM → Response returned → POST-LLM (background) |
+| User sends conversational query | Router → `conversational_query` recipe → response → Post-LLM background work |
+| User sends structured extraction | Router → `structured_extraction` recipe → raw JSON response |
 | Every turn | Rolling summary updated when configured (1 LLM call) |
 | Token budget > 80% | Compression triggered (1 LLM call) |
 | Turn 10, 20, 30... | History trimmed, older messages summarized |
