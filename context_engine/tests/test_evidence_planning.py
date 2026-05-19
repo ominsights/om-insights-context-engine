@@ -55,6 +55,20 @@ def _document_id_only_provider():
 	})
 
 
+def _provider_without_input_schema():
+	return _tool("document_search", {
+		"side_effect": "read",
+		"provides": ["evidence_chunks"],
+		"output_artifacts": {
+			"evidence_chunks": {
+				"source_path": "data",
+				"schema_version": "evidence_chunks.v1",
+				"source_id": "uploaded_documents",
+			}
+		},
+	})
+
+
 def _required_consumer(name="document_analyzer"):
 	return _tool(name, {
 		"requires": ["evidence_chunks"],
@@ -459,7 +473,59 @@ async def test_explicit_empty_document_ids_require_provider_to_support_document_
 
 	assert plan.status == "provider_unavailable"
 	assert plan.nodes == []
-	assert plan.blocked[0]["reason"] == "provider_unavailable"
+	assert plan.blocked[0]["reason"] == "provider_scope_unsupported"
+	assert plan.blocked[0]["excluded_providers"] == [{
+		"provider_tool": "document_search",
+		"source": "uploaded_documents",
+		"scope_mismatch_reason": "missing_document_ids_field",
+	}]
+	assert plan.warnings[0]["code"] == "PROVIDER_SCOPE_UNSUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_provider_with_missing_input_schema_is_observable_scope_unsupported():
+	planner = ContractBoundEvidencePlanner(language_model_client=_LLM("{}"))
+
+	plan = await planner.plan(
+		query="summarize selected documents",
+		tool_calls=[{"name": "document_analyzer", "args": {}, "id": "call-1"}],
+		tools=[_provider_without_input_schema(), _required_consumer()],
+		mcp_context=_context(filters={"document_id": "doc-1"}),
+	)
+
+	assert plan.status == "provider_unavailable"
+	assert plan.nodes == []
+	assert plan.blocked[0]["reason"] == "provider_scope_unsupported"
+	assert plan.blocked[0]["excluded_providers"] == [{
+		"provider_tool": "document_search",
+		"source": "uploaded_documents",
+		"scope_mismatch_reason": "missing_input_schema_properties",
+	}]
+	assert plan.warnings[0]["code"] == "PROVIDER_SCOPE_UNSUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_optional_evidence_reports_scope_unsupported_provider():
+	payload = json.dumps({
+		"decision": "use_evidence",
+		"nodes": [{
+			"artifact_type": "evidence_chunks",
+			"provider_tool": "document_search",
+			"target_tools": ["risk_tool"],
+		}],
+	})
+	planner = ContractBoundEvidencePlanner(language_model_client=_LLM(payload))
+
+	plan = await planner.plan(
+		query="what are the risks in this matter?",
+		tool_calls=[{"name": "risk_tool", "args": {}, "id": "call-1"}],
+		tools=[_provider_without_input_schema(), _optional_consumer()],
+		mcp_context=_context(filters={"document_id": "doc-1"}),
+	)
+
+	assert plan.status == "planner_invalid"
+	assert "cannot satisfy trusted scope" in plan.reasons[0]
+	assert "missing_input_schema_properties" in plan.reasons[0]
 
 
 def test_blank_document_ids_are_not_concrete_scope_but_explicit_empty_is_scope():
