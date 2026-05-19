@@ -169,11 +169,7 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 		for contract in contracts:
 			provider = self._select_provider(contract["artifact_type"], providers_by_artifact, scope=scope)
 			if not provider:
-				blocked.append({
-					"artifact_type": contract["artifact_type"],
-					"target_tool": contract["target_tool"],
-					"reason": "provider_unavailable",
-				})
+				blocked.append(self._provider_unavailable_block(contract, providers_by_artifact, scope))
 				continue
 			if contract["artifact_type"] == "evidence_chunks" and not scope.has_scope():
 				blocked.append({
@@ -191,12 +187,15 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 
 		if blocked:
 			status = "scope_required" if any(item["reason"] == "scope_required" for item in blocked) else "provider_unavailable"
+			warning_code = "PROVIDER_SCOPE_UNSUPPORTED" if any(
+				item["reason"] == "provider_scope_unsupported" for item in blocked
+			) else status.upper()
 			return EvidencePlan(
 				status=status,
 				planning_mode="deterministic_contract",
 				blocked=blocked,
 				warnings=[{
-					"code": status.upper(),
+					"code": warning_code,
 					"message": "Required evidence could not be planned from the available trusted scope and providers",
 					"stage": "evidence_planning",
 					"severity": "warning",
@@ -373,6 +372,17 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 					return self._invalid_plan("Planner targeted a tool/artifact pair that does not accept that context")
 			provider = self._provider_by_name(artifact_type, provider_tool, providers_by_artifact, scope=scope)
 			if not provider:
+				scope_exclusions = self._provider_scope_exclusions(
+					artifact_type,
+					providers_by_artifact,
+					scope,
+					provider_tool=provider_tool,
+				)
+				if scope_exclusions:
+					return self._invalid_plan(
+						"Planner selected a provider that cannot satisfy trusted scope: "
+						f"{scope_exclusions[0]['scope_mismatch_reason']}"
+					)
 				return self._invalid_plan("Planner selected an unavailable provider")
 			if artifact_type == "evidence_chunks" and not scope.has_scope():
 				return EvidencePlan(status="scope_required", planning_mode="hybrid_llm_validated")
@@ -647,30 +657,83 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 				return provider
 		return None
 
+	def _provider_unavailable_block(
+		self,
+		contract: dict[str, Any],
+		providers_by_artifact: dict[str, list[dict[str, Any]]],
+		scope: EvidenceScope,
+	) -> dict[str, Any]:
+		block = {
+			"artifact_type": contract["artifact_type"],
+			"target_tool": contract["target_tool"],
+			"reason": "provider_unavailable",
+		}
+		exclusions = self._provider_scope_exclusions(contract["artifact_type"], providers_by_artifact, scope)
+		if exclusions:
+			block["reason"] = "provider_scope_unsupported"
+			block["excluded_providers"] = exclusions
+		return block
+
+	def _provider_scope_exclusions(
+		self,
+		artifact_type: str,
+		providers_by_artifact: dict[str, list[dict[str, Any]]],
+		scope: EvidenceScope | None,
+		*,
+		provider_tool: str | None = None,
+	) -> list[dict[str, Any]]:
+		exclusions = []
+		for provider in providers_by_artifact.get(artifact_type) or []:
+			if provider_tool and provider["name"] != provider_tool:
+				continue
+			reason = self._provider_scope_mismatch_reason(provider, artifact_type, scope)
+			if reason:
+				logger.debug(
+					"Evidence provider excluded for trusted scope",
+					provider_tool=provider["name"],
+					artifact_type=artifact_type,
+					source=provider["source"],
+					scope_mismatch_reason=reason,
+				)
+				exclusions.append({
+					"provider_tool": provider["name"],
+					"source": provider["source"],
+					"scope_mismatch_reason": reason,
+				})
+		return exclusions
+
 	def _provider_supports_scope(
 		self,
 		provider: dict[str, Any],
 		artifact_type: str,
 		scope: EvidenceScope | None,
 	) -> bool:
+		return self._provider_scope_mismatch_reason(provider, artifact_type, scope) is None
+
+	def _provider_scope_mismatch_reason(
+		self,
+		provider: dict[str, Any],
+		artifact_type: str,
+		scope: EvidenceScope | None,
+	) -> str | None:
 		if artifact_type != "evidence_chunks" or scope is None or not scope.has_scope():
-			return True
+			return None
 		fields = self._provider_input_fields(provider)
 		if not fields:
-			return False
+			return "missing_input_schema_properties"
 		if scope.project_id and "project_id" not in fields:
-			return False
+			return "missing_project_id_field"
 		if scope.explicit_empty_document_scope:
-			return "document_ids" in fields
+			return None if "document_ids" in fields else "missing_document_ids_field"
 		if scope.document_ids:
 			if "document_ids" in fields:
-				return True
+				return None
 			if len(scope.document_ids) == 1 and "document_id" in fields:
-				return True
-			return False
+				return None
+			return "missing_document_ids_field"
 		if scope.document_id:
-			return "document_id" in fields or "document_ids" in fields
-		return True
+			return None if ("document_id" in fields or "document_ids" in fields) else "missing_document_id_field"
+		return None
 
 	@staticmethod
 	def _provider_input_fields(provider: dict[str, Any]) -> set[str]:
