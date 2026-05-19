@@ -2,7 +2,7 @@
 
 Used by: DefaultPostLLMExecutor, CacheInterceptor
 Implemented by: EvalEventWriter, future post-turn hooks
-Wired in: AnswerQualityContainer, ContextEngineContainer
+Wired in: AnswerQualityContainer, ConversationalQueryContainer, ContextEngineContainer
 """
 
 from typing import Any, Dict, Protocol, runtime_checkable

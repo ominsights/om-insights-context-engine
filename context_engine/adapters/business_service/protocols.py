@@ -2,7 +2,7 @@
 
 Used by: ParallelContextLoader, DefaultPostLLMExecutor
 Implemented by: BusinessServiceKnowledgeBaseClient
-Wired in: ContextLoadingContainer, ContextEngineContainer
+Wired in: ContextLoadingContainer, ConversationalQueryContainer, ContextEngineContainer
 """
 
 from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
