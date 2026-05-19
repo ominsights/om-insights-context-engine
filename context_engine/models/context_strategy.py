@@ -130,6 +130,7 @@ class ContextStrategyTrace(BaseModel):
 	"""
 
 	schema_version: str="context_strategy.v1"
+	recipe_name: Optional[str]=Field(None, description="Named route recipe that produced this trace.")
 	query_type: QueryType="unknown"
 	layout_hint: LayoutHint="standard"
 	needs_cross_session: bool=False
@@ -185,6 +186,7 @@ class ContextStrategyTrace(BaseModel):
 		"""Return the redacted stable response contract."""
 		return {
 			"schema_version": self.schema_version,
+			"recipe_name": self.recipe_name,
 			"query_type": self.query_type,
 			"layout_hint": self.layout_hint,
 			"needs_cross_session": self.needs_cross_session,

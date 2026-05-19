@@ -3,7 +3,11 @@
 from typing import Any, Dict, Optional
 
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.grounding.models import GroundingAction, GroundingGuardResult, GroundingMode
+from context_engine.grounding.models import (
+    GroundingAction,
+    GroundingGuardResult,
+    GroundingMode,
+)
 from context_engine.models.mcp_response import CEResponseData
 from context_engine.models.request import Request
 
@@ -15,8 +19,15 @@ def cache_context_strategy(
     base: Optional[Dict[str, Any]] = None,
     request: Optional[Request] = None,
     cached: Optional[Dict[str, Any]] = None,
+    recipe_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    trace = ContextStrategyTrace(**base) if isinstance(base, dict) else ContextStrategyTrace()
+    trace = (
+        ContextStrategyTrace(**base)
+        if isinstance(base, dict)
+        else ContextStrategyTrace()
+    )
+    if recipe_name:
+        trace.recipe_name = recipe_name
     trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
     grounding_result = cached_grounding_guard_result(cached or {}, request=request)
     if grounding_result:
@@ -30,7 +41,9 @@ def cache_context_strategy(
     return trace.to_response_dict()
 
 
-def merge_cache_strategy(result: CEResponseData, *, cache_hit: bool, cache_tier: Optional[str]) -> None:
+def merge_cache_strategy(
+    result: CEResponseData, *, cache_hit: bool, cache_tier: Optional[str]
+) -> None:
     """Attach cache facts to an existing response-safe context strategy."""
     raw = result.context_strategy
     if isinstance(raw, dict):
@@ -43,7 +56,9 @@ def merge_cache_strategy(result: CEResponseData, *, cache_hit: bool, cache_tier:
     result.context_strategy = trace.to_response_dict()
 
 
-def cached_grounding_guard_result(cached: Dict[str, Any], *, request: Optional[Request]) -> GroundingGuardResult:
+def cached_grounding_guard_result(
+    cached: Dict[str, Any], *, request: Optional[Request]
+) -> GroundingGuardResult:
     explicit = cached.get("grounding_guard_result")
     if isinstance(explicit, GroundingGuardResult):
         return explicit
@@ -66,12 +81,22 @@ def cached_grounding_guard_result(cached: Dict[str, Any], *, request: Optional[R
     )
 
 
-def grounding_guard_result_from_strategy(context_strategy: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def grounding_guard_result_from_strategy(
+    context_strategy: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
     if not isinstance(context_strategy, dict):
         return None
     actual = context_strategy.get("actual") or {}
-    required = ("grounding_mode", "grounding_passed", "grounding_action", "grounding_reason", "guard_schema_version")
-    if not isinstance(actual, dict) or not all(actual.get(key) is not None for key in required):
+    required = (
+        "grounding_mode",
+        "grounding_passed",
+        "grounding_action",
+        "grounding_reason",
+        "guard_schema_version",
+    )
+    if not isinstance(actual, dict) or not all(
+        actual.get(key) is not None for key in required
+    ):
         return None
     return {
         "grounding_mode": actual.get("grounding_mode"),

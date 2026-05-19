@@ -7,6 +7,7 @@ from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.request import Request
 from context_engine.observability.protocols import TelemetryProtocol
 from context_engine.pipeline.protocols import PipelineRecipeProtocol
+from context_engine.pipeline.response_builder import context_strategy_with_recipe_name
 from shared_layer.logging import log_operation
 
 
@@ -30,7 +31,12 @@ class RecipeRequestProcessor:
 
         with self.telemetry.track_request(request, trace_id=trace_id) as tracker:
             try:
-                return await self.recipe.run(request=request, tracker=tracker)
+                bundle = await self.recipe.run(request=request, tracker=tracker)
+                bundle.public.context_strategy = context_strategy_with_recipe_name(
+                    bundle.public.context_strategy,
+                    self.recipe.name,
+                )
+                return bundle
             except ContextEngineException:
                 tracker.complete(status="error")
                 raise

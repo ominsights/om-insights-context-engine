@@ -42,8 +42,25 @@ class RunPreLLMProfileStep(PipelineStepProtocol):
             raise RuntimeError(
                 f"Pre-LLM profile '{self.runner.name}' completed without pre_llm_result"
             )
+        self._mark_recipe_name(context)
         self._validate_output_contract(context)
         return context
+
+    @staticmethod
+    def _mark_recipe_name(context: PipelineContext) -> None:
+        recipe_name = getattr(context, "recipe_name", None)
+        if not recipe_name:
+            return
+        for strategy in (
+            getattr(getattr(context, "mcp_context", None), "context_strategy", None),
+            getattr(
+                getattr(getattr(context, "pre_llm_result", None), "mcp_context", None),
+                "context_strategy",
+                None,
+            ),
+        ):
+            if strategy is not None and hasattr(strategy, "recipe_name"):
+                strategy.recipe_name = recipe_name
 
     def _validate_output_contract(self, context: PipelineContext) -> None:
         result = context.pre_llm_result

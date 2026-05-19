@@ -105,6 +105,7 @@ class SemanticCacheContinuationStep(PipelineStepProtocol):
             cache_tier="semantic",
             cache_hit=True,
             base=session_payload.get("context_strategy"),
+            recipe_name=context.recipe_name,
         )
         cache_strategy.mark_actual(tools_skipped=True)
         semantic_cache_context = SimpleNamespace(

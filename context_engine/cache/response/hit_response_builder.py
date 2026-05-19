@@ -21,6 +21,7 @@ def build_exact_cache_hit_bundle(
     trace_id: str,
     cached: Dict[str, Any],
     cache_check_time_ms: float,
+    recipe_name: str | None = None,
 ) -> InternalResponseBundle:
     """Return the public response bundle for an exact cache hit."""
     response_text = cached.get("response", "")
@@ -42,9 +43,12 @@ def build_exact_cache_hit_bundle(
                 base=cached.get("context_strategy"),
                 request=request,
                 cached=cached,
+                recipe_name=recipe_name,
             ),
             execution_warnings=[],
-            debug_logs=["Exact cache hit - full pipeline skipped"] if request.debug else [],
+            debug_logs=["Exact cache hit - full pipeline skipped"]
+            if request.debug
+            else [],
             cache=CacheMetadata(
                 hit=True,
                 tier="exact",
