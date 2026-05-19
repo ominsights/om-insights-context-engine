@@ -31,7 +31,7 @@ containers.
 │  ├── post_turn → memory/summary persistence                         │
 │  ├── conversational_query → query profile, executors, recipe, processor │
 │  ├── structured_extraction → lean tool-only profile, recipe, processor │
-│  └── pipeline boundary aliases → context_engine_service, cache_interceptor │
+│  └── pipeline boundary → cache_interceptor wraps conversational_query.processor │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -46,7 +46,7 @@ containers.
 | `infra/llm_factory.py` | Role-based model-provider construction |
 | `infra/memory_store_factory.py` | Redis vs in-memory session-store and async Redis factories |
 | `infra/validation.py` | Core infrastructure configuration validation |
-| `context_engine_container.py` | Thin pipeline-story orchestrator and public provider aliases |
+| `context_engine_container.py` | Thin pipeline-story composition root |
 | `containers/caching.py` | Exact/session/tool caches and optional embedding support |
 | `containers/context_loading.py` | Session memory, KB loading, cross-session context |
 | `containers/fusion.py` | Context planning, prompt assembly, and token-budget fusion |
@@ -66,8 +66,9 @@ from context_engine.di import ContainerManager, validate_container_configuration
 # Initialize (validates config automatically)
 container=ContainerManager.initialize()
 
-# Get services
-service=container.context_engine_service()
+# Get route processors
+service=container.conversational_query.processor()
+extractor=container.structured_extraction.processor()
 ```
 
 ## Extending With New Features
@@ -88,7 +89,9 @@ Rules:
 - New route use cases need a recipe folder, a recipe DI container, and a route handler.
 - Keep `context_engine_container.py` readable as the CE pipeline story.
 - Keep `core_infra_container.py` readable as the foundation story.
-- Preserve public provider aliases when moving existing providers.
+- Do not add parent aliases for recipe-level providers. Use
+  `container.{recipe_name}.processor()` or the specific recipe container
+  provider directly.
 - Do not add a new sub-container until a concern has multiple cohesive providers.
 - Concrete imports are allowed inside `context_engine/di/` composition roots only.
 

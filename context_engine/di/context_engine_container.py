@@ -69,8 +69,8 @@ class ContextEngineContainer(CoreInfraContainer):
     model routing -> answer quality -> post-turn persistence ->
     named recipe containers -> cache interceptor.
 
-    Public provider names from the prior flat container are preserved as aliases
-    so existing routers, handlers, tests, and bootstrap code keep working.
+    Route-specific processors and executors are accessed through their recipe
+    containers so the dependency boundary has one obvious path.
     """
 
     wiring_config = containers.WiringConfiguration(modules=["context_engine.handler"])
@@ -201,22 +201,10 @@ class ContextEngineContainer(CoreInfraContainer):
         context_needs_detector=context_needs_detector,
     )
 
-    # Compatibility aliases preserve the existing public provider contract.
-    conversational_query_pre_llm_runner = conversational_query.pre_llm_runner
-    structured_extraction_pre_llm_runner = structured_extraction.pre_llm_runner
-    llm_executor = conversational_query.llm_executor
-    kb_refinement_executor = conversational_query.kb_refinement_executor
-    grounding_guard_executor = conversational_query.grounding_guard_executor
-    post_llm_executor = conversational_query.post_llm_executor
-    conversational_query_recipe = conversational_query.recipe
-    structured_extraction_recipe = structured_extraction.recipe
-    context_engine_service = conversational_query.processor
-    structured_extraction_processor = structured_extraction.processor
-
     # Entry provider used by handler.py. Exact cache hits can bypass the service.
     cache_interceptor = providers.Singleton(
         CacheInterceptor,
-        service=context_engine_service,
+        service=conversational_query.processor,
         tiered_cache=tiered_cache,
         enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
         session_memory_store=CoreInfraContainer.session_memory_store,

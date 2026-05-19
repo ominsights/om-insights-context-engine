@@ -141,7 +141,7 @@ async def run_concurrent_sessions_test():
 	
 	try:
 		container=ContainerManager.initialize()
-		service=container.context_engine_service()
+		service=container.conversational_query.processor()
 		session_store=container.session_memory_store()
 		
 		# Define session configurations
@@ -244,7 +244,7 @@ async def run_redis_mongodb_verification_test():
 	
 	try:
 		container=ContainerManager.initialize()
-		service=container.context_engine_service()
+		service=container.conversational_query.processor()
 		
 		# Run a 10-turn session to trigger MongoDB persistence at turn 5 and 10
 		session_id=f"verify_test_{uuid.uuid4().hex[:6]}"
@@ -372,7 +372,7 @@ async def run_session_restoration_test():
 	
 	try:
 		container=ContainerManager.initialize()
-		service=container.context_engine_service()
+		service=container.conversational_query.processor()
 		
 		session_id=f"restore_test_{uuid.uuid4().hex[:6]}"
 		business_id="restoration_law_firm"
@@ -435,7 +435,7 @@ async def run_session_restoration_test():
 		# Reset container to ensure fresh context loader
 		ContainerManager.reset()
 		container=ContainerManager.initialize()
-		service=container.context_engine_service()
+		service=container.conversational_query.processor()
 		
 		# Send a follow-up query that references prior context
 		follow_up_query="Based on what we discussed about property disputes, what about stamp duty?"

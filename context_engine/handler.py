@@ -51,6 +51,6 @@ async def process_structured_extraction_request(
         request_id=request.request_id,
     )
     container = ContainerManager.get_container()
-    service = container.structured_extraction_processor()
+    service = container.structured_extraction.processor()
 
     return await service.process_request(request, trace_id=trace_id)

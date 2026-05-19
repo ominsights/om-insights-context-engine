@@ -628,7 +628,7 @@ from context_engine.memory.context_loading.protocols import ContextLoaderProtoco
 
 # Use default implementation
 container = ContextEngineContainer()
-engine = container.context_engine_service()
+engine = container.conversational_query.processor()
 response = await engine.process_request(request)
 
 # Or inject custom implementations
