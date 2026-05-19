@@ -45,11 +45,25 @@ def strategy_to_dict(strategy: Any) -> Dict[str, Any]:
     return ContextStrategyTrace().to_response_dict()
 
 
+def context_strategy_with_recipe_name(
+    context_strategy: Optional[Dict[str, Any]], recipe_name: Optional[str]
+) -> Dict[str, Any]:
+    """Attach the named route recipe without dropping existing trace fields."""
+    if isinstance(context_strategy, dict):
+        strategy = dict(context_strategy)
+    else:
+        strategy = ContextStrategyTrace().to_response_dict()
+    if recipe_name:
+        strategy["recipe_name"] = recipe_name
+    return strategy
+
+
 def cache_context_trace(
     *,
     cache_tier: str,
     cache_hit: bool,
     base: Optional[Dict[str, Any]] = None,
+    recipe_name: Optional[str] = None,
 ) -> ContextStrategyTrace:
     """Build a live strategy trace object for cache paths that skip planning."""
     trace = (
@@ -57,6 +71,8 @@ def cache_context_trace(
         if isinstance(base, dict)
         else ContextStrategyTrace()
     )
+    if recipe_name:
+        trace.recipe_name = recipe_name
     trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
     return trace
 
@@ -66,10 +82,14 @@ def cache_context_strategy(
     cache_tier: str,
     cache_hit: bool,
     base: Optional[Dict[str, Any]] = None,
+    recipe_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return the response-safe cache strategy contract."""
     return cache_context_trace(
-        cache_tier=cache_tier, cache_hit=cache_hit, base=base
+        cache_tier=cache_tier,
+        cache_hit=cache_hit,
+        base=base,
+        recipe_name=recipe_name,
     ).to_response_dict()
 
 

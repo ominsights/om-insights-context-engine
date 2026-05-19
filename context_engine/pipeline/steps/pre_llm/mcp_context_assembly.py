@@ -37,6 +37,8 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
             context.tracker,
         )
         mcp_context.context_strategy = ContextStrategyTrace.from_plan(context_needs)
+        if context.recipe_name:
+            mcp_context.context_strategy.recipe_name = context.recipe_name
         if context.active_focus:
             mcp_context.memory["active_focus"] = context.active_focus.model_dump()
             mcp_context.context_strategy.set_active_focus(context.active_focus)

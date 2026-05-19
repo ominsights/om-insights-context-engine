@@ -76,6 +76,7 @@ class CacheInterceptor:
         self.service = service
         self.cache = tiered_cache
         self.enabled = enabled and tiered_cache is not None
+        self.recipe_name = getattr(getattr(service, "recipe", None), "name", None)
         self._session_store = session_memory_store
         self.post_turn_hooks = list(post_turn_hooks or [])
         self.post_turn_hook_timeout_seconds = max(
@@ -160,6 +161,7 @@ class CacheInterceptor:
                             trace_id=trace_id,
                             cached=cached,
                             cache_check_time_ms=cache_check_time * 1000,
+                            recipe_name=self.recipe_name,
                         )
                         self._schedule_exact_cache_hit_hooks(
                             request=request,

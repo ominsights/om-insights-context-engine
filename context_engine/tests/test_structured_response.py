@@ -204,6 +204,7 @@ async def test_structured_extraction_recipe_returns_raw_json_response_from_tool_
     bundle = await recipe.run(request=request, tracker=tracker)
 
     assert bundle.public.response_mode == "raw_json"
+    assert bundle.public.context_strategy["recipe_name"] == "structured_extraction"
     assert bundle.public.structured_data["candidates"][0]["description"] == "Pay costs"
     assert bundle.public.token_usage.total == 321
     assert bundle.public.context_strategy["actual"]["llm_model_label"] == "gpt-4.1"

@@ -7,6 +7,9 @@ from context_engine.cache.response.strategy_metadata import cache_context_strate
 from context_engine.cache.exact_cache_hit_hooks import (
     build_exact_cache_hit_hook_payload,
 )
+from context_engine.cache.response.hit_response_builder import (
+    build_exact_cache_hit_bundle,
+)
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
@@ -218,9 +221,14 @@ async def test_service_full_pipeline_runs_guard_before_post_llm():
 
     bundle = await service.process_request(_request(), trace_id="trace-ground")
 
+    assert bundle.public.context_strategy["recipe_name"] == "conversational_query"
     assert bundle.public.context_strategy["actual"]["grounding_passed"] is True
     assert bundle.public.context_strategy["actual"]["grounding_action"] == "pass"
     assert post.calls
+    assert (
+        post.calls[0][2].mcp_context.context_strategy.recipe_name
+        == "conversational_query"
+    )
     assert post.calls[0][2].mcp_context.context_strategy.actual.grounding_passed is True
 
 
@@ -288,6 +296,7 @@ async def test_service_semantic_cache_path_runs_guard_with_cached_evidence():
     bundle = await service.process_request(request, trace_id="trace-ground")
 
     actual = bundle.public.context_strategy["actual"]
+    assert bundle.public.context_strategy["recipe_name"] == "conversational_query"
     assert actual["cache_hit"] is True
     assert actual["grounding_action"] == "pass"
     assert actual["grounding_passed"] is True
@@ -316,6 +325,26 @@ def test_exact_cache_hit_missing_guard_metadata_marks_revalidate():
     assert actual["grounding_mode"] == "document_grounded"
     assert actual["grounding_passed"] is False
     assert actual["grounding_action"] == "would_revalidate_cache"
+
+
+def test_exact_cache_hit_bundle_includes_recipe_name():
+    request = _request(filters={"project_id": "project-a"})
+
+    bundle = build_exact_cache_hit_bundle(
+        request=request,
+        trace_id="trace-ground",
+        cached={
+            "response": "Cached answer",
+            "response_mode": "auto",
+            "tool_results": [],
+            "context_strategy": ContextStrategyTrace().to_response_dict(),
+        },
+        cache_check_time_ms=1.0,
+        recipe_name="conversational_query",
+    )
+
+    assert bundle.public.context_strategy["recipe_name"] == "conversational_query"
+    assert bundle.public.context_strategy["actual"]["cache_hit"] is True
 
 
 def test_exact_cache_hit_reuses_stored_guard_metadata_in_hook_payload():

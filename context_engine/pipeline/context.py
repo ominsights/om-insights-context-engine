@@ -14,6 +14,7 @@ class PipelineContext:
 
     request: Request
     tracker: Any
+    recipe_name: str = ""
     original_query: str = ""
     context_needs: Any = None
     langchain_memory: Any = None
