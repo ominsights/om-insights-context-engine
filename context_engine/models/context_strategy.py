@@ -97,6 +97,10 @@ class ContextStrategyActual(BaseModel):
 	auto_inserted_tools: List[str]=Field(default_factory=list)
 	blocked_tools: List[str]=Field(default_factory=list)
 	blocked_tool_reasons: List[Dict[str, Any]]=Field(default_factory=list)
+	evidence_planning_status: Optional[str]=None
+	evidence_planning_mode: Optional[str]=None
+	evidence_plan_node_count: int=0
+	evidence_plan: Optional[Dict[str, Any]]=None
 	llm_tier: Optional[str]=None
 	llm_model_label: Optional[str]=None
 	llm_timeout_seconds: Optional[float]=None

@@ -19,6 +19,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.tools import BaseTool
 
 from context_engine.adapters.mcp_server.models import BusinessContext
+from context_engine.evidence.protocols import EvidencePlannerProtocol
 
 __all__ = [
 	"LLMClient",
@@ -26,6 +27,7 @@ __all__ = [
 	"PostProcessor",
 	"ToolExecutor",
 	"ToolExecutorProtocol",
+	"EvidencePlannerProtocol",
 	"ToolLoader",
 	"ToolSelector",
 	"Tracer",

@@ -11,8 +11,9 @@ import time
 from typing import Optional
 
 from context_engine.adapters.mcp_server.protocols import (ToolLoader, ToolSelector, ToolExecutor, PostProcessor,
-															 Tracer, MCPTransport, LLMClient)
+															 Tracer, MCPTransport, LLMClient, EvidencePlannerProtocol)
 from context_engine.adapters.mcp_server.protocols import ToolExecutorProtocol
+from context_engine.evidence.models import EvidencePlan
 from context_engine.observability.safe_payloads import query_log_meta
 from shared_layer.logging import log_operation, StructuredLogger
 
@@ -33,13 +34,15 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 
 	Flow:
 	1. Load tools via get_available_tools (server filters by domain/tier)
-	2. LLM selects which tools to call based on user query
-	3. Execute selected tools via execute_tool gateway
-	4. Return results for prompt building
+	2. Select and prepare tool calls from active tools or LLM selection
+	3. Plan evidence from selected tool contracts and trusted scope
+	4. Execute selected/provider tools via execute_tool gateway
+	5. Return results for prompt building
 	"""
 
 	def __init__(self, *, transport: MCPTransport, language_model_client: LLMClient, tool_loader: ToolLoader,
 				 tool_selector: ToolSelector, tool_executor: ToolExecutor,
+				 evidence_planner: Optional[EvidencePlannerProtocol] = None,
 				 postprocessors: Optional[list[PostProcessor]] = None, tracer: Optional[Tracer] = None,
 				 timeout: int = 60, request_deadline_seconds: float = 24.0,
 				 tool_discovery_timeout_seconds: float = 3.0, tool_selection_timeout_seconds: float = 8.0,
@@ -55,6 +58,7 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 		self.tool_loader = tool_loader
 		self.tool_selector = tool_selector
 		self.tool_executor = tool_executor
+		self.evidence_planner = evidence_planner
 		self.postprocessors = postprocessors or []
 		self.tracer = tracer
 		self.timeout = timeout
@@ -130,9 +134,10 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 		1. Discover tools through MCP and apply execution policy
 		2. Select tools via generic-help, active_tools, or LLM selection path
 		3. Prepare tool calls: safety net, ids, args, dedupe, policy cap, filters, budgets
-		4. Execute selected tools within the remaining deadline
-		5. Attempt bounded retrieval recovery only when all results are empty
-		6. Post-process results and return the typed stage result
+		4. Plan evidence from selected tools and trusted request scope
+		5. Execute selected tools within the remaining deadline
+		6. Attempt bounded retrieval recovery only when all results are empty
+		7. Post-process results and return the typed stage result
 		"""
 		trace_span = None
 		request = mcp_context.request
@@ -198,6 +203,15 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 					business_id=business_id,
 				)
 				warnings.extend(preparation_warnings)
+
+				evidence_warnings = await self._plan_evidence(
+					query=query,
+					tool_calls=tool_calls,
+					tools=tools,
+					mcp_context=mcp_context,
+					deadline=deadline,
+				)
+				warnings.extend(evidence_warnings)
 
 				tool_result_messages, tool_calls, execution_warnings = await self.execution.execute_selected_tools(
 					tool_calls=tool_calls,
@@ -270,6 +284,61 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 		for postprocessor in self.postprocessors:
 			tool_result_messages = postprocessor.process_tool_messages(tool_result_messages)
 		return tool_result_messages
+
+	async def _plan_evidence(self, *, query: str, tool_calls: list[dict], tools: list, mcp_context, deadline: float) -> list[dict]:
+		if not getattr(self, "evidence_planner", None):
+			plan = EvidencePlan(
+				status="planner_invalid",
+				planning_mode="planner_unavailable",
+				warnings=[{
+					"code": "EVIDENCE_PLANNER_UNAVAILABLE",
+					"message": "Evidence planner was unavailable; CE did not guess evidence",
+					"stage": "evidence_planning",
+					"severity": "warning",
+				}],
+				reasons=["Evidence planner was not configured"],
+			)
+			mcp_context.evidence_plan = plan
+			strategy = getattr(mcp_context, "context_strategy", None)
+			if strategy:
+				strategy.mark_actual(
+					evidence_planning_status=plan.status,
+					evidence_planning_mode=plan.planning_mode,
+					evidence_plan_node_count=0,
+					evidence_plan=plan.to_trace(),
+				)
+			return list(plan.warnings)
+		try:
+			plan = await self.evidence_planner.plan(
+				query=query,
+				tool_calls=tool_calls,
+				tools=tools,
+				mcp_context=mcp_context,
+				deadline=deadline,
+			)
+		except Exception as error:
+			logger.warning("Evidence planning failed", extra={"error": str(error)})
+			plan = EvidencePlan(
+				status="planner_invalid",
+				planning_mode="failed_closed",
+				warnings=[{
+					"code": "EVIDENCE_PLANNER_INVALID",
+					"message": "Evidence planning failed validation; CE did not guess evidence",
+					"stage": "evidence_planning",
+					"severity": "warning",
+				}],
+				reasons=["Evidence planner raised an unexpected error"],
+			)
+		mcp_context.evidence_plan = plan
+		strategy = getattr(mcp_context, "context_strategy", None)
+		if strategy:
+			strategy.mark_actual(
+				evidence_planning_status=plan.status,
+				evidence_planning_mode=plan.planning_mode,
+				evidence_plan_node_count=len(plan.nodes),
+				evidence_plan=plan.to_trace(),
+			)
+		return list(plan.warnings or [])
 
 	def _tool_metadata_by_name(self, tools: list) -> dict:
 		return {

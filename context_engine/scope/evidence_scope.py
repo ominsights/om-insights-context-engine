@@ -34,7 +34,15 @@ def has_filter_scope(filters: dict[str, Any]) -> bool:
     """
     if bool(filters.get("document_id")) or bool(filters.get("project_id")):
         return True
-    return "document_ids" in filters and filters.get("document_ids") is not None
+    if "document_ids" not in filters:
+        return False
+    value = filters.get("document_ids")
+    if value == []:
+        return True
+    if value is None:
+        return False
+    values = value if isinstance(value, (list, tuple, set)) else [value]
+    return any(str(item or "").strip() for item in values)
 
 
 def has_active_document_scope(mcp_context: Any) -> bool:
@@ -43,9 +51,9 @@ def has_active_document_scope(mcp_context: Any) -> bool:
         return False
     focus_type = active_focus.get("focus_type")
     if focus_type == "document":
-        return bool(active_focus.get("document_id") or active_focus.get("document_filename"))
+        return bool(active_focus.get("document_id"))
     if focus_type == "multi_document":
-        return bool(active_focus.get("document_ids") or active_focus.get("document_filenames"))
+        return bool(active_focus.get("document_ids"))
     return False
 
 

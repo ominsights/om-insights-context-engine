@@ -14,6 +14,7 @@ from context_engine.adapters.mcp_server.execution.invoker import ToolInvoker
 from context_engine.adapters.mcp_server.discovery.loader import MCPToolLoader
 from context_engine.adapters.mcp_server.selection.selector import LLMToolSelector
 from context_engine.adapters.mcp_server.transport.multi_server import MultiServerTransport
+from context_engine.evidence.planner import ContractBoundEvidencePlanner
 
 
 class MCPServerAdapterContainer(containers.DeclarativeContainer):
@@ -47,6 +48,18 @@ class MCPServerAdapterContainer(containers.DeclarativeContainer):
 	tool_selector=providers.Singleton(LLMToolSelector, language_model=shared_llm,
 									  max_history_messages=config.tool_selection.get('max_history_messages', 6),
 									  include_summary=config.tool_selection.get('include_summary', True))
+
+	# --- Evidence planner (contract-bound LLM planner for optional evidence) ---
+	evidence_planner=providers.Singleton(
+		ContractBoundEvidencePlanner,
+		language_model_client=shared_llm,
+		enabled=config.evidence_planning.enabled,
+		timeout_seconds=config.evidence_planning.timeout_seconds.as_float(),
+		max_provider_calls=config.evidence_planning.max_provider_calls.as_int(),
+		default_max_items=config.evidence_planning.default_max_items.as_int(),
+		default_max_tokens=config.evidence_planning.default_max_tokens.as_int(),
+		default_timeout_ms=config.evidence_planning.default_timeout_ms.as_int(),
+	)
 	
 	# --- Tool invoker ---
 	tool_invoker=providers.Singleton(ToolInvoker, tool_cache=tool_cache,
@@ -63,7 +76,7 @@ class MCPServerAdapterContainer(containers.DeclarativeContainer):
 	# --- MCP Server adapter ---
 	tool_stage_adapter=providers.Singleton(MCPServerToolStageAdapter, transport=transport, language_model_client=shared_llm,
 								   tool_loader=tool_loader, tool_selector=tool_selector, tool_executor=tool_invoker,
-								   postprocessors=postprocessors, tracer=tracer, timeout=config.timeout.as_int(),
+								   evidence_planner=evidence_planner, postprocessors=postprocessors, tracer=tracer, timeout=config.timeout.as_int(),
 								   request_deadline_seconds=config.request_deadline_seconds.as_float(),
 								   tool_discovery_timeout_seconds=config.tool_discovery.timeout_seconds.as_float(),
 								   tool_selection_timeout_seconds=config.tool_selection.timeout_seconds.as_float(),

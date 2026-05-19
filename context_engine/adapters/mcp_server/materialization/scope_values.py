@@ -14,7 +14,6 @@ def request_document_scope_values(mcp_context) -> list[str]:
 	active_focus = (getattr(mcp_context, "memory", {}) or {}).get("active_focus")
 	if isinstance(active_focus, dict) and active_focus.get("focus_type") == "multi_document":
 		values.extend(active_focus.get("document_ids") or [])
-		values.extend(active_focus.get("document_filenames") or [])
 	normalized = []
 	seen = set()
 	for value in values:
@@ -29,7 +28,7 @@ def request_document_scope_values(mcp_context) -> list[str]:
 def active_document_value(mcp_context) -> str | None:
 	active_focus = (getattr(mcp_context, "memory", {}) or {}).get("active_focus")
 	if isinstance(active_focus, dict) and active_focus.get("focus_type") == "document":
-		value = active_focus.get("document_id") or active_focus.get("document_filename")
+		value = active_focus.get("document_id")
 		text = str(value or "").strip()
 		return text or None
 	return None
