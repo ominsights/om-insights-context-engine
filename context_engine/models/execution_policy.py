@@ -7,7 +7,7 @@ produce identical behavior to pre-policy CE (backward compatible).
 
 This is the governance surface for:
 - Frontend (skip_cache, must_cite)
-- Future workflow engine (llm_tier, allowed_tools, max_tool_calls)
+- Runtime model/tool governance (llm_tier, allowed_tools, max_tool_calls)
 - Enterprise compliance (blocked_tools, max_response_tokens)
 """
 
@@ -44,9 +44,11 @@ class ExecutionPolicy(BaseModel):
     cache_write: bool = Field(
         True, description="Allow writing result to cache. False = read-only.")
 
-    # ── Model governance (seed for future routing) ───────────────
+    # ── Model governance ────────────────────────────────────────
     llm_tier: Optional[Literal["fast", "standard", "strong"]] = Field(
-        None, description="Model tier hint. Not routed yet — stored for future use.")
+        None,
+        description="Model tier hint routed by DefaultModelSelector for synthesis.",
+    )
 
     @classmethod
     def from_metadata(cls, metadata: dict) -> "ExecutionPolicy":
