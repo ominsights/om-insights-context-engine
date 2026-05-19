@@ -162,7 +162,7 @@ post_llm:
     mongo_retry_attempts: 2
     mongo_retry_backoff_seconds: 1.0
 
-# Step 11.5 / Answer Grounding Guard.
+# Answer Grounding Guard.
 # First slice runs in observation mode only: it annotates grounding metadata
 # without modifying the response text.
 grounding_guard:

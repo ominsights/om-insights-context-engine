@@ -25,7 +25,9 @@ class StepRegistry:
             factory = self._factories[normalized]
         except KeyError as exc:
             available = ", ".join(self.available()) or "<none>"
-            raise KeyError(f"Unknown pipeline step: {normalized}. Available steps: {available}") from exc
+            raise KeyError(
+                f"Unknown pipeline step: {normalized}. Available steps: {available}"
+            ) from exc
         return factory()
 
     def available(self) -> list[str]:

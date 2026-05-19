@@ -52,7 +52,11 @@ def cache_context_trace(
     base: Optional[Dict[str, Any]] = None,
 ) -> ContextStrategyTrace:
     """Build a live strategy trace object for cache paths that skip planning."""
-    trace = ContextStrategyTrace(**base) if isinstance(base, dict) else ContextStrategyTrace()
+    trace = (
+        ContextStrategyTrace(**base)
+        if isinstance(base, dict)
+        else ContextStrategyTrace()
+    )
     trace.mark_actual(cache_hit=cache_hit, cache_tier=cache_tier, tools_skipped=True)
     return trace
 
@@ -64,7 +68,9 @@ def cache_context_strategy(
     base: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Return the response-safe cache strategy contract."""
-    return cache_context_trace(cache_tier=cache_tier, cache_hit=cache_hit, base=base).to_response_dict()
+    return cache_context_trace(
+        cache_tier=cache_tier, cache_hit=cache_hit, base=base
+    ).to_response_dict()
 
 
 def build_public_response(
@@ -80,14 +86,18 @@ def build_public_response(
     preferred_tools: Optional[Sequence[str]] = None,
 ) -> CEResponseData:
     """Build the public CE response envelope without changing answer text."""
-    stage_metadata = getattr(getattr(tracker, "context", None), "stage_metadata", {}) or {}
+    stage_metadata = (
+        getattr(getattr(tracker, "context", None), "stage_metadata", {}) or {}
+    )
     kb_stage_metadata = stage_metadata.get("kb_refinement", {}) or {}
     pass2_usage = kb_stage_metadata.get("pass2_token_usage")
     trace_id = getattr(getattr(tracker, "context", None), "trace_id", None)
     tools_used = extract_tools_used(tool_results, preferred_tools=preferred_tools)
     sources = extract_source_refs(tool_results)
     filters = getattr(request, "filters", None) or {}
-    document_scoped = has_trusted_document_scope(request) or bool(filters.get("document_id"))
+    document_scoped = has_trusted_document_scope(request) or bool(
+        filters.get("document_id")
+    )
     if document_scoped and tools_used and not sources:
         logger.warning(
             "Document-scoped response has no typed source refs",
@@ -115,7 +125,9 @@ def build_public_response(
         ),
         context_strategy=context_strategy or ContextStrategyTrace().to_response_dict(),
         execution_warnings=[
-            w.model_dump() for w in getattr(tracker, "warnings", []) if getattr(w, "severity", "warning") != "info"
+            w.model_dump()
+            for w in getattr(tracker, "warnings", [])
+            if getattr(w, "severity", "warning") != "info"
         ],
         debug_logs=list(debug_logs or []),
     )

@@ -6,13 +6,19 @@ from context_engine.fusion.protocols import MCPContextAssemblerProtocol
 from context_engine.memory.context_loading.models import ParallelLoadResult
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.pipeline.context import PipelineContext
-from context_engine.pipeline.protocols import PipelineStepProtocol
+from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 
 
 class MCPContextAssemblyStep(PipelineStepProtocol):
     """Assemble MCPContext and attach response-safe strategy tracing."""
 
     name = "mcp_context_assembly"
+    contract = StepContract(
+        name=name,
+        requires=frozenset({"request", "tracker"}),
+        provides=frozenset({"mcp_context"}),
+        stage_name="context_assembly",
+    )
 
     def __init__(self, mcp_assembler: MCPContextAssemblerProtocol):
         self.mcp_assembler = mcp_assembler
@@ -26,7 +32,8 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
         mcp_context = self.mcp_assembler.assemble(
             request,
             context.langchain_memory,
-            context.business_resources or self._business_resources_from_direct_fields(context),
+            context.business_resources
+            or self._business_resources_from_direct_fields(context),
             context.tracker,
         )
         mcp_context.context_strategy = ContextStrategyTrace.from_plan(context_needs)
@@ -34,8 +41,12 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
             mcp_context.memory["active_focus"] = context.active_focus.model_dump()
             mcp_context.context_strategy.set_active_focus(context.active_focus)
         mcp_context.context_strategy.mark_actual(
-            cross_session_loaded=bool(mcp_context.memory.get("previous_session_context")),
-            kb_entries_loaded=self._count_kb_entries(getattr(mcp_context, "kb_context", None)),
+            cross_session_loaded=bool(
+                mcp_context.memory.get("previous_session_context")
+            ),
+            kb_entries_loaded=self._count_kb_entries(
+                getattr(mcp_context, "kb_context", None)
+            ),
             idempotency_key_present=bool(
                 getattr(request, "idempotency_key", None)
                 or (getattr(request, "metadata", None) or {}).get("idempotency_key")
@@ -53,7 +64,9 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
         return context
 
     @staticmethod
-    def _business_resources_from_direct_fields(context: PipelineContext) -> ParallelLoadResult:
+    def _business_resources_from_direct_fields(
+        context: PipelineContext,
+    ) -> ParallelLoadResult:
         """Build the legacy aggregate resource shape for recipes that load only selected blocks."""
         return ParallelLoadResult(
             cross_session_memory=context.cross_session_context or {},
@@ -70,6 +83,13 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
         if getattr(kb_context, "trace", None):
             return len(kb_context.trace or [])
         total = 0
-        for field in ("policies", "style_guides", "checklists", "terminologies", "templates", "exemplars"):
+        for field in (
+            "policies",
+            "style_guides",
+            "checklists",
+            "terminologies",
+            "templates",
+            "exemplars",
+        ):
             total += len(getattr(kb_context, field, None) or [])
         return total

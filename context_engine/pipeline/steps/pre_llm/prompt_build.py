@@ -3,13 +3,21 @@
 from context_engine.fusion.protocols import PromptBuilderProtocol
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.pipeline.context import PipelineContext
-from context_engine.pipeline.protocols import PipelineStepProtocol
+from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 
 
 class PromptBuildStep(PipelineStepProtocol):
-    """Build final LLM messages and the phase result."""
+    """Build final LLM messages and the PreLLM result."""
 
     name = "prompt_build"
+    contract = StepContract(
+        name=name,
+        requires=frozenset(
+            {"request", "tracker", "mcp_context", "tool_result", "langchain_memory"}
+        ),
+        provides=frozenset({"final_messages", "debug_logs", "pre_llm_result"}),
+        stage_name="prompt_building",
+    )
 
     def __init__(self, prompt_builder: PromptBuilderProtocol):
         self.prompt_builder = prompt_builder
@@ -39,12 +47,23 @@ class PromptBuildStep(PipelineStepProtocol):
                 warning.get("severity", "info"),
             )
 
-        tracker.end_stage("prompt_building", metadata={"message_count": len(final_messages) if final_messages else 0})
+        tracker.end_stage(
+            "prompt_building",
+            metadata={"message_count": len(final_messages) if final_messages else 0},
+        )
 
         debug_logs = tool_result.debug_logs if tool_result.debug_logs else []
-        if context.context_needs and context.context_needs.reasons and context.request.debug:
-            debug_logs.append(f"Context needs: {', '.join(context.context_needs.reasons)}")
-        if context.context_needs and getattr(context.context_needs, "refinement_applied", False):
+        if (
+            context.context_needs
+            and context.context_needs.reasons
+            and context.request.debug
+        ):
+            debug_logs.append(
+                f"Context needs: {', '.join(context.context_needs.reasons)}"
+            )
+        if context.context_needs and getattr(
+            context.context_needs, "refinement_applied", False
+        ):
             debug_logs.append(
                 f"Context plan refined: '{getattr(context.context_needs, 'original_query', context.original_query)}' → "
                 f"'{getattr(context.context_needs, 'effective_query', context.request.query)}' "

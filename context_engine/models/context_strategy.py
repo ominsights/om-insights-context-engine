@@ -112,7 +112,7 @@ class ContextStrategyActual(BaseModel):
 	kb_refinement_template_coverage_pct: Optional[float]=None
 	kb_refinement_missing_fields: List[str]=Field(default_factory=list)
 	kb_refinement_pass2_tokens: int=0
-	# Answer grounding guard (Step 11.5) metrics
+	# Answer grounding guard metrics
 	grounding_mode: Optional[str]=None
 	grounding_passed: Optional[bool]=None
 	grounding_action: Optional[str]=None

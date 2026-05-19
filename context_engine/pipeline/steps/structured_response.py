@@ -16,7 +16,7 @@ from context_engine.models.mcp_response import (
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
 from context_engine.pipeline.context import PipelineContext
-from context_engine.pipeline.protocols import PipelineStepProtocol
+from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 from context_engine.pipeline.response_builder import internal_tool_messages
 
 
@@ -33,7 +33,9 @@ class StructuredToolResultExtractor:
         return cls.from_tool_message(message)
 
     @staticmethod
-    def select_tool_message(tool_messages: Sequence[Any], active_tools: Sequence[str]) -> Any:
+    def select_tool_message(
+        tool_messages: Sequence[Any], active_tools: Sequence[str]
+    ) -> Any:
         preferred = {str(tool).strip() for tool in active_tools if str(tool).strip()}
         for message in reversed(list(tool_messages or [])):
             name = str(getattr(message, "name", "") or "").strip()
@@ -44,28 +46,64 @@ class StructuredToolResultExtractor:
     @classmethod
     def from_tool_message(cls, message: Any) -> tuple[dict[str, Any], str | None, int]:
         if message is None:
-            return cls.structured_failure("No structured extraction tool result"), None, 0
+            return (
+                cls.structured_failure("No structured extraction tool result"),
+                None,
+                0,
+            )
         payload = cls.parse_tool_message_payload(getattr(message, "content", None))
         if not isinstance(payload, dict):
-            return cls.structured_failure("Structured extraction tool returned non-JSON output"), None, 0
+            return (
+                cls.structured_failure(
+                    "Structured extraction tool returned non-JSON output"
+                ),
+                None,
+                0,
+            )
         payload = cls.unwrap_tool_result_envelope(payload)
         if not isinstance(payload, dict):
-            return cls.structured_failure("Structured extraction tool returned non-JSON output"), None, 0
+            return (
+                cls.structured_failure(
+                    "Structured extraction tool returned non-JSON output"
+                ),
+                None,
+                0,
+            )
         if payload.get("success") is False:
-            return cls.structured_failure(str(payload.get("error") or "Structured extraction tool failed")), None, 0
+            return (
+                cls.structured_failure(
+                    str(payload.get("error") or "Structured extraction tool failed")
+                ),
+                None,
+                0,
+            )
 
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
         model_name = data.get("model") or payload.get("model")
-        tokens_used = cls.safe_int(payload.get("tokens_used") or data.get("tokens_used"))
+        tokens_used = cls.safe_int(
+            payload.get("tokens_used") or data.get("tokens_used")
+        )
         structured = data.get("structured_data")
         if not isinstance(structured, dict):
             response_text = data.get("response")
             try:
                 structured = json.loads(str(response_text or "").strip())
             except (TypeError, json.JSONDecodeError):
-                return cls.structured_failure("Structured extraction tool returned invalid JSON"), model_name, tokens_used
+                return (
+                    cls.structured_failure(
+                        "Structured extraction tool returned invalid JSON"
+                    ),
+                    model_name,
+                    tokens_used,
+                )
         if not isinstance(structured, dict):
-            return cls.structured_failure("Structured extraction tool returned a non-object JSON payload"), model_name, tokens_used
+            return (
+                cls.structured_failure(
+                    "Structured extraction tool returned a non-object JSON payload"
+                ),
+                model_name,
+                tokens_used,
+            )
 
         structured.setdefault("status", "completed")
         structured.setdefault("degradation_level", "none")
@@ -77,15 +115,25 @@ class StructuredToolResultExtractor:
     def unwrap_tool_result_envelope(payload: dict[str, Any]) -> dict[str, Any]:
         """Return the original MCP gateway payload from CE's prompt-safe envelope."""
 
-        if "tool_name" not in payload or "status" not in payload or "data" not in payload:
+        if (
+            "tool_name" not in payload
+            or "status" not in payload
+            or "data" not in payload
+        ):
             return payload
         status = str(payload.get("status") or "").strip().lower()
         if status in {"error", "timeout", "empty"}:
-            return {"success": False, "error": payload.get("summary") or f"Tool result status: {status}"}
+            return {
+                "success": False,
+                "error": payload.get("summary") or f"Tool result status: {status}",
+            }
         inner = payload.get("data")
         if isinstance(inner, dict):
             return inner
-        return {"success": False, "error": "Structured tool envelope had no object data"}
+        return {
+            "success": False,
+            "error": "Structured tool envelope had no object data",
+        }
 
     @staticmethod
     def parse_tool_message_payload(content: Any) -> Any:
@@ -117,6 +165,11 @@ class StructuredResponseStep(PipelineStepProtocol):
     """Return raw structured tool output for a structured extraction recipe."""
 
     name = "structured_response"
+    contract = StepContract(
+        name=name,
+        requires=frozenset({"request", "pre_llm_result", "tracker"}),
+        provides=frozenset({"response_bundle"}),
+    )
 
     def should_run(self, context: PipelineContext) -> bool:
         return context.response_bundle is None and context.pre_llm_result is not None
@@ -132,7 +185,10 @@ class StructuredResponseStep(PipelineStepProtocol):
         context.tracker.complete(
             response=public.response,
             status="success",
-            metadata={"response_mode": public.response_mode, "structured_extraction": True},
+            metadata={
+                "response_mode": public.response_mode,
+                "structured_extraction": True,
+            },
         )
         context.response_bundle = InternalResponseBundle(
             public=public,
@@ -150,9 +206,11 @@ def build_structured_response(
     tool_messages: Sequence[Any],
 ) -> CEResponseData:
     active_tools = list(getattr(request, "active_tools", None) or [])
-    structured_data, model_name, tokens_used = StructuredToolResultExtractor.from_tool_messages(
-        tool_messages,
-        active_tools,
+    structured_data, model_name, tokens_used = (
+        StructuredToolResultExtractor.from_tool_messages(
+            tool_messages,
+            active_tools,
+        )
     )
     response_text = json.dumps(structured_data, ensure_ascii=False, default=str)
     context_strategy = getattr(pre_llm_result.mcp_context, "context_strategy", None)

@@ -10,416 +10,470 @@ from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.response.write_back import schedule_response_cache_write
 from context_engine.cache.exact_cache_hit_hooks import (
-	build_exact_cache_hit_hook_payload,
-	run_exact_cache_hit_hooks,
+    build_exact_cache_hit_hook_payload,
+    run_exact_cache_hit_hooks,
 )
 from context_engine.cache.tool.mcp_tool_cache import MCPToolCache
 from context_engine.models.context_strategy import ContextStrategyTrace
-from context_engine.grounding.models import GroundingAction, GroundingGuardResult, GroundingMode
+from context_engine.grounding.models import (
+    GroundingAction,
+    GroundingGuardResult,
+    GroundingMode,
+)
 from context_engine.models.mcp_response import CEResponseData, InternalResponseBundle
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
-from context_engine.pipeline.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
+from context_engine.pipeline.executors.post_llm.default_post_llm_executor import (
+    DefaultPostLLMExecutor,
+)
 
 
 def _request(**overrides):
-	data={
-		"request_id": "req-1",
-		"business_id": "biz-1",
-		"user_id": "user-1",
-		"session_id": "sess-1",
-		"query": "Find the payment clause",
-	}
-	data.update(overrides)
-	return Request(**data)
+    data = {
+        "request_id": "req-1",
+        "business_id": "biz-1",
+        "user_id": "user-1",
+        "session_id": "sess-1",
+        "query": "Find the payment clause",
+    }
+    data.update(overrides)
+    return Request(**data)
 
 
 def test_cache_scope_changes_with_filters_and_model_policy():
-	base=CacheScope.from_request(_request(filters={"project_id": "project-a"}))
-	other_project=CacheScope.from_request(_request(filters={"project_id": "project-b"}))
-	strong=CacheScope.from_request(_request(
-		filters={"project_id": "project-a"},
-		metadata={"execution_policy": {"llm_tier": "strong"}},
-	))
-	other_user=CacheScope.from_request(_request(filters={"project_id": "project-a"}, user_id="user-2"))
+    base = CacheScope.from_request(_request(filters={"project_id": "project-a"}))
+    other_project = CacheScope.from_request(
+        _request(filters={"project_id": "project-b"})
+    )
+    strong = CacheScope.from_request(
+        _request(
+            filters={"project_id": "project-a"},
+            metadata={"execution_policy": {"llm_tier": "strong"}},
+        )
+    )
+    other_user = CacheScope.from_request(
+        _request(filters={"project_id": "project-a"}, user_id="user-2")
+    )
 
-	assert base.scope_key != other_project.scope_key
-	assert base.scope_key != strong.scope_key
-	assert base.scope_key != other_user.scope_key
+    assert base.scope_key != other_project.scope_key
+    assert base.scope_key != strong.scope_key
+    assert base.scope_key != other_user.scope_key
 
 
 def test_tool_semantic_cache_scope_includes_project_id():
-	cache=object.__new__(MCPToolCache)
-	cache.cache_prefix="tool_cache"
+    cache = object.__new__(MCPToolCache)
+    cache.cache_prefix = "tool_cache"
 
-	project_a=cache._build_meta_key("document_search", {
-		"query": "payment clause",
-		"document_id": "doc-1",
-		"project_id": "project-a",
-	}, "biz-1")
-	project_b=cache._build_meta_key("document_search", {
-		"query": "payment clause",
-		"document_id": "doc-1",
-		"project_id": "project-b",
-	}, "biz-1")
+    project_a = cache._build_meta_key(
+        "document_search",
+        {
+            "query": "payment clause",
+            "document_id": "doc-1",
+            "project_id": "project-a",
+        },
+        "biz-1",
+    )
+    project_b = cache._build_meta_key(
+        "document_search",
+        {
+            "query": "payment clause",
+            "document_id": "doc-1",
+            "project_id": "project-b",
+        },
+        "biz-1",
+    )
 
-	assert project_a != project_b
+    assert project_a != project_b
 
 
 def test_tool_semantic_cache_scope_includes_user_id():
-	cache=object.__new__(MCPToolCache)
-	cache.cache_prefix="tool_cache"
+    cache = object.__new__(MCPToolCache)
+    cache.cache_prefix = "tool_cache"
 
-	user_a=cache._build_meta_key("document_search", {
-		"query": "payment clause",
-		"document_id": "doc-1",
-	}, "biz-1", user_id="user-1")
-	user_b=cache._build_meta_key("document_search", {
-		"query": "payment clause",
-		"document_id": "doc-1",
-	}, "biz-1", user_id="user-2")
+    user_a = cache._build_meta_key(
+        "document_search",
+        {
+            "query": "payment clause",
+            "document_id": "doc-1",
+        },
+        "biz-1",
+        user_id="user-1",
+    )
+    user_b = cache._build_meta_key(
+        "document_search",
+        {
+            "query": "payment clause",
+            "document_id": "doc-1",
+        },
+        "biz-1",
+        user_id="user-2",
+    )
 
-	assert user_a != user_b
-	assert "user-1" not in user_a
+    assert user_a != user_b
+    assert "user-1" not in user_a
 
 
 def test_session_semantic_cache_meta_key_includes_response_signature():
-	cache=object.__new__(SessionSemanticCache)
-	cache.cache_prefix="cache:session"
-	project_a=CacheScope.from_request(_request(filters={"project_id": "project-a"}))
-	project_b=CacheScope.from_request(_request(filters={"project_id": "project-b"}))
+    cache = object.__new__(SessionSemanticCache)
+    cache.cache_prefix = "cache:session"
+    project_a = CacheScope.from_request(_request(filters={"project_id": "project-a"}))
+    project_b = CacheScope.from_request(_request(filters={"project_id": "project-b"}))
 
-	project_a_key=cache._build_meta_key(project_a)
-	project_b_key=cache._build_meta_key(project_b)
+    project_a_key = cache._build_meta_key(project_a)
+    project_b_key = cache._build_meta_key(project_b)
 
-	assert project_a_key != project_b_key
-	assert project_a.response_signature.key_suffix in project_a_key
+    assert project_a_key != project_b_key
+    assert project_a.response_signature.key_suffix in project_a_key
 
 
 class _Hook:
-	def __init__(self):
-		self.events=[]
+    def __init__(self):
+        self.events = []
 
-	async def handle(self, *, event_name, payload):
-		self.events.append((event_name, payload))
+    async def handle(self, *, event_name, payload):
+        self.events.append((event_name, payload))
 
 
 class _Persistence:
-	def __init__(self):
-		self.calls=0
+    def __init__(self):
+        self.calls = 0
 
-	async def persist_turn_async(self, **_kwargs):
-		self.calls+=1
-		return {}
+    async def persist_turn_async(self, **_kwargs):
+        self.calls += 1
+        return {}
 
 
 class _Tracker:
-	def __init__(self):
-		self.context=SimpleNamespace(trace_id="trace-1", stage_metadata={})
-		self.stages=[]
+    def __init__(self):
+        self.context = SimpleNamespace(trace_id="trace-1", stage_metadata={})
+        self.stages = []
 
-	def start_stage(self, stage):
-		self.stages.append(("start", stage))
+    def start_stage(self, stage):
+        self.stages.append(("start", stage))
 
-	def end_stage(self, stage, status="complete", metadata=None):
-		self.stages.append(("end", stage, status, metadata or {}))
+    def end_stage(self, stage, status="complete", metadata=None):
+        self.stages.append(("end", stage, status, metadata or {}))
 
 
 class _FakeResponseCache:
-	def __init__(self):
-		self.session_ids=[]
-		self.business_ids=[]
+    def __init__(self):
+        self.session_ids = []
+        self.business_ids = []
 
-	async def invalidate_session(self, session_id):
-		self.session_ids.append(session_id)
-		return {"exact": 1, "semantic": 1}
+    async def invalidate_session(self, session_id):
+        self.session_ids.append(session_id)
+        return {"exact": 1, "semantic": 1}
 
-	async def invalidate_business(self, business_id):
-		self.business_ids.append(business_id)
-		return {"exact": 99, "semantic": 99}
+    async def invalidate_business(self, business_id):
+        self.business_ids.append(business_id)
+        return {"exact": 99, "semantic": 99}
 
 
 class _DownRedis:
-	async def ping(self):
-		raise RuntimeError("redis down")
+    async def ping(self):
+        raise RuntimeError("redis down")
 
-	async def hincrby(self, *_args, **_kwargs):
-		return 0
+    async def hincrby(self, *_args, **_kwargs):
+        return 0
 
 
 class _ScanRedis:
-	def __init__(self, keys):
-		self.keys=keys
-		self.deleted=[]
-		self.last_pattern=None
+    def __init__(self, keys):
+        self.keys = keys
+        self.deleted = []
+        self.last_pattern = None
 
-	async def scan_iter(self, *, match, count):
-		self.last_pattern=match
-		for key in self.keys:
-			yield key
+    async def scan_iter(self, *, match, count):
+        self.last_pattern = match
+        for key in self.keys:
+            yield key
 
-	async def delete(self, key):
-		self.deleted.append(key)
-		return 1
+    async def delete(self, key):
+        self.deleted.append(key)
+        return 1
 
 
 class _CaptureResponseCache:
-	def __init__(self):
-		self.calls=[]
-		self.event=None
+    def __init__(self):
+        self.calls = []
+        self.event = None
 
-	async def set(self, **kwargs):
-		self.calls.append(kwargs)
-		if self.event:
-			self.event.set()
+    async def set(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.event:
+            self.event.set()
 
 
 class _FailingReadResponseCache:
-	def __init__(self):
-		self.set_calls=[]
+    def __init__(self):
+        self.set_calls = []
 
-	async def get(self, *_args, **_kwargs):
-		raise RuntimeError("redis unavailable")
+    async def get(self, *_args, **_kwargs):
+        raise RuntimeError("redis unavailable")
 
-	async def set(self, **kwargs):
-		self.set_calls.append(kwargs)
+    async def set(self, **kwargs):
+        self.set_calls.append(kwargs)
 
-	async def invalidate_session(self, _session_id):
-		return {"exact": 0, "semantic": 0}
+    async def invalidate_session(self, _session_id):
+        return {"exact": 0, "semantic": 0}
 
-	async def invalidate_business(self, _business_id):
-		return {"exact": 0, "semantic": 0}
+    async def invalidate_business(self, _business_id):
+        return {"exact": 0, "semantic": 0}
 
-	async def get_stats(self):
-		return {"enabled": True}
+    async def get_stats(self):
+        return {"enabled": True}
 
 
 class _Service:
-	def __init__(self):
-		self.calls=[]
+    def __init__(self):
+        self.calls = []
 
-	async def process_request(self, request, trace_id=None):
-		self.calls.append((request, trace_id))
-		return InternalResponseBundle(
-			public=CEResponseData(
-				request_id=request.request_id,
-				trace_id=trace_id or "trace-1",
-				response="Fresh answer after cache read failure",
-				response_mode="auto",
-				context_strategy=ContextStrategyTrace().to_response_dict(),
-			),
-			tool_messages=[],
-		)
+    async def process_request(self, request, trace_id=None):
+        self.calls.append((request, trace_id))
+        return InternalResponseBundle(
+            public=CEResponseData(
+                request_id=request.request_id,
+                trace_id=trace_id or "trace-1",
+                response="Fresh answer after cache read failure",
+                response_mode="auto",
+                context_strategy=ContextStrategyTrace().to_response_dict(),
+            ),
+            tool_messages=[],
+        )
 
 
 @pytest.mark.asyncio
 async def test_cache_interceptor_invalidates_session_without_business_widening():
-	cache=_FakeResponseCache()
-	interceptor=CacheInterceptor(service=object(), tiered_cache=cache, enabled=True)
+    cache = _FakeResponseCache()
+    interceptor = CacheInterceptor(service=object(), tiered_cache=cache, enabled=True)
 
-	success=await interceptor.invalidate_session("sess-1")
+    success = await interceptor.invalidate_session("sess-1")
 
-	assert success is True
-	assert cache.session_ids == ["sess-1"]
-	assert cache.business_ids == []
+    assert success is True
+    assert cache.session_ids == ["sess-1"]
+    assert cache.business_ids == []
 
 
 @pytest.mark.asyncio
 async def test_exact_response_cache_invalidates_only_session_pattern():
-	redis=_ScanRedis([
-		"cache:dedup:biz-1:user-1:sess-1:sig_a:hash",
-		"cache:dedup:biz-1:user-2:sess-1:sig_b:hash",
-	])
-	cache=ExactMatchCache(redis_client=redis)
+    redis = _ScanRedis(
+        [
+            "cache:dedup:biz-1:user-1:sess-1:sig_a:hash",
+            "cache:dedup:biz-1:user-2:sess-1:sig_b:hash",
+        ]
+    )
+    cache = ExactMatchCache(redis_client=redis)
 
-	deleted=await cache.invalidate_session("sess-1")
+    deleted = await cache.invalidate_session("sess-1")
 
-	assert deleted == 2
-	assert redis.last_pattern == "cache:dedup:*:*:sess-1:*"
-	assert redis.deleted == redis.keys
+    assert deleted == 2
+    assert redis.last_pattern == "cache:dedup:*:*:sess-1:*"
+    assert redis.deleted == redis.keys
 
 
 @pytest.mark.asyncio
 async def test_tool_cache_redis_down_is_miss_not_process_local_fallback():
-	cache=MCPToolCache(redis_client=_DownRedis(), default_ttl=10)
-	cache._last_health_check=datetime.now(timezone.utc) - timedelta(seconds=61)
+    cache = MCPToolCache(redis_client=_DownRedis(), default_ttl=10)
+    cache._last_health_check = datetime.now(timezone.utc) - timedelta(seconds=61)
 
-	result=await cache.get_tool_result("template_tool", {"query": "hello"}, business_id="biz-1")
-	written=await cache.set_tool_result("template_tool", {"query": "hello"}, {"ok": True}, business_id="biz-1")
+    result = await cache.get_tool_result(
+        "template_tool", {"query": "hello"}, business_id="biz-1"
+    )
+    written = await cache.set_tool_result(
+        "template_tool", {"query": "hello"}, {"ok": True}, business_id="biz-1"
+    )
 
-	assert result is None
-	assert written is False
-	assert not hasattr(cache, "_fallback_cache")
+    assert result is None
+    assert written is False
+    assert not hasattr(cache, "_fallback_cache")
 
 
 def test_tool_cache_semantic_tool_set_is_config_driven():
-	cache=MCPToolCache(
-		redis_client=object(),
-		similarity_evaluator=object(),
-		semantic_enabled=True,
-		semantic_tools=["custom_search"],
-	)
+    cache = MCPToolCache(
+        redis_client=object(),
+        similarity_evaluator=object(),
+        semantic_enabled=True,
+        semantic_tools=["custom_search"],
+    )
 
-	assert cache._is_semantic_tool("custom_search") is True
-	assert cache._is_semantic_tool("document_search") is False
+    assert cache._is_semantic_tool("custom_search") is True
+    assert cache._is_semantic_tool("document_search") is False
 
 
 @pytest.mark.asyncio
 async def test_response_cache_write_snapshots_mutable_payloads_before_background_task():
-	cache=_CaptureResponseCache()
-	cache.event=asyncio.Event()
-	request=_request()
-	scope=CacheScope.from_request(request)
-	tool_results=[{"content": "Evidence content with payment clause words", "tool_name": "document_search"}]
-	context_strategy=ContextStrategyTrace().to_response_dict()
-	result=InternalResponseBundle(
-		public=CEResponseData(
-			request_id=request.request_id,
-			trace_id="trace-1",
-			response="Payment clause evidence content answer",
-			response_mode="auto",
-			context_strategy=context_strategy,
-		),
-		tool_messages=tool_results,
-	)
+    cache = _CaptureResponseCache()
+    cache.event = asyncio.Event()
+    request = _request()
+    scope = CacheScope.from_request(request)
+    tool_results = [
+        {
+            "content": "Evidence content with payment clause words",
+            "tool_name": "document_search",
+        }
+    ]
+    context_strategy = ContextStrategyTrace().to_response_dict()
+    result = InternalResponseBundle(
+        public=CEResponseData(
+            request_id=request.request_id,
+            trace_id="trace-1",
+            response="Payment clause evidence content answer",
+            response_mode="auto",
+            context_strategy=context_strategy,
+        ),
+        tool_messages=tool_results,
+    )
 
-	schedule_response_cache_write(
-		cache=cache,
-		request=request,
-		scope=scope,
-		result=result,
-		service_time=0.1,
-		trace_id="trace-1",
-	)
-	tool_results[0]["content"]="mutated after scheduling"
-	result.public.response="mutated response"
-	context_strategy["actual"]["cache_hit"]=True
+    schedule_response_cache_write(
+        cache=cache,
+        request=request,
+        scope=scope,
+        result=result,
+        service_time=0.1,
+        trace_id="trace-1",
+    )
+    tool_results[0]["content"] = "mutated after scheduling"
+    result.public.response = "mutated response"
+    context_strategy["actual"]["cache_hit"] = True
 
-	await asyncio.wait_for(cache.event.wait(), timeout=1)
-	captured=cache.calls[0]
-	assert captured["response"] == "Payment clause evidence content answer"
-	assert captured["tool_results"][0]["content"] == "Evidence content with payment clause words"
-	assert captured["context_strategy"]["actual"].get("cache_hit") is False
+    await asyncio.wait_for(cache.event.wait(), timeout=1)
+    captured = cache.calls[0]
+    assert captured["response"] == "Payment clause evidence content answer"
+    assert (
+        captured["tool_results"][0]["content"]
+        == "Evidence content with payment clause words"
+    )
+    assert captured["context_strategy"]["actual"].get("cache_hit") is False
 
 
 @pytest.mark.asyncio
 async def test_cache_read_failure_fails_open_to_service_response():
-	service=_Service()
-	cache=_FailingReadResponseCache()
-	interceptor=CacheInterceptor(service=service, tiered_cache=cache, enabled=True)
-	request=_request()
+    service = _Service()
+    cache = _FailingReadResponseCache()
+    interceptor = CacheInterceptor(service=service, tiered_cache=cache, enabled=True)
+    request = _request()
 
-	result=await interceptor.process_request(request, trace_id="trace-cache-fail")
+    result = await interceptor.process_request(request, trace_id="trace-cache-fail")
 
-	assert len(service.calls) == 1
-	assert result.public.response == "Fresh answer after cache read failure"
-	assert result.public.cache.hit is False
-	assert result.public.context_strategy["actual"]["cache_hit"] is False
-	assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
-	assert "Cache read failed" in result.public.execution_warnings[0]["message"]
+    assert len(service.calls) == 1
+    assert result.public.response == "Fresh answer after cache read failure"
+    assert result.public.cache.hit is False
+    assert result.public.context_strategy["actual"]["cache_hit"] is False
+    assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
+    assert "Cache read failed" in result.public.execution_warnings[0]["message"]
 
 
 @pytest.mark.asyncio
 async def test_post_llm_hooks_run_without_session_id_without_persistence():
-	hook=_Hook()
-	persistence=_Persistence()
-	phase=DefaultPostLLMPhase(
-		persistence_coordinator=persistence,
-		post_turn_hooks=[hook],
-		post_turn_hook_timeout_seconds=1.0,
-	)
-	request=_request(session_id=None)
-	pre_llm=PreLLMResult(
-		final_messages=[],
-		mcp_context=SimpleNamespace(
-			response_mode="auto",
-			context_strategy=ContextStrategyTrace(),
-			_tool_stage_summary={},
-		),
-		langchain_memory=None,
-	)
+    hook = _Hook()
+    persistence = _Persistence()
+    phase = DefaultPostLLMExecutor(
+        persistence_coordinator=persistence,
+        post_turn_hooks=[hook],
+        post_turn_hook_timeout_seconds=1.0,
+    )
+    request = _request(session_id=None)
+    pre_llm = PreLLMResult(
+        final_messages=[],
+        mcp_context=SimpleNamespace(
+            response_mode="auto",
+            context_strategy=ContextStrategyTrace(),
+            _tool_stage_summary={},
+        ),
+        langchain_memory=None,
+    )
 
-	await phase.execute(request, LLMResult(response_text="Answer"), pre_llm, _Tracker())
-	tasks=list(phase._inflight_tasks)
-	await asyncio_gather(tasks)
+    await phase.execute(request, LLMResult(response_text="Answer"), pre_llm, _Tracker())
+    tasks = list(phase._inflight_tasks)
+    await asyncio_gather(tasks)
 
-	assert persistence.calls == 0
-	assert hook.events
-	assert hook.events[0][0] == "turn_completed"
-	assert hook.events[0][1]["session_id"] is None
+    assert persistence.calls == 0
+    assert hook.events
+    assert hook.events[0][0] == "turn_completed"
+    assert hook.events[0][1]["session_id"] is None
 
 
 @pytest.mark.asyncio
 async def test_cache_hit_hook_uses_lightweight_event():
-	hook=_Hook()
-	interceptor=CacheInterceptor(service=object(), enabled=False, post_turn_hooks=[hook])
-	request=_request()
-	response=CEResponseData(
-		request_id=request.request_id,
-		trace_id="trace-1",
-		response="Cached answer",
-		response_mode="auto",
-		context_strategy=ContextStrategyTrace().to_response_dict(),
-	)
-	payload=build_exact_cache_hit_hook_payload(
-		request=request,
-		trace_id="trace-1",
-		tier="exact",
-		cached={"tool_results": [{"content": "evidence"}]},
-		response=response,
-	)
+    hook = _Hook()
+    interceptor = CacheInterceptor(
+        service=object(), enabled=False, post_turn_hooks=[hook]
+    )
+    request = _request()
+    response = CEResponseData(
+        request_id=request.request_id,
+        trace_id="trace-1",
+        response="Cached answer",
+        response_mode="auto",
+        context_strategy=ContextStrategyTrace().to_response_dict(),
+    )
+    payload = build_exact_cache_hit_hook_payload(
+        request=request,
+        trace_id="trace-1",
+        tier="exact",
+        cached={"tool_results": [{"content": "evidence"}]},
+        response=response,
+    )
 
-	await run_exact_cache_hit_hooks(
-		hooks=interceptor.post_turn_hooks,
-		hook_timeout_seconds=interceptor.post_turn_hook_timeout_seconds,
-		payload=payload,
-	)
+    await run_exact_cache_hit_hooks(
+        hooks=interceptor.post_turn_hooks,
+        hook_timeout_seconds=interceptor.post_turn_hook_timeout_seconds,
+        payload=payload,
+    )
 
-	assert hook.events
-	assert hook.events[0][0] == "cache_hit_served"
-	assert hook.events[0][1]["cache_tier"] == "exact"
+    assert hook.events
+    assert hook.events[0][0] == "cache_hit_served"
+    assert hook.events[0][1]["cache_tier"] == "exact"
 
 
 def test_post_llm_hook_payload_includes_tool_results_and_full_guard_result():
-	phase=DefaultPostLLMPhase(persistence_coordinator=_Persistence())
-	request=_request()
-	strategy=ContextStrategyTrace(is_document_scoped=True)
-	guard_result=GroundingGuardResult(
-		grounding_mode=GroundingMode.DOCUMENT_GROUNDED,
-		grounding_passed=True,
-		grounding_action=GroundingAction.PASS,
-		grounding_reason="document_grounded_evidence_present",
-		observed_checks={"zero_evidence": {"usable_evidence_count": 1}},
-	)
-	pre_llm=PreLLMResult(
-		final_messages=[],
-		mcp_context=SimpleNamespace(
-			response_mode="auto",
-			context_strategy=strategy,
-			_tool_stage_summary={"selected_tools": ["document_search"]},
-			tool_results=[{
-				"tool_name": "document_search",
-				"content": "Evidence content",
-				"tool_call_id": "call-1",
-			}],
-			grounding_guard_result=guard_result.model_dump(mode="json"),
-		),
-		langchain_memory=None,
-	)
+    phase = DefaultPostLLMExecutor(persistence_coordinator=_Persistence())
+    request = _request()
+    strategy = ContextStrategyTrace(is_document_scoped=True)
+    guard_result = GroundingGuardResult(
+        grounding_mode=GroundingMode.DOCUMENT_GROUNDED,
+        grounding_passed=True,
+        grounding_action=GroundingAction.PASS,
+        grounding_reason="document_grounded_evidence_present",
+        observed_checks={"zero_evidence": {"usable_evidence_count": 1}},
+    )
+    pre_llm = PreLLMResult(
+        final_messages=[],
+        mcp_context=SimpleNamespace(
+            response_mode="auto",
+            context_strategy=strategy,
+            _tool_stage_summary={"selected_tools": ["document_search"]},
+            tool_results=[
+                {
+                    "tool_name": "document_search",
+                    "content": "Evidence content",
+                    "tool_call_id": "call-1",
+                }
+            ],
+            grounding_guard_result=guard_result.model_dump(mode="json"),
+        ),
+        langchain_memory=None,
+    )
 
-	payload=phase._build_post_turn_hook_payload(
-		request=request,
-		llm_result=LLMResult(response_text="Answer"),
-		pre_llm_result=pre_llm,
-		tracker=_Tracker(),
-	)
+    payload = phase._build_post_turn_hook_payload(
+        request=request,
+        llm_result=LLMResult(response_text="Answer"),
+        pre_llm_result=pre_llm,
+        tracker=_Tracker(),
+    )
 
-	assert payload["tool_result_count"] == 1
-	assert payload["tool_results"][0]["tool_name"] == "document_search"
-	assert payload["grounding_guard_result"]["observed_checks"]["zero_evidence"]["usable_evidence_count"] == 1
+    assert payload["tool_result_count"] == 1
+    assert payload["tool_results"][0]["tool_name"] == "document_search"
+    assert (
+        payload["grounding_guard_result"]["observed_checks"]["zero_evidence"][
+            "usable_evidence_count"
+        ]
+        == 1
+    )
 
 
 async def asyncio_gather(tasks):
-	if tasks:
-		import asyncio
-		await asyncio.gather(*tasks)
+    if tasks:
+        import asyncio
+
+        await asyncio.gather(*tasks)

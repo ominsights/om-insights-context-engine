@@ -6,7 +6,7 @@ Layer 0: Provider Prefix Cache (automatic — OpenAI/Anthropic handle it)
   → Handled by message ordering in MessageBuilder, not here.
 
 Layer 1: Retrieval Cache (tool result caching in MCPToolCache)
-  → Handled inside ToolInvoker during Phase 1c, not here.
+  → Handled inside the MCP tool stage, not here.
 
 Layer 2: Response Cache (this interceptor)
   → Catches page refreshes, double-submits, browser back/forward.
@@ -26,234 +26,259 @@ import time
 from typing import Any, Dict, List, Optional
 
 from context_engine.cache.core.cache_scope import CacheScope
-from context_engine.cache.response.hit_response_builder import build_exact_cache_hit_bundle
+from context_engine.cache.response.hit_response_builder import (
+    build_exact_cache_hit_bundle,
+)
 from context_engine.cache.response.strategy_metadata import merge_cache_strategy
-from context_engine.cache.response.write_back import cache_write_allowed, schedule_response_cache_write
+from context_engine.cache.response.write_back import (
+    cache_write_allowed,
+    schedule_response_cache_write,
+)
 from context_engine.cache.exact_cache_hit_hooks import (
-	build_exact_cache_hit_hook_payload,
-	run_exact_cache_hit_hooks,
+    build_exact_cache_hit_hook_payload,
+    run_exact_cache_hit_hooks,
 )
 from context_engine.cache.request_enrichment import inject_recent_messages
 from context_engine.cache.write_eligibility import is_response_cacheable
 from context_engine.cache.protocols import ResponseCacheProtocol
 from context_engine.models.mcp_response import (
-	CacheMetadata,
-	CEResponseData,
-	InternalResponseBundle,
+    CacheMetadata,
+    CEResponseData,
+    InternalResponseBundle,
 )
 from context_engine.models.request import Request
-from context_engine.pipeline.phases.post_llm.protocols import PostTurnHookProtocol
+from context_engine.pipeline.executors.post_llm.protocols import PostTurnHookProtocol
 from context_engine.pipeline.protocols import ContextEngineRequestProcessorProtocol
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("cache-interceptor")
 
+
 class CacheInterceptor:
-	"""
-	Wraps the Context Engine pipeline with the Layer 2 response cache.
+    """
+    Wraps the Context Engine pipeline with the Layer 2 response cache.
 
-	On any cache error, falls through to the real service — never returns
-	degraded answers.
+    On any cache error, falls through to the real service — never returns
+    degraded answers.
 
-	When ``enabled=False``, acts as a zero-overhead passthrough.
-	"""
+    When ``enabled=False``, acts as a zero-overhead passthrough.
+    """
 
-	def __init__(
-		self,
-		service: ContextEngineRequestProcessorProtocol,
-		tiered_cache: Optional[ResponseCacheProtocol] = None,
-		enabled: bool = True,
-		session_memory_store: Optional[Any] = None,
-		post_turn_hooks: Optional[List[PostTurnHookProtocol]] = None,
-		post_turn_hook_timeout_seconds: float = 5.0,
-	):
-		self.service = service
-		self.cache = tiered_cache
-		self.enabled = enabled and tiered_cache is not None
-		self._session_store = session_memory_store
-		self.post_turn_hooks=list(post_turn_hooks or [])
-		self.post_turn_hook_timeout_seconds=max(0.1, float(post_turn_hook_timeout_seconds or 5.0))
+    def __init__(
+        self,
+        service: ContextEngineRequestProcessorProtocol,
+        tiered_cache: Optional[ResponseCacheProtocol] = None,
+        enabled: bool = True,
+        session_memory_store: Optional[Any] = None,
+        post_turn_hooks: Optional[List[PostTurnHookProtocol]] = None,
+        post_turn_hook_timeout_seconds: float = 5.0,
+    ):
+        self.service = service
+        self.cache = tiered_cache
+        self.enabled = enabled and tiered_cache is not None
+        self._session_store = session_memory_store
+        self.post_turn_hooks = list(post_turn_hooks or [])
+        self.post_turn_hook_timeout_seconds = max(
+            0.1, float(post_turn_hook_timeout_seconds or 5.0)
+        )
 
-		if not self.enabled:
-			logger.info("Cache DISABLED — passthrough mode (zero overhead)")
-		else:
-			logger.info("Cache enabled (Layer 2: exact + session semantic)")
+        if not self.enabled:
+            logger.info("Cache DISABLED — passthrough mode (zero overhead)")
+        else:
+            logger.info("Cache enabled (Layer 2: exact + session semantic)")
 
-	async def process_request(self, request: Request, trace_id: str = None) -> InternalResponseBundle:
-		"""Process request with response-cache interception."""
-		trace_id = trace_id or "unknown"
-		interceptor_warnings = []
+    async def process_request(
+        self, request: Request, trace_id: str = None
+    ) -> InternalResponseBundle:
+        """Process request with response-cache interception."""
+        trace_id = trace_id or "unknown"
+        interceptor_warnings = []
 
-		# ── PASSTHROUGH MODE (cache disabled) ────────────────────
-		if not self.enabled:
-			service_start = time.time()
-			result = await self.service.process_request(request, trace_id)
-			service_time = time.time() - service_start
-			result.public.cache = CacheMetadata(
-				hit=False,
-				tier=None,
-				check_time_ms=0.0,
-				service_time_ms=service_time * 1000,
-			)
-			merge_cache_strategy(result.public, cache_hit=False, cache_tier=None)
-			result.public.execution_warnings = list(result.public.execution_warnings or [])
-			return result
+        # ── PASSTHROUGH MODE (cache disabled) ────────────────────
+        if not self.enabled:
+            service_start = time.time()
+            result = await self.service.process_request(request, trace_id)
+            service_time = time.time() - service_start
+            result.public.cache = CacheMetadata(
+                hit=False,
+                tier=None,
+                check_time_ms=0.0,
+                service_time_ms=service_time * 1000,
+            )
+            merge_cache_strategy(result.public, cache_hit=False, cache_tier=None)
+            result.public.execution_warnings = list(
+                result.public.execution_warnings or []
+            )
+            return result
 
-		# ── CACHE-ENABLED MODE ───────────────────────────────────
-		scope = CacheScope.from_request(request)
-		cache_check_time = 0.0
+        # ── CACHE-ENABLED MODE ───────────────────────────────────
+        scope = CacheScope.from_request(request)
+        cache_check_time = 0.0
 
-		# Allow per-request cache bypass via execution policy or legacy metadata flag
-		policy_raw = (request.metadata or {}).get("execution_policy")
-		if isinstance(policy_raw, dict) and policy_raw.get("skip_cache"):
-			skip_cache = True
-		else:
-			skip_cache = (request.metadata or {}).get("skip_cache", False)
-		if skip_cache:
-			logger.info(f"[{trace_id}] Cache bypassed via skip_cache flag")
-			interceptor_warnings.append({
-				"code": "CACHE_BYPASSED",
-				"message": "Cache bypassed via execution policy",
-				"stage": "cache_intercept",
-				"severity": "info",
-			})
+        # Allow per-request cache bypass via execution policy or legacy metadata flag
+        policy_raw = (request.metadata or {}).get("execution_policy")
+        if isinstance(policy_raw, dict) and policy_raw.get("skip_cache"):
+            skip_cache = True
+        else:
+            skip_cache = (request.metadata or {}).get("skip_cache", False)
+        if skip_cache:
+            logger.info(f"[{trace_id}] Cache bypassed via skip_cache flag")
+            interceptor_warnings.append(
+                {
+                    "code": "CACHE_BYPASSED",
+                    "message": "Cache bypassed via execution policy",
+                    "stage": "cache_intercept",
+                    "severity": "info",
+                }
+            )
 
-		# ── RESPONSE CACHE LOOKUP (Layer 2) ──────────────────────
-		if not skip_cache:
-			try:
-				# Inject recent user messages for context-aware session cache matching.
-				# This is a lightweight Redis read (~1ms) that enables the session cache
-				# to distinguish one contextual follow-up from another.
-				await inject_recent_messages(request=request, session_store=self._session_store)
+        # ── RESPONSE CACHE LOOKUP (Layer 2) ──────────────────────
+        if not skip_cache:
+            try:
+                # Inject recent user messages for context-aware session cache matching.
+                # This is a lightweight Redis read (~1ms) that enables the session cache
+                # to distinguish one contextual follow-up from another.
+                await inject_recent_messages(
+                    request=request, session_store=self._session_store
+                )
 
-				cache_start = time.time()
-				cached = await self.cache.get(request, scope)
-				cache_check_time = time.time() - cache_start
+                cache_start = time.time()
+                cached = await self.cache.get(request, scope)
+                cache_check_time = time.time() - cache_start
 
-				if cached:
-					tier = cached.get("cache_tier", "unknown")
-					logger.info(
-						f"[{trace_id}] Cache hit ({tier}) for business {request.business_id} "
-						f"session {request.session_id} "
-						f"(check_time: {cache_check_time * 1000:.2f}ms)"
-					)
-					
-					if tier == "exact":
-						bundle=build_exact_cache_hit_bundle(
-							request=request,
-							trace_id=trace_id,
-							cached=cached,
-							cache_check_time_ms=cache_check_time * 1000,
-						)
-						self._schedule_exact_cache_hit_hooks(
-							request=request,
-							trace_id=trace_id,
-							tier=tier,
-							cached=cached,
-							response=bundle.public,
-						)
-						return bundle
-					elif tier == "semantic":
-						# Pass through to service with payload attached so it bypasses Phase 1
-						if getattr(request, "metadata", None) is None:
-							request.metadata = {}
-						request.metadata["session_cache_payload"] = cached
-						# Do not return here. Let the pipeline run Phase 2 and 3.
+                if cached:
+                    tier = cached.get("cache_tier", "unknown")
+                    logger.info(
+                        f"[{trace_id}] Cache hit ({tier}) for business {request.business_id} "
+                        f"session {request.session_id} "
+                        f"(check_time: {cache_check_time * 1000:.2f}ms)"
+                    )
 
-				logger.debug(
-					f"[{trace_id}] Response cache miss for business {request.business_id} "
-					f"(check_time: {cache_check_time * 1000:.2f}ms)"
-				)
+                    if tier == "exact":
+                        bundle = build_exact_cache_hit_bundle(
+                            request=request,
+                            trace_id=trace_id,
+                            cached=cached,
+                            cache_check_time_ms=cache_check_time * 1000,
+                        )
+                        self._schedule_exact_cache_hit_hooks(
+                            request=request,
+                            trace_id=trace_id,
+                            tier=tier,
+                            cached=cached,
+                            response=bundle.public,
+                        )
+                        return bundle
+                    elif tier == "semantic":
+                        # Pass through with payload attached so the conversational recipe uses the semantic-cache continuation step.
+                        if getattr(request, "metadata", None) is None:
+                            request.metadata = {}
+                        request.metadata["session_cache_payload"] = cached
+                        # Do not return here; the recipe still synthesizes and dispatches Post-LLM work.
 
-			except Exception as e:
-				logger.warning(f"[{trace_id}] Cache read failed, skipping: {e}")
-				interceptor_warnings.append({
-					"code": "CACHE_BYPASSED",
-					"message": f"Cache read failed: {e}",
-					"stage": "cache_intercept",
-					"severity": "warning",
-				})
+                logger.debug(
+                    f"[{trace_id}] Response cache miss for business {request.business_id} "
+                    f"(check_time: {cache_check_time * 1000:.2f}ms)"
+                )
 
-		# ── SERVICE CALL (full pipeline) ─────────────────────────
-		service_start = time.time()
-		result = await self.service.process_request(request, trace_id)
-		service_time = time.time() - service_start
-		
-		# Did it use semantic cache?
-		cache_tier = None
-		cache_hit = False
-		if request.metadata and request.metadata.get("session_cache_payload"):
-			cache_tier = "semantic"
-			cache_hit = True
+            except Exception as e:
+                logger.warning(f"[{trace_id}] Cache read failed, skipping: {e}")
+                interceptor_warnings.append(
+                    {
+                        "code": "CACHE_BYPASSED",
+                        "message": f"Cache read failed: {e}",
+                        "stage": "cache_intercept",
+                        "severity": "warning",
+                    }
+                )
 
-		# ── RESPONSE CACHE WRITE (fire-and-forget) ───────────────
-		if is_response_cacheable(result) and not cache_hit:
-			if not cache_write_allowed(request):
-				logger.info(f"[{trace_id}] Cache write skipped via execution policy")
-			else:
-				schedule_response_cache_write(
-					cache=self.cache,
-					request=request,
-					scope=scope,
-					result=result,
-					service_time=service_time,
-					trace_id=trace_id,
-				)
+        # ── SERVICE CALL (full pipeline) ─────────────────────────
+        service_start = time.time()
+        result = await self.service.process_request(request, trace_id)
+        service_time = time.time() - service_start
 
-		# Add cache metadata to result
-		result.public.cache = CacheMetadata(
-			hit=cache_hit,
-			tier=cache_tier,
-			check_time_ms=cache_check_time * 1000,
-			service_time_ms=service_time * 1000,
-		)
-		merge_cache_strategy(result.public, cache_hit=cache_hit, cache_tier=cache_tier)
+        # Did it use semantic cache?
+        cache_tier = None
+        cache_hit = False
+        if request.metadata and request.metadata.get("session_cache_payload"):
+            cache_tier = "semantic"
+            cache_hit = True
 
-		# Merge interceptor warnings into service warnings
-		if interceptor_warnings:
-			existing = list(result.public.execution_warnings or [])
-			result.public.execution_warnings = interceptor_warnings + existing
+        # ── RESPONSE CACHE WRITE (fire-and-forget) ───────────────
+        if is_response_cacheable(result) and not cache_hit:
+            if not cache_write_allowed(request):
+                logger.info(f"[{trace_id}] Cache write skipped via execution policy")
+            else:
+                schedule_response_cache_write(
+                    cache=self.cache,
+                    request=request,
+                    scope=scope,
+                    result=result,
+                    service_time=service_time,
+                    trace_id=trace_id,
+                )
 
-		return result
+        # Add cache metadata to result
+        result.public.cache = CacheMetadata(
+            hit=cache_hit,
+            tier=cache_tier,
+            check_time_ms=cache_check_time * 1000,
+            service_time_ms=service_time * 1000,
+        )
+        merge_cache_strategy(result.public, cache_hit=cache_hit, cache_tier=cache_tier)
 
-	def _schedule_exact_cache_hit_hooks(self, *, request: Request, trace_id: str, tier: str,
-										cached: Dict[str, Any], response: CEResponseData) -> None:
-		"""Dispatch lightweight hook events for cache hits that bypass the service."""
-		if not self.post_turn_hooks:
-			return
-		payload=build_exact_cache_hit_hook_payload(
-			request=request,
-			trace_id=trace_id,
-			tier=tier,
-			cached=cached,
-			response=response,
-		)
-		asyncio.create_task(
-			run_exact_cache_hit_hooks(
-				hooks=self.post_turn_hooks,
-				hook_timeout_seconds=self.post_turn_hook_timeout_seconds,
-				payload=payload,
-			),
-			name=f"cache-hit-hooks:{request.request_id}",
-		)
+        # Merge interceptor warnings into service warnings
+        if interceptor_warnings:
+            existing = list(result.public.execution_warnings or [])
+            result.public.execution_warnings = interceptor_warnings + existing
 
-	async def invalidate_session(self, session_id: str) -> bool:
-		"""Invalidate cache entries for a session."""
-		if not self.enabled or not self.cache:
-			return False
-		result = await self.cache.invalidate_session(session_id)
-		return bool(result)
+        return result
 
-	async def invalidate_business(self, business_id: str) -> bool:
-		"""Invalidate all cache entries for a business across both tiers."""
-		if not self.enabled or not self.cache:
-			return False
-		logger.info(f"Invalidating cache for business {business_id}")
-		result = await self.cache.invalidate_business(business_id)
-		return bool(result)
+    def _schedule_exact_cache_hit_hooks(
+        self,
+        *,
+        request: Request,
+        trace_id: str,
+        tier: str,
+        cached: Dict[str, Any],
+        response: CEResponseData,
+    ) -> None:
+        """Dispatch lightweight hook events for cache hits that bypass the service."""
+        if not self.post_turn_hooks:
+            return
+        payload = build_exact_cache_hit_hook_payload(
+            request=request,
+            trace_id=trace_id,
+            tier=tier,
+            cached=cached,
+            response=response,
+        )
+        asyncio.create_task(
+            run_exact_cache_hit_hooks(
+                hooks=self.post_turn_hooks,
+                hook_timeout_seconds=self.post_turn_hook_timeout_seconds,
+                payload=payload,
+            ),
+            name=f"cache-hit-hooks:{request.request_id}",
+        )
 
-	async def get_cache_stats(self) -> Dict:
-		"""Get cache statistics."""
-		if not self.enabled or not self.cache:
-			return {"enabled": False}
-		return await self.cache.get_stats()
+    async def invalidate_session(self, session_id: str) -> bool:
+        """Invalidate cache entries for a session."""
+        if not self.enabled or not self.cache:
+            return False
+        result = await self.cache.invalidate_session(session_id)
+        return bool(result)
+
+    async def invalidate_business(self, business_id: str) -> bool:
+        """Invalidate all cache entries for a business across both tiers."""
+        if not self.enabled or not self.cache:
+            return False
+        logger.info(f"Invalidating cache for business {business_id}")
+        result = await self.cache.invalidate_business(business_id)
+        return bool(result)
+
+    async def get_cache_stats(self) -> Dict:
+        """Get cache statistics."""
+        if not self.enabled or not self.cache:
+            return {"enabled": False}
+        return await self.cache.get_stats()

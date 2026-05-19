@@ -15,8 +15,13 @@ from langchain_core.messages import ToolMessage
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
-from context_engine.pipeline.recipes.structured_extraction import StructuredExtractionRecipe
-from context_engine.pipeline.steps.structured_response import StructuredToolResultExtractor
+from context_engine.pipeline.protocols import StepContract
+from context_engine.pipeline.recipes.structured_extraction import (
+    StructuredExtractionRecipe,
+)
+from context_engine.pipeline.steps.structured_response import (
+    StructuredToolResultExtractor,
+)
 
 
 class _Tracker:
@@ -34,6 +39,13 @@ class _PreLLMRunner:
 
     def __init__(self, pre_llm_result):
         self.pre_llm_result = pre_llm_result
+        self.contract = StepContract(
+            name=self.name,
+            requires=frozenset({"request", "tracker"}),
+            provides=frozenset(
+                {"pre_llm_result", "mcp_context", "final_messages", "debug_logs"}
+            ),
+        )
 
     async def run(self, context):
         context.pre_llm_result = self.pre_llm_result
@@ -44,77 +56,87 @@ class _PreLLMRunner:
 
 
 def test_structured_response_uses_tool_structured_data_without_rewrite():
-	payload = {
-		"success": True,
-		"data": {
-			"structured_data": {
-				"status": "completed",
-				"degradation_level": "none",
-				"candidates": [{"description": "File reply", "source_document_ids": ["doc-1"]}],
-			},
-			"model": "test-model",
-			"tokens_used": 123,
-		},
-		"tokens_used": 123,
-	}
-	message = ToolMessage(
-		content=json.dumps(payload),
-		tool_call_id="call-1",
-		name="legal_order_obligation_extraction",
-	)
+    payload = {
+        "success": True,
+        "data": {
+            "structured_data": {
+                "status": "completed",
+                "degradation_level": "none",
+                "candidates": [
+                    {"description": "File reply", "source_document_ids": ["doc-1"]}
+                ],
+            },
+            "model": "test-model",
+            "tokens_used": 123,
+        },
+        "tokens_used": 123,
+    }
+    message = ToolMessage(
+        content=json.dumps(payload),
+        tool_call_id="call-1",
+        name="legal_order_obligation_extraction",
+    )
 
-	structured, model_name, tokens = StructuredToolResultExtractor.from_tool_message(message)
+    structured, model_name, tokens = StructuredToolResultExtractor.from_tool_message(
+        message
+    )
 
-	assert structured["candidates"][0]["description"] == "File reply"
-	assert model_name == "test-model"
-	assert tokens == 123
+    assert structured["candidates"][0]["description"] == "File reply"
+    assert model_name == "test-model"
+    assert tokens == 123
 
 
 def test_structured_response_fails_closed_on_invalid_tool_json():
-	message = ToolMessage(
-		content="Here is the JSON: {\"candidates\": []}",
-		tool_call_id="call-1",
-		name="legal_order_obligation_extraction",
-	)
+    message = ToolMessage(
+        content='Here is the JSON: {"candidates": []}',
+        tool_call_id="call-1",
+        name="legal_order_obligation_extraction",
+    )
 
-	structured, _model_name, _tokens = StructuredToolResultExtractor.from_tool_message(message)
+    structured, _model_name, _tokens = StructuredToolResultExtractor.from_tool_message(
+        message
+    )
 
-	assert structured["status"] == "failed"
-	assert structured["degradation_level"] == "full"
-	assert structured["candidates"] == []
+    assert structured["status"] == "failed"
+    assert structured["degradation_level"] == "full"
+    assert structured["candidates"] == []
 
 
 def test_structured_response_unwraps_tool_result_envelope():
-	payload = {
-		"tool_name": "legal_order_obligation_extraction",
-		"status": "success",
-		"summary": "Extracted candidates",
-		"data": {
-			"success": True,
-			"data": {
-				"structured_data": {
-					"status": "completed",
-					"degradation_level": "none",
-					"candidates": [{"description": "Pay costs", "source_document_ids": ["doc-1"]}],
-				},
-				"model": "gpt-4.1",
-				"tokens_used": 321,
-			},
-			"tokens_used": 321,
-		},
-	}
-	message = ToolMessage(
-		content=json.dumps(payload),
-		tool_call_id="call-1",
-		name="legal_order_obligation_extraction",
-	)
+    payload = {
+        "tool_name": "legal_order_obligation_extraction",
+        "status": "success",
+        "summary": "Extracted candidates",
+        "data": {
+            "success": True,
+            "data": {
+                "structured_data": {
+                    "status": "completed",
+                    "degradation_level": "none",
+                    "candidates": [
+                        {"description": "Pay costs", "source_document_ids": ["doc-1"]}
+                    ],
+                },
+                "model": "gpt-4.1",
+                "tokens_used": 321,
+            },
+            "tokens_used": 321,
+        },
+    }
+    message = ToolMessage(
+        content=json.dumps(payload),
+        tool_call_id="call-1",
+        name="legal_order_obligation_extraction",
+    )
 
-	structured, model_name, tokens = StructuredToolResultExtractor.from_tool_message(message)
+    structured, model_name, tokens = StructuredToolResultExtractor.from_tool_message(
+        message
+    )
 
-	assert structured["status"] == "completed"
-	assert structured["candidates"][0]["description"] == "Pay costs"
-	assert model_name == "gpt-4.1"
-	assert tokens == 321
+    assert structured["status"] == "completed"
+    assert structured["candidates"][0]["description"] == "Pay costs"
+    assert model_name == "gpt-4.1"
+    assert tokens == 321
 
 
 @pytest.mark.asyncio
@@ -125,7 +147,9 @@ async def test_structured_extraction_recipe_returns_raw_json_response_from_tool_
             "structured_data": {
                 "status": "completed",
                 "degradation_level": "none",
-                "candidates": [{"description": "Pay costs", "source_document_ids": ["doc-1"]}],
+                "candidates": [
+                    {"description": "Pay costs", "source_document_ids": ["doc-1"]}
+                ],
             },
             "model": "gpt-4.1",
             "tokens_used": 321,
@@ -161,4 +185,7 @@ async def test_structured_extraction_recipe_returns_raw_json_response_from_tool_
     assert bundle.public.structured_data["candidates"][0]["description"] == "Pay costs"
     assert bundle.public.token_usage.total == 321
     assert bundle.public.context_strategy["actual"]["llm_model_label"] == "gpt-4.1"
-    assert tracker.completed["metadata"] == {"response_mode": "raw_json", "structured_extraction": True}
+    assert tracker.completed["metadata"] == {
+        "response_mode": "raw_json",
+        "structured_extraction": True,
+    }

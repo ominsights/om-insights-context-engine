@@ -3,7 +3,7 @@
 
 This file is the readable pipeline map. Responsibility-specific provider
 details live in `context_engine.di.containers.*`; the parent container wires
-those domains into phases, the service, and the cache interceptor.
+those domains into executors, recipes, route processors, and cache interception.
 """
 
 from dependency_injector import containers, providers
@@ -18,13 +18,24 @@ from context_engine.di.containers import (
     ModelRoutingContainer,
     PostTurnContainer,
 )
-from context_engine.di.core_infra_container import CoreInfraContainer, validate_core_configuration
+from context_engine.di.core_infra_container import (
+    CoreInfraContainer,
+    validate_core_configuration,
+)
 from context_engine.di.mcp_server_adapter_container import MCPServerAdapterContainer
 from context_engine.exceptions.configuration import ConfigurationError
-from context_engine.pipeline.phases.kb_refinement.default_kb_refinement_phase import KBRefinementPhase
-from context_engine.pipeline.phases.kb_refinement.style_extractor import StyleExtractor
-from context_engine.pipeline.phases.llm.default_llm_phase import DefaultLLMPhase
-from context_engine.pipeline.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
+from context_engine.pipeline.executors.kb_refinement.default_kb_refinement_executor import (
+    DefaultKBRefinementExecutor,
+)
+from context_engine.pipeline.executors.kb_refinement.style_extractor import (
+    StyleExtractor,
+)
+from context_engine.pipeline.executors.llm.default_llm_executor import (
+    DefaultLLMExecutor,
+)
+from context_engine.pipeline.executors.post_llm.default_post_llm_executor import (
+    DefaultPostLLMExecutor,
+)
 from context_engine.pipeline.processor import RecipeRequestProcessor
 from context_engine.pipeline.recipes.conversational_query import (
     ConversationalQueryRecipe,
@@ -34,13 +45,17 @@ from context_engine.pipeline.recipes.structured_extraction import (
     StructuredExtractionRecipe,
     build_structured_extraction_pre_llm_runner,
 )
-from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
+from context_engine.pipeline.executors.grounding import (
+    GroundingGuardExecutor,
+)
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("context-engine")
 
 
-def validate_container_configuration(container: containers.DeclarativeContainer) -> None:
+def validate_container_configuration(
+    container: containers.DeclarativeContainer,
+) -> None:
     """Validate full Context Engine configuration (core + MCP)."""
     validate_core_configuration(container)
 
@@ -50,11 +65,15 @@ def validate_container_configuration(container: containers.DeclarativeContainer)
         container.post_llm_settings()
         mcp_servers = container.config.mcp.servers()
         if not mcp_servers:
-            raise ConfigurationError("MCP servers configuration is required", details={"key": "mcp.servers"})
+            raise ConfigurationError(
+                "MCP servers configuration is required", details={"key": "mcp.servers"}
+            )
     except ConfigurationError:
         raise
     except Exception as e:
-        raise ConfigurationError(f"Failed to validate MCP configuration: {str(e)}", details={"error": str(e)})
+        raise ConfigurationError(
+            f"Failed to validate MCP configuration: {str(e)}", details={"error": str(e)}
+        )
 
     logger.info("Context Engine configuration validated successfully")
 
@@ -64,7 +83,7 @@ class ContextEngineContainer(CoreInfraContainer):
 
     Read top-to-bottom as the Context Engine story:
     cache policy -> MCP tools -> context loading -> prompt fusion ->
-    model routing -> answer quality -> post-turn persistence -> phases ->
+    model routing -> answer quality -> post-turn persistence -> executors ->
     named recipes -> route processors -> cache interceptor.
 
     Public provider names from the prior flat container are preserved as aliases
@@ -144,8 +163,8 @@ class ContextEngineContainer(CoreInfraContainer):
     grounding_mode_deriver = answer_quality.grounding_mode_deriver
     grounding_evidence_extractor = answer_quality.grounding_evidence_extractor
     grounding_guard = answer_quality.grounding_guard
-    answer_grounding_step = providers.Singleton(
-        AnswerGroundingStep,
+    grounding_guard_executor = providers.Singleton(
+        GroundingGuardExecutor,
         grounding_guard=grounding_guard,
         grounding_mode_deriver=grounding_mode_deriver,
         grounding_evidence_extractor=grounding_evidence_extractor,
@@ -177,27 +196,22 @@ class ContextEngineContainer(CoreInfraContainer):
     )
     structured_extraction_pre_llm_runner = providers.Singleton(
         build_structured_extraction_pre_llm_runner,
-        context_loader=context_loader,
-        parallel_loader=parallel_context_loader,
         mcp_assembler=mcp_context_assembler,
         tool_executor=mcp.tool_stage_adapter,
-        prompt_builder=prompt_builder,
-        context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
-        active_focus_resolver=active_focus_resolver,
     )
 
-    # Phase 2: LLM synthesis with request-aware model routing.
-    llm_phase = providers.Singleton(
-        DefaultLLMPhase,
+    # LLM synthesis executor with request-aware model routing.
+    llm_executor = providers.Singleton(
+        DefaultLLMExecutor,
         llm_model=CoreInfraContainer.llm,
         timeout_seconds=CoreInfraContainer.llm_settings.provided.timeout_seconds,
         model_selector=model_selector,
     )
 
-    # Phase 2.5: Optional KB template/exemplar refinement, fail-open to pass 1.
-    kb_refinement_phase = providers.Singleton(
-        KBRefinementPhase,
+    # Optional KB template/exemplar refinement executor, fail-open to pass 1.
+    kb_refinement_executor = providers.Singleton(
+        DefaultKBRefinementExecutor,
         llm_model=CoreInfraContainer.refinement_llm,
         timeout_seconds=CoreInfraContainer.config.kb_refinement.timeout_seconds,
         min_response_chars=CoreInfraContainer.config.kb_refinement.min_response_chars,
@@ -209,11 +223,13 @@ class ContextEngineContainer(CoreInfraContainer):
     )
 
     # Internal style extraction endpoint support.
-    style_extractor = providers.Singleton(StyleExtractor, llm_model=CoreInfraContainer.llm)
+    style_extractor = providers.Singleton(
+        StyleExtractor, llm_model=CoreInfraContainer.llm
+    )
 
-    # Phase 3: Non-blocking post-turn persistence, KB usage tracking, and hooks.
-    post_llm_phase = providers.Singleton(
-        DefaultPostLLMPhase,
+    # Non-blocking post-turn persistence executor, KB usage tracking, and hooks.
+    post_llm_executor = providers.Singleton(
+        DefaultPostLLMExecutor,
         persistence_coordinator=persistence_coordinator,
         timeout_seconds=CoreInfraContainer.post_llm_settings.provided.timeout_seconds,
         kb_usage_tracker=knowledge_base_client,
@@ -228,10 +244,10 @@ class ContextEngineContainer(CoreInfraContainer):
     conversational_query_recipe = providers.Singleton(
         ConversationalQueryRecipe,
         pre_llm_runner=conversational_query_pre_llm_runner,
-        llm_phase=llm_phase,
-        post_llm_phase=post_llm_phase,
-        kb_refinement_phase=kb_refinement_phase,
-        grounding_step=answer_grounding_step,
+        llm_executor=llm_executor,
+        post_llm_executor=post_llm_executor,
+        kb_refinement_executor=kb_refinement_executor,
+        grounding_guard_executor=grounding_guard_executor,
         session_memory_store=CoreInfraContainer.session_memory_store,
         summarization_language_model=CoreInfraContainer.summarization_llm,
     )

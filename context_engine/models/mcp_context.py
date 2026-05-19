@@ -76,7 +76,7 @@ class MCPContext(BaseModel):
 														   description="Response-safe strategy trace for context planning and execution")
 	grounding_guard_result: Optional[Dict[str, Any]]=Field(
 		default=None,
-		description="Internal full Step 11.5 guard result for cache/eval sinks; public response uses context_strategy.actual",
+		description="Internal full grounding guard result for cache/eval sinks; public response uses context_strategy.actual",
 	)
 	evidence_plan: Optional[EvidencePlan]=Field(default=None, description="CE-owned evidence graph planned before MCP provider execution")
 	

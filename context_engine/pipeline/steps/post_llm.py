@@ -1,23 +1,29 @@
 """Post-LLM dispatch step for conversational query recipes."""
 
 from context_engine.pipeline.context import PipelineContext
-from context_engine.pipeline.phases.protocols import PostLLMPhaseProtocol
-from context_engine.pipeline.protocols import PipelineStepProtocol
+from context_engine.pipeline.executors.protocols import PostLLMExecutorProtocol
+from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 
 
 class PostLLMStep(PipelineStepProtocol):
     """Run non-blocking PostLLM dispatch and complete the tracker."""
 
     name = "post_llm"
+    contract = StepContract(
+        name=name,
+        requires=frozenset({"request", "llm_result", "pre_llm_result", "tracker"}),
+        provides=frozenset({"post_llm_dispatched"}),
+        stage_name="post_llm",
+    )
 
-    def __init__(self, post_llm_phase: PostLLMPhaseProtocol):
-        self.post_llm_phase = post_llm_phase
+    def __init__(self, post_llm_executor: PostLLMExecutorProtocol):
+        self.post_llm_executor = post_llm_executor
 
     def should_run(self, context: PipelineContext) -> bool:
         return context.response_bundle is None and context.llm_result is not None
 
     async def execute(self, context: PipelineContext) -> PipelineContext:
-        await self.post_llm_phase.execute(
+        await self.post_llm_executor.execute(
             context.request,
             context.llm_result,
             context.pre_llm_result,

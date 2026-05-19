@@ -1,26 +1,27 @@
-# Pipeline Phase Adapters
+# Pipeline Executors
 
 ## Overview
 
 The Context Engine uses named route recipes. This package owns only the coarse
-phase adapters that are still true protocol boundaries inside those recipes:
+executors that are still true protocol boundaries inside those recipes:
 
 ```
 Route -> RecipeRequestProcessor -> one named recipe
                               │
-        ┌─────────────────────┼─────────────────────┐
-        ▼                     ▼                     ▼
-recipe-owned Pre-LLM    LLMPhaseProtocol     PostLLMPhaseProtocol
-profile runner          KBRefinementPhase    background persistence
+        ┌─────────────────────┼─────────────────────┬─────────────────────┐
+        ▼                     ▼                     ▼                     ▼
+recipe-owned Pre-LLM    LLMExecutorProtocol  Grounding executor   PostLLMExecutorProtocol
+profile runner          KB refinement        no-IO guard          background persistence
 ```
 
-## Protocols (`context_engine/pipeline/phases/protocols.py`)
+## Protocols (`context_engine/pipeline/executors/protocols.py`)
 
 | Protocol                      | Responsibility                                                 |
 |-------------------------------|----------------------------------------------------------------|
-| `LLMPhaseProtocol`            | Language model invocation                                      |
-| `PostLLMPhaseProtocol`        | Post-response persistence and hooks (async, non-blocking)      |
-| `KBRefinementPhaseProtocol`   | Optional Pass 2 KB refinement                                  |
+| `LLMExecutorProtocol`          | Language model invocation                                      |
+| `PostLLMExecutorProtocol`      | Post-response persistence and hooks (async, non-blocking)      |
+| `KBRefinementExecutorProtocol` | Optional Pass 2 KB refinement                                  |
+| `GroundingGuardExecutor`       | No-IO answer grounding guard orchestration                     |
 
 Pre-LLM is not a phase adapter anymore. Each route recipe owns a named Pre-LLM
 profile under its recipe folder, and that profile composes universal steps from
@@ -29,19 +30,21 @@ profile under its recipe folder, and that profile composes universal steps from
 ## Default Implementations
 
 ```
-pipeline/phases/
+pipeline/executors/
 ├── llm/
-│   └── default_llm_phase.py        # LangChain LLM invocation
+│   └── default_llm_executor.py           # LangChain LLM invocation
 ├── kb_refinement/
-│   └── default_kb_refinement_phase.py # Optional Pass 2 KB formatting
+│   └── default_kb_refinement_executor.py # Optional Pass 2 KB formatting
+├── grounding/
+│   └── grounding_guard_executor.py       # No-IO answer grounding guard
 └── post_llm/
-    └── default_post_llm_phase.py   # Background persistence
+    └── default_post_llm_executor.py      # Background persistence
 ```
 
 ## Extension Rule
 
 Prefer adding new capabilities as named recipe steps under `pipeline/steps/`.
-Only create a new phase adapter when the capability is a coarse protocol
+Only create a new executor when the capability is a coarse protocol
 boundary such as LLM invocation, KB refinement, or PostLLM persistence.
 Do not put request-shape branches in existing recipes. Add a new route, a new
 recipe folder, and a new Pre-LLM profile when a use case needs a different
@@ -50,7 +53,7 @@ composition.
 ## Swapping LLM Provider
 
 ```python
-class AnthropicLLMPhase(LLMPhaseProtocol):
+class AnthropicLLMExecutor(LLMExecutorProtocol):
 	def __init__(self, client: AnthropicClient, timeout: int = 60):
 		self.client=client
 		self.timeout=timeout
@@ -69,8 +72,8 @@ class AnthropicLLMPhase(LLMPhaseProtocol):
 
 ## SOLID Principles
 
-- **S**ingle Responsibility: Each phase handles ONE concern
-- **O**pen/Closed: Add new implementations without modifying orchestrator
+- **S**ingle Responsibility: Each executor handles ONE concern
+- **O**pen/Closed: Add new implementations without modifying recipes
 - **L**iskov Substitution: Any protocol implementation can replace another
 - **I**nterface Segregation: Small, focused protocols
-- **D**ependency Inversion: pipeline recipes, steps, and phase adapters depend on protocols, not concrete classes
+- **D**ependency Inversion: pipeline recipes, steps, and executors depend on protocols, not concrete classes
