@@ -60,7 +60,7 @@ def _warm_infrastructure_connections(container: Any) -> None:
         warm_start = time.perf_counter()
         container.mongo_adapter()
         container.session_memory_store()
-        container.summary_store()
+        container.session_checkpoint_store()
         container.async_redis_client()
         container.llm()
         warm_ms = (time.perf_counter() - warm_start) * 1000

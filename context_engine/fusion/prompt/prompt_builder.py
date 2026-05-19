@@ -54,7 +54,7 @@ class PromptBuilder(PromptBuilderProtocol):
 		Normalize variable per-request context into budgetable blocks.
 
 		Stable prompt instructions and ambient KB stay in the system prefix.
-		Session/business memory and ad hoc resources are routed through the
+		Session memory, cross-session memory, and ad hoc resources are routed through the
 		SmartContextManager so they are honestly budgeted.
 		"""
 		items: List[Dict[str, Any]]=[]

@@ -5,11 +5,11 @@ import pytest
 from context_engine.api.routers import query
 
 
-class _SummaryStore:
+class _SessionCheckpointStore:
 	def __init__(self):
 		self.calls=[]
 
-	def get_summaries(self, business_id, data_type, session_id=None):
+	def get_checkpoint(self, business_id, data_type, session_id=None):
 		self.calls.append((business_id, data_type, session_id))
 		if data_type is None:
 			return {
@@ -23,8 +23,8 @@ class _SummaryStore:
 
 @pytest.mark.asyncio
 async def test_session_summary_endpoint_reads_legacy_null_data_type(monkeypatch):
-	store=_SummaryStore()
-	container=SimpleNamespace(summary_store=lambda: store)
+	store=_SessionCheckpointStore()
+	container=SimpleNamespace(session_checkpoint_store=lambda: store)
 	monkeypatch.setattr(query.ContainerManager, "get_container", lambda: container)
 
 	response=await query.get_session_summary("session-1", business_id="business-1")
@@ -38,8 +38,8 @@ async def test_session_summary_endpoint_reads_legacy_null_data_type(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_session_summary_endpoint_falls_back_to_general_data_type(monkeypatch):
-	class GeneralSummaryStore(_SummaryStore):
-		def get_summaries(self, business_id, data_type, session_id=None):
+	class GeneralSessionCheckpointStore(_SessionCheckpointStore):
+		def get_checkpoint(self, business_id, data_type, session_id=None):
 			self.calls.append((business_id, data_type, session_id))
 			if data_type == "general":
 				return {
@@ -49,8 +49,8 @@ async def test_session_summary_endpoint_falls_back_to_general_data_type(monkeypa
 				}
 			return None
 
-	store=GeneralSummaryStore()
-	container=SimpleNamespace(summary_store=lambda: store)
+	store=GeneralSessionCheckpointStore()
+	container=SimpleNamespace(session_checkpoint_store=lambda: store)
 	monkeypatch.setattr(query.ContainerManager, "get_container", lambda: container)
 
 	response=await query.get_session_summary("session-2", business_id="business-1")

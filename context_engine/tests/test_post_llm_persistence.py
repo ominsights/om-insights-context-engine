@@ -13,12 +13,12 @@ from context_engine.pipeline.phases.post_llm.default_post_llm_phase import Defau
 from context_engine.models.session import ChatMessage
 
 
-class DummySummaryStore:
+class DummySessionCheckpointStore:
 	def __init__(self, succeed: bool = False):
 		self.succeed=succeed
 		self.calls=0
 
-	def update_summaries(self, mcp_context):
+	def upsert_checkpoint(self, mcp_context):
 		self.calls += 1
 		return self.succeed
 
@@ -96,10 +96,10 @@ def test_redis_message_round_trip_preserves_meta():
 @pytest.mark.asyncio
 async def test_persist_turn_full_mode_keeps_session_and_reports_partial_on_mongo_failure():
 	store=InMemorySessionMemoryStore(ttl_seconds=60, max_messages=20, start_background_gc=False)
-	summary_store=DummySummaryStore(succeed=False)
+	session_checkpoint_store=DummySessionCheckpointStore(succeed=False)
 	coordinator=PersistenceCoordinator(
 		session_memory_store=store,
-		summary_store=summary_store,
+		session_checkpoint_store=session_checkpoint_store,
 		language_model=object(),
 		compression_enabled=False,
 		summary_update_every_n_turns=99,
@@ -133,8 +133,8 @@ async def test_persist_turn_full_mode_keeps_session_and_reports_partial_on_mongo
 
 	context=store.load_context("biz-1", "sess-1", "user-1")
 	assert result["session_persisted"] is True
-	assert result["summary_persisted"] is False
-	assert result["errors"] == ["business_summary_persist_failed"]
+	assert result["session_checkpoint_persisted"] is False
+	assert result["errors"] == ["session_checkpoint_persist_failed"]
 	assert context is not None
 	assert context.history[-1].meta == {
 		"tools_used": ["document_search"],
@@ -149,7 +149,7 @@ async def test_post_llm_phase_tracks_kb_usage_without_raw_runtime_storage_in_bs(
 	post_llm=DefaultPostLLMPhase(
 		persistence_coordinator=DummyCoordinator({
 			"session_persisted": True,
-			"summary_persisted": True,
+			"session_checkpoint_persisted": True,
 			"total_turns": 7,
 			"timings": {},
 			"errors": [],
@@ -260,10 +260,10 @@ async def test_post_llm_phase_tracks_kb_usage_even_without_saved_session():
 async def test_post_llm_backpressure_schedules_essential_mode():
 	coordinator=DummyCoordinator({
 		"session_persisted": True,
-		"summary_persisted": False,
+		"session_checkpoint_persisted": False,
 		"timings": {},
 		"errors": [],
-		"skipped_steps": ["summary_checkpoint"],
+		"skipped_steps": ["session_checkpoint"],
 	})
 	post_llm=DefaultPostLLMPhase(
 		persistence_coordinator=coordinator,

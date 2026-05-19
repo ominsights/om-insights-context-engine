@@ -42,7 +42,7 @@ class PostTurnContainer(containers.DeclarativeContainer):
     config = providers.Configuration()
     post_llm_settings = providers.Dependency(instance_of=PostLLMSettings)
     session_memory_store = providers.Dependency()
-    summary_store = providers.Dependency()
+    session_checkpoint_store = providers.Dependency()
     summarization_llm = providers.Dependency()
 
     compression_strategy = providers.Singleton(
@@ -61,7 +61,7 @@ class PostTurnContainer(containers.DeclarativeContainer):
     persistence_coordinator = providers.Singleton(
         PersistenceCoordinator,
         session_memory_store=session_memory_store,
-        summary_store=summary_store,
+        session_checkpoint_store=session_checkpoint_store,
         language_model=summarization_llm,
         max_token_limit=config.memory.max_token_limit,
         rollup_every_n_turns=config.memory.rollup_every_n_turns,
@@ -77,7 +77,7 @@ class PostTurnContainer(containers.DeclarativeContainer):
         mongo_keep_messages=config.memory.mongo_keep_messages,
         track_kb_in_summary=config.memory.track_kb_in_summary,
         session_timeout_seconds=post_llm_settings.provided.persistence.session_timeout_seconds,
-        business_summary_timeout_seconds=post_llm_settings.provided.persistence.business_summary_timeout_seconds,
+        session_checkpoint_timeout_seconds=post_llm_settings.provided.persistence.session_checkpoint_timeout_seconds,
         mongo_retry_attempts=post_llm_settings.provided.persistence.mongo_retry_attempts,
         mongo_retry_backoff_seconds=post_llm_settings.provided.persistence.mongo_retry_backoff_seconds,
         max_workers=post_llm_settings.provided.persistence.max_workers,

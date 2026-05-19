@@ -55,13 +55,13 @@ class MCPExecutionError(ServiceError):
 class MemoryError(ServiceError):
 	"""Exception raised when memory operations fail.
 	
-	This exception is raised when session memory or business memory
+	This exception is raised when session memory or session checkpoint
 	operations encounter errors.
 	
 	Examples:
 		- Failed to load session memory
 		- Failed to persist conversation history
-		- Failed to retrieve business summaries
+		- Failed to retrieve session checkpoints
 		- Memory store unavailable
 	"""
 	

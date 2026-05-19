@@ -10,11 +10,13 @@ class ParallelLoadResult(BaseModel):
 	"""
 	Result of parallel context loading.
 	
-	Contains loaded business data along with timing and error information
+	Contains loaded context sources along with timing and error information
 	for observability and debugging.
 	"""
-	business_summary: Optional[Dict[str, Any]]=Field(None,
-													 description="Loaded business summaries (session-level or business-level)")
+	cross_session_memory: Optional[Dict[str, Any]]=Field(
+		None,
+		description="Loaded cross-session context derived from other session checkpoints",
+	)
 	kb_entries: List[Dict[str, Any]]=Field(default_factory=list,
 										   description="Loaded Knowledge Base entries resolved for the current context")
 	load_times: Dict[str, float]=Field(default_factory=dict, description="Load time in seconds for each source")

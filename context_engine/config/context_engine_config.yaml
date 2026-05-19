@@ -158,7 +158,7 @@ post_llm:
   persistence:
     max_workers: 8
     session_timeout_seconds: 40
-    business_summary_timeout_seconds: 5
+    session_checkpoint_timeout_seconds: 5
     mongo_retry_attempts: 2
     mongo_retry_backoff_seconds: 1.0
 
@@ -239,12 +239,12 @@ context_plan_refinement:
 # Context loading controls.
 context_loading:
   cross_session:
-    # Cross-session summaries are loaded only when the context plan says the user
+    # Cross-session memory is loaded only when the context plan says the user
     # explicitly referenced prior sessions/documents/work.
     enabled: true
     # Keep this intentionally small. Session memory already covers the current
     # conversation; cross-session context is a recall aid, not the main evidence.
-    max_summaries: 3
+    max_checkpoints: 3
 
 # Context strategy trace and rollout controls.
 context_strategy:
@@ -258,8 +258,8 @@ mongo:
   uri: ""
   # Database name (required)
   db_name: "context-engine"
-  # Collection name for long-term summaries (required)
-  collection_name: "longterm_summaries"
+  # Collection for durable per-session memory checkpoints.
+  session_checkpoint_collection_name: "session_memory_checkpoints"
 
 # MCP (Model Context Protocol) Configuration
 mcp:

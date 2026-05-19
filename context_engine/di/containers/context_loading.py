@@ -16,7 +16,7 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
     config = providers.Configuration()
     post_llm_settings = providers.Dependency(instance_of=PostLLMSettings)
     session_memory_store = providers.Dependency()
-    summary_store = providers.Dependency()
+    session_checkpoint_store = providers.Dependency()
     llm = providers.Dependency()
 
     knowledge_base_client = providers.Singleton(
@@ -32,11 +32,11 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
 
     parallel_context_loader = providers.Singleton(
         ParallelContextLoader,
-        summary_store=summary_store,
+        session_checkpoint_store=session_checkpoint_store,
         knowledge_base_client=knowledge_base_client,
         timeout=2.0,
         cross_session_enabled=config.context_loading.cross_session.enabled,
-        max_cross_session_summaries=config.context_loading.cross_session.max_summaries,
+        max_cross_session_checkpoints=config.context_loading.cross_session.max_checkpoints,
         kb_enabled=config.kb.enabled,
     )
 
@@ -45,5 +45,5 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
         store=session_memory_store,
         language_model=llm,
         max_token_limit=config.memory.max_token_limit,
-        summary_store=summary_store,
+        session_checkpoint_store=session_checkpoint_store,
     )

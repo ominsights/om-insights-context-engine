@@ -124,7 +124,9 @@ async def track_post_turn_hooks(
 	payload["persistence_result"] = {
 		"session_persisted": bool((persistence_result or {}).get("session_persisted", False)),
 		"summary_updated": bool((persistence_result or {}).get("summary_updated", False)),
-		"summary_persisted": bool((persistence_result or {}).get("summary_persisted", False)),
+		"session_checkpoint_persisted": bool(
+			(persistence_result or {}).get("session_checkpoint_persisted", False)
+		),
 		"degraded_mode": bool((persistence_result or {}).get("degraded_mode", mode == "essential")),
 		"errors": list((persistence_result or {}).get("errors", []) or []),
 	}

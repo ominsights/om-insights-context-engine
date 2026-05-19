@@ -19,7 +19,7 @@ def validate_core_configuration(container: containers.DeclarativeContainer) -> N
             "mongo": {
                 "uri": container.config.mongo.uri(),
                 "db_name": mongo_db_name,
-                "collection_name": container.config.mongo.collection_name(),
+                "session_checkpoint_collection_name": container.config.mongo.session_checkpoint_collection_name(),
             },
             "llm": llm_config,
             "session_memory": {
@@ -34,7 +34,7 @@ def validate_core_configuration(container: containers.DeclarativeContainer) -> N
             details={"error": str(exc)},
         ) from exc
 
-    core_required_keys = ["mongo.uri", "mongo.db_name", "mongo.collection_name", "llm.model"]
+    core_required_keys = ["mongo.uri", "mongo.db_name", "mongo.session_checkpoint_collection_name", "llm.model"]
     llm_provider = (config_dict.get("llm", {}).get("provider") or "openai").lower()
     if llm_provider == "openai":
         core_required_keys.append("llm.api_key")

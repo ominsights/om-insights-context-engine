@@ -29,7 +29,7 @@ class MCPContext(BaseModel):
 		session_id: Unique identifier for the conversation session
 		conversation_id: Optional identifier for the specific conversation thread
 		history: Provider-safe previous conversational messages for tool selection
-		memory: Dictionary containing long-term memory (cross-session context, business summaries)
+		memory: Dictionary containing request memory such as cross-session context
 		summary_memory: Rolling conversation summary for efficient prompt construction
 		resources: List of domain-specific resources and context data
 		active_tools: List of MCP tool names available for execution

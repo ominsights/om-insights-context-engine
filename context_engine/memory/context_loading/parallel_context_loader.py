@@ -2,7 +2,7 @@
 """
 Parallel context loader for concurrent data fetching.
 
-Loads cross-session summaries and adapter-provided context in parallel
+Loads cross-session memory and adapter-provided context in parallel
 with configurable timeouts for graceful degradation.
 """
 import asyncio
@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any
 
 from context_engine.adapters.business_service.protocols import KnowledgeBaseContextClientProtocol
 from context_engine.memory.context_loading.protocols import ParallelLoaderProtocol
-from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.session_checkpoints.session_checkpoint_store import SessionCheckpointStore
 from context_engine.memory.context_loading.models import ParallelLoadResult
 from shared_layer.logging import StructuredLogger
 
@@ -22,7 +22,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 	Loads context sources in parallel to reduce latency.
 
 	Currently loads:
-	- Cross-session business summaries when explicitly needed
+	- Cross-session memory from other session checkpoints when explicitly needed
 	- User-selected Knowledge Base entries through the Business Service adapter
 	- Auto-apply ambient KB entries when the context plan says KB may help
 
@@ -30,26 +30,26 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 	by adding protocol-backed adapters to load_all().
 	"""
 
-	def __init__(self, summary_store: BusinessSummaryStore,
+	def __init__(self, session_checkpoint_store: SessionCheckpointStore,
 					 knowledge_base_client: Optional[KnowledgeBaseContextClientProtocol] = None,
 					 timeout: float = 2.0, cross_session_enabled: bool = True,
-					 max_cross_session_summaries: int = 3, kb_enabled: bool = True):
+					 max_cross_session_checkpoints: int = 3, kb_enabled: bool = True):
 		"""
 		Initialize the parallel context loader.
 
 		Args:
-			summary_store: Store for business summaries
+			session_checkpoint_store: Store for durable session checkpoints
 			knowledge_base_client: Adapter for Business Service-owned Knowledge Base entries
 			timeout: Timeout in seconds for each load operation (default: 2.0)
 			cross_session_enabled: Master switch for cross-session context loading
-			max_cross_session_summaries: Maximum session summaries loaded when needed
+			max_cross_session_checkpoints: Maximum session checkpoints loaded when needed
 			kb_enabled: Master switch for KB context loading
 		"""
-		self.summary_store=summary_store
+		self.session_checkpoint_store=session_checkpoint_store
 		self.knowledge_base_client=knowledge_base_client
 		self.timeout=timeout
 		self.cross_session_enabled=cross_session_enabled
-		self.max_cross_session_summaries=max(1, min(int(max_cross_session_summaries or 3), 10))
+		self.max_cross_session_checkpoints=max(1, min(int(max_cross_session_checkpoints or 3), 10))
 		self.kb_enabled=kb_enabled
 
 	async def load_all(self, *, request: Any, context_needs: Any = None) -> ParallelLoadResult:
@@ -76,14 +76,14 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 		tasks: Dict[str, Any]={}
 
 		if self._should_load_cross_session(context_needs):
-			tasks["business_summaries"]=self._load_business_summaries(
+			tasks["cross_session_memory"]=self._load_cross_session_memory(
 				business_id=business_id,
 				data_type=data_type,
 				current_session_id=session_id,
 				user_id=user_id,
 			)
 		else:
-			logger.debug("Skipping cross-session summaries for request",
+			logger.debug("Skipping cross-session memory for request",
 						 business_id=business_id, session_id=session_id,
 						 context_needs=context_needs.model_dump() if hasattr(context_needs, "model_dump") else None)
 
@@ -127,7 +127,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			else:
 				logger.info(f"Loaded {name} in {elapsed:.3f}s")
 
-		return ParallelLoadResult(business_summary=results.get("business_summaries") or {},
+		return ParallelLoadResult(cross_session_memory=results.get("cross_session_memory") or {},
 								  kb_entries=results.get("kb_entries") or [], load_times=load_times, errors=errors, )
 
 	def _should_load_cross_session(self, context_needs: Any) -> bool:
@@ -169,11 +169,11 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			logger.error(f"{name} failed: {e}", exc_info=True)
 			return name, None, elapsed, f"{name} failed: {str(e)}"
 
-	async def _load_business_summaries(self, business_id: str, data_type: str,
+	async def _load_cross_session_memory(self, business_id: str, data_type: str,
 									   current_session_id: str = None,
 									   user_id: str = None) -> Optional[Dict[str, str]]:
 		"""
-		Load cross-session business memory from MongoDB.
+		Load cross-session memory from MongoDB session checkpoints.
 
 		Fetches a small, bounded summary slice only when the request explicitly
 		needs cross-session recall. The current session is excluded because its
@@ -181,26 +181,26 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 
 		Args:
 			business_id: Business identifier
-			data_type: Type of data to load summaries for
+			data_type: Data type used to scope checkpoint lookup
 
 		Returns:
 			Dictionary with aggregated cross-session context, or None
 		"""
 		try:
-			recent_sessions=await asyncio.to_thread(
-				self.summary_store.get_recent_session_summaries,
+			recent_checkpoints=await asyncio.to_thread(
+				self.session_checkpoint_store.get_recent_cross_session_checkpoints,
 				business_id,
 				data_type,
 				current_session_id=current_session_id,
 				user_id=user_id,
-				limit=self.max_cross_session_summaries,
+				limit=self.max_cross_session_checkpoints,
 			)
 
-			if not recent_sessions:
+			if not recent_checkpoints:
 				return None
 
 			summaries=[]
-			for session_doc in recent_sessions:
+			for session_doc in recent_checkpoints:
 				summary_text=session_doc.get("session_summary", "")
 				if summary_text:
 					turn_count=session_doc.get("turn_count", 0)
@@ -209,7 +209,7 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 			if not summaries:
 				return None
 
-			return {"cross_session_context": "\n---\n".join(summaries), "session_count": len(recent_sessions), }
+			return {"cross_session_context": "\n---\n".join(summaries), "session_count": len(recent_checkpoints), }
 		except Exception as e:
-			logger.error(f"Failed to load business summaries: {e}", exc_info=True)
+			logger.error(f"Failed to load cross-session memory: {e}", exc_info=True)
 			raise
