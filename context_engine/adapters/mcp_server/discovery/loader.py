@@ -235,10 +235,10 @@ class MCPToolLoader(ToolLoader):
 	def _build_args_model(self, tool_name: str, input_schema: Dict[str, Any]):
 		"""Build Pydantic model from JSON schema.
 
-		All fields are made optional at the LangChain level to allow
-		MCP Server resolvers to inject missing values (e.g., auto_document_resolver
-		injects document_id when not provided by the user). The MCP Server
-		validates required fields AFTER resolvers run.
+		All fields are made optional at the LangChain boundary so MCP remains
+		the single schema-validation authority. MCP may hydrate explicit inputs
+		such as document_id/document_ids into document text, but it must not
+		infer missing document scope from the query.
 		"""
 		properties=input_schema.get("properties", {})
 
