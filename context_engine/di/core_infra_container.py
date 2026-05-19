@@ -18,7 +18,7 @@ from context_engine.di.infra import (
     provide_session_memory_store,
     validate_core_configuration,
 )
-from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.session_checkpoints.session_checkpoint_store import SessionCheckpointStore
 from context_engine.observability.telemetry_coordinator import TelemetryCoordinator
 from shared_layer.adapters.mongodb_adapter import MongoDBAdapter
 from shared_layer.core_container import CoreContainer
@@ -53,10 +53,10 @@ class CoreInfraContainer(containers.DeclarativeContainer):
         core=core,
         config=config,
     )
-    summary_store = providers.Singleton(
-        BusinessSummaryStore,
+    session_checkpoint_store = providers.Singleton(
+        SessionCheckpointStore,
         repository=mongo_adapter,
-        collection_name=config.mongo.collection_name,
+        collection_name=config.mongo.session_checkpoint_collection_name,
     )
 
     # Async cache client reused by cache and session collaborators.

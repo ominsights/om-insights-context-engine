@@ -12,7 +12,7 @@ class PostLLMPersistenceSettings(BaseModel):
 
 	max_workers: int = Field(ge=1)
 	session_timeout_seconds: float = Field(gt=0)
-	business_summary_timeout_seconds: float = Field(gt=0)
+	session_checkpoint_timeout_seconds: float = Field(gt=0)
 	mongo_retry_attempts: int = Field(ge=0)
 	mongo_retry_backoff_seconds: float = Field(ge=0)
 

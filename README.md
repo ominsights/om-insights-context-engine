@@ -19,7 +19,7 @@ The Context Engine is the **intelligent brain** of OmInsights. It orchestrates e
 - **Remembers conversations** - Session memory persists across turns
 - **Executes tools** - Calls business-specific and document-aware tools through MCP
 - **Compresses intelligently** - Summarizes long conversations without losing key facts
-- **Persists insights** - Stores conversation summaries for business analytics
+- **Persists checkpoints** - Stores durable session snapshots for Redis restoration and bounded cross-session recall
 
 **One sentence:** "The orchestration layer that makes AI assistants smart, contextual, and useful for businesses."
 
@@ -207,12 +207,12 @@ I found that in the document evidence used for this answer."
 ## Phase 3: POST-LLM (Detailed)
 
 ### Purpose
-Persist conversation data for future context and business analytics. Runs in background after user gets response.
+Persist conversation data for session continuity and bounded cross-session recall. Runs in background after user gets response.
 
 ### Flow
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ Background Task (fire-and-forget, 30s overall timeout)                  │
+│ Background Task (fire-and-forget, 50s overall timeout)                  │
 │                                                                         │
 │ PART A: Session Persistence (Redis) - Every Turn                        │
 │ ├─ Save user message + AI response to history                           │
@@ -230,9 +230,9 @@ Persist conversation data for future context and business analytics. Runs in bac
 │ │       └─ No LLM call (just save messages)                             │
 │ └─ Update metadata (turn_count, total_turns, rolling_summary)           │
 │                                                                         │
-│ PART B: Business Persistence (MongoDB) - Every 5 Turns                  │
+│ PART B: Session Checkpoint Persistence (MongoDB) - Every 3 Turns        │
 │ ├─ Reuse rolling_summary (NO additional LLM call)                       │
-│ └─ Write to MongoDB for business analytics                              │
+│ └─ Write durable checkpoint for Redis TTL restoration and recall        │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -274,7 +274,7 @@ Turn 10: Save to Redis ✓  |  MongoDB: Write |  LLM calls: 1 (compress+rollup)
 }
 ```
 
-**MongoDB (Business Analytics):**
+**MongoDB (Session Checkpoints):**
 ```json
 {
   "business_id": "acme_workspace",
@@ -291,16 +291,16 @@ Turn 10: Save to Redis ✓  |  MongoDB: Write |  LLM calls: 1 (compress+rollup)
 |-----------|------|---------|
 | Persistence Coordinator | `memory/persistence/persistence_coordinator.py` | Orchestrate all writes |
 | Session Memory Store | `memory/session_memory/redis_session_memory_store.py` | Redis operations |
-| Business Summary Store | `memory/business_memory/business_memory_store.py` | MongoDB operations |
+| Session Checkpoint Store | `memory/session_checkpoints/session_checkpoint_store.py` | MongoDB session restoration and cross-session recall |
 | Intelligent Compressor | `memory/compression/intelligent_compressor.py` | Entity-preserving compression |
 
 ### Timeouts & Error Handling
 
 | Operation | Timeout | On Failure |
 |-----------|---------|------------|
-| Session persistence | 20s | Log error, continue |
-| Business persistence | 15s | Log error, continue |
-| Overall background task | 30s | Log warning, task cancelled |
+| Session persistence | 40s | Log error, continue |
+| Session checkpoint persistence | 5s | Log error, continue |
+| Overall background task | 50s | Log warning, task cancelled |
 | Redis unavailable | N/A | Fallback to in-memory store |
 | MongoDB unavailable | N/A | Log warning, skip write |
 
@@ -337,16 +337,16 @@ AFTER COMPRESSION:
 ├─────────────────────────────────────────────────────────────┤
 │  LAYER 2: Rolling Summary (Redis metadata)                  │
 │  • Compressed summary of older conversation                 │
-│  • Updated every 5 turns or on compression                  │
+│  • Updated every turn or on compression                     │
 │  • "User discussed uploaded document terms and next actions"│
 ├─────────────────────────────────────────────────────────────┤
-│  LAYER 3: Session Analytics (MongoDB)                       │
-│  • Per-session summaries for business insights              │
-│  • Written every 5 turns                                    │
+│  LAYER 3: Session Checkpoints (MongoDB)                     │
+│  • Per-session snapshots for restore and cross-session recall│
+│  • Written every 3 turns                                    │
 │  • Survives after Redis TTL expires (24h)                   │
 ├─────────────────────────────────────────────────────────────┤
-│  LAYER 4: Business Resources (MongoDB)                      │
-│  • Business config, tool definitions                        │
+│  LAYER 4: External Resources (BS/MCP adapters)              │
+│  • KB entries, tools, and document-backed context           │
 │  • Loaded in PRE-LLM phase                                  │
 │  • "Available tools: document_search, template_writer..."   │
 └─────────────────────────────────────────────────────────────┘
@@ -466,8 +466,8 @@ om-insights-context-engine/
 │   │   │   ├── redis_session_memory_store.py
 │   │   │   ├── inmemory_session_memory_store.py
 │   │   │   └── langchain_history_adapter.py
-│   │   ├── business_memory/            # MongoDB business storage
-│   │   │   └── business_memory_store.py
+│   │   ├── session_checkpoints/        # MongoDB session restoration/cross-session recall
+│   │   │   └── session_checkpoint_store.py
 │   │   ├── context_loading/            # PRE-LLM context loading
 │   │   ├── compression/                # Compression strategies
 │   │   └── persistence/                # POST-LLM persistence
@@ -608,9 +608,9 @@ make run
 | Event | What Happens |
 |-------|--------------|
 | User sends message | PRE-LLM → LLM → Response returned → POST-LLM (background) |
-| Turn 5, 10, 15... | Rolling summary updated (1 LLM call) |
+| Every turn | Rolling summary updated when configured (1 LLM call) |
 | Token budget > 80% | Compression triggered (1 LLM call) |
 | Turn 10, 20, 30... | History trimmed, older messages summarized |
-| Every 5 turns | Session summary written to MongoDB |
+| Every 3 turns | Session checkpoint written to MongoDB |
 | Redis unavailable | Automatic fallback to in-memory store |
 | MongoDB unavailable | Warning logged, write skipped |

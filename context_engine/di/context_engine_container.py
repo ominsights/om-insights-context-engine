@@ -87,13 +87,13 @@ class ContextEngineContainer(CoreInfraContainer):
         shared_llm=CoreInfraContainer.fast_llm,
     )
 
-    # Step 2: Session memory, cross-session summaries, and Business Service KB context.
+    # Step 2: Session memory, cross-session checkpoints, and Business Service KB context.
     context_loading = providers.Container(
         ContextLoadingContainer,
         config=CoreInfraContainer.config,
         post_llm_settings=CoreInfraContainer.post_llm_settings,
         session_memory_store=CoreInfraContainer.session_memory_store,
-        summary_store=CoreInfraContainer.summary_store,
+        session_checkpoint_store=CoreInfraContainer.session_checkpoint_store,
         llm=CoreInfraContainer.llm,
     )
     knowledge_base_client = context_loading.knowledge_base_client
@@ -144,7 +144,7 @@ class ContextEngineContainer(CoreInfraContainer):
         config=CoreInfraContainer.config,
         post_llm_settings=CoreInfraContainer.post_llm_settings,
         session_memory_store=CoreInfraContainer.session_memory_store,
-        summary_store=CoreInfraContainer.summary_store,
+        session_checkpoint_store=CoreInfraContainer.session_checkpoint_store,
         summarization_llm=CoreInfraContainer.summarization_llm,
     )
     persistence_coordinator = post_turn.persistence_coordinator

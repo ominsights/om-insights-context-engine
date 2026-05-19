@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from context_engine.fusion.planning.active_focus_resolver import ActiveFocusResolver
 from context_engine.fusion.planning.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.fusion.planning.context_plan_refiner import ContextPlanRefiner
-from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.session_checkpoints.session_checkpoint_store import SessionCheckpointStore
 from context_engine.adapters.business_service.knowledge_base_client import BusinessServiceKnowledgeBaseClient
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_strategy import ActiveFocus, ContextPlan
@@ -450,12 +450,20 @@ def test_context_plan_refiner_rejects_unsafe_intent_transition():
 	assert refined.refinement_rejected_reason == "intent_mismatch"
 
 
-class _FakeSummaryStore:
-	def __init__(self, summaries=None):
-		self.summaries=summaries or []
+class _FakeSessionCheckpointStore:
+	def __init__(self, checkpoints=None):
+		self.checkpoints=checkpoints or []
 		self.calls=[]
 
-	def get_recent_session_summaries(self, business_id, data_type, *, current_session_id=None, user_id=None, limit=3):
+	def get_recent_cross_session_checkpoints(
+		self,
+		business_id,
+		data_type,
+		*,
+		current_session_id=None,
+		user_id=None,
+		limit=3,
+	):
 		self.calls.append({
 			"business_id": business_id,
 			"data_type": data_type,
@@ -463,7 +471,7 @@ class _FakeSummaryStore:
 			"user_id": user_id,
 			"limit": limit,
 		})
-		return self.summaries
+		return self.checkpoints
 
 
 class _FakeKBLoader:
@@ -481,8 +489,8 @@ class _FakeKBLoader:
 
 
 def test_parallel_loader_skips_cross_session_when_not_needed():
-	store=_FakeSummaryStore()
-	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=None)
+	store=_FakeSessionCheckpointStore()
+	loader=ParallelContextLoader(session_checkpoint_store=store, knowledge_base_client=None)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("What does this clause mean?"),
@@ -490,16 +498,20 @@ def test_parallel_loader_skips_cross_session_when_not_needed():
 	))
 
 	assert store.calls == []
-	assert result.business_summary == {}
+	assert result.cross_session_memory == {}
 	assert result.kb_entries == []
 	assert result.errors == []
 
 
 def test_parallel_loader_loads_bounded_cross_session_context_when_needed():
-	store=_FakeSummaryStore(summaries=[
+	store=_FakeSessionCheckpointStore(checkpoints=[
 		{"session_id": "session-old", "session_summary": "Prior review found a 500K liability cap.", "turn_count": 6},
 	])
-	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=None, max_cross_session_summaries=2)
+	loader=ParallelContextLoader(
+		session_checkpoint_store=store,
+		knowledge_base_client=None,
+		max_cross_session_checkpoints=2,
+	)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Is this similar to the previous contract?"),
@@ -513,14 +525,14 @@ def test_parallel_loader_loads_bounded_cross_session_context_when_needed():
 		"user_id": "user-123",
 		"limit": 2,
 	}]
-	assert result.business_summary["session_count"] == 1
-	assert "Prior review found a 500K liability cap." in result.business_summary["cross_session_context"]
+	assert result.cross_session_memory["session_count"] == 1
+	assert "Prior review found a 500K liability cap." in result.cross_session_memory["cross_session_context"]
 
 
 def test_parallel_loader_loads_explicit_kb_entries_from_ui_selection():
-	store=_FakeSummaryStore()
+	store=_FakeSessionCheckpointStore()
 	knowledge_base_client=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client)
+	loader=ParallelContextLoader(session_checkpoint_store=store, knowledge_base_client=knowledge_base_client)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1", "kb-2"]}),
@@ -533,9 +545,9 @@ def test_parallel_loader_loads_explicit_kb_entries_from_ui_selection():
 
 
 def test_parallel_loader_auto_loads_only_ambient_kb_when_detector_signals():
-	store=_FakeSummaryStore()
+	store=_FakeSessionCheckpointStore()
 	knowledge_base_client=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client)
+	loader=ParallelContextLoader(session_checkpoint_store=store, knowledge_base_client=knowledge_base_client)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Please use same format only for this summary."),
@@ -548,9 +560,9 @@ def test_parallel_loader_auto_loads_only_ambient_kb_when_detector_signals():
 
 
 def test_parallel_loader_skips_kb_without_selection_or_detector_signal():
-	store=_FakeSummaryStore()
+	store=_FakeSessionCheckpointStore()
 	knowledge_base_client=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client)
+	loader=ParallelContextLoader(session_checkpoint_store=store, knowledge_base_client=knowledge_base_client)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("What does this section mean?"),
@@ -563,9 +575,13 @@ def test_parallel_loader_skips_kb_without_selection_or_detector_signal():
 
 
 def test_parallel_loader_respects_kb_master_switch():
-	store=_FakeSummaryStore()
+	store=_FakeSessionCheckpointStore()
 	knowledge_base_client=_FakeKBLoader()
-	loader=ParallelContextLoader(summary_store=store, knowledge_base_client=knowledge_base_client, kb_enabled=False)
+	loader=ParallelContextLoader(
+		session_checkpoint_store=store,
+		knowledge_base_client=knowledge_base_client,
+		kb_enabled=False,
+	)
 
 	result=asyncio.run(loader.load_all(
 		request=_request("Use the selected template.", metadata={"kb_entry_ids": ["kb-1"]}),
@@ -622,11 +638,31 @@ class _AggregateRepository:
 		return [{"session_id": "session-old", "session_summary": "Summary", "turn_count": 3}]
 
 
-def test_business_summary_store_uses_mongo_projection_sort_limit():
-	repository=_AggregateRepository()
-	store=BusinessSummaryStore(repository=repository, collection_name="longterm_summaries")
+class _UpsertRepository:
+	def __init__(self):
+		self.calls=[]
 
-	result=store.get_recent_session_summaries(
+	def upsert_summary(self, collection_name, business_id, data_type, document):
+		self.calls.append((collection_name, business_id, data_type, document))
+		return True
+
+
+class _CheckpointContext:
+	def __init__(self, *, session_id):
+		self.session_id=session_id
+		self.request=type("Request", (), {
+			"business_id": "biz-123",
+			"data_type": "general",
+			"user_id": "user-123",
+		})()
+		self.response={"session_summary": "Summary", "turn_count": 3}
+
+
+def test_session_checkpoint_store_uses_mongo_projection_sort_limit():
+	repository=_AggregateRepository()
+	store=SessionCheckpointStore(repository=repository, collection_name="session_memory_checkpoints")
+
+	result=store.get_recent_cross_session_checkpoints(
 		"biz-123",
 		"general",
 		current_session_id="session-current",
@@ -635,7 +671,7 @@ def test_business_summary_store_uses_mongo_projection_sort_limit():
 
 	assert result == [{"session_id": "session-old", "session_summary": "Summary", "turn_count": 3}]
 	collection_name, pipeline=repository.calls[0]
-	assert collection_name == "longterm_summaries"
+	assert collection_name == "session_memory_checkpoints"
 	assert pipeline == [
 		{"$match": {
 			"business_id": "biz-123",
@@ -648,11 +684,11 @@ def test_business_summary_store_uses_mongo_projection_sort_limit():
 	]
 
 
-def test_business_summary_store_scopes_recent_summaries_by_user_when_available():
+def test_session_checkpoint_store_scopes_recent_checkpoints_by_user_when_available():
 	repository=_AggregateRepository()
-	store=BusinessSummaryStore(repository=repository, collection_name="longterm_summaries")
+	store=SessionCheckpointStore(repository=repository, collection_name="session_memory_checkpoints")
 
-	store.get_recent_session_summaries(
+	store.get_recent_cross_session_checkpoints(
 		"biz-123",
 		"general",
 		current_session_id="session-current",
@@ -662,3 +698,37 @@ def test_business_summary_store_scopes_recent_summaries_by_user_when_available()
 
 	_, pipeline=repository.calls[0]
 	assert pipeline[0]["$match"]["user_id"] == "user-123"
+
+
+def test_session_checkpoint_store_never_writes_without_session_id():
+	repository=_UpsertRepository()
+	store=SessionCheckpointStore(repository=repository, collection_name="session_memory_checkpoints")
+
+	written=store.upsert_checkpoint(_CheckpointContext(session_id=None))
+
+	assert written is False
+	assert repository.calls == []
+
+
+def test_session_checkpoint_store_writes_session_scoped_document():
+	repository=_UpsertRepository()
+	store=SessionCheckpointStore(repository=repository, collection_name="session_memory_checkpoints")
+
+	written=store.upsert_checkpoint(_CheckpointContext(session_id="session-123"))
+
+	assert written is True
+	assert repository.calls == [
+		(
+			"session_memory_checkpoints",
+			"biz-123",
+			"general",
+			{
+				"business_id": "biz-123",
+				"data_type": "general",
+				"user_id": "user-123",
+				"session_id": "session-123",
+				"session_summary": "Summary",
+				"turn_count": 3,
+			},
+		)
+	]

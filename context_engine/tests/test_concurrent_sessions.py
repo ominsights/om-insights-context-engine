@@ -235,7 +235,7 @@ async def run_redis_mongodb_verification_test():
 	
 	Tests:
 	1. Redis has session data (history + meta) for each session
-	2. MongoDB has business summaries (persisted every 5 turns)
+	2. MongoDB has session checkpoints (persisted every 3 turns)
 	3. Multi-tenant isolation (no cross-business data leakage)
 	"""
 	import redis
@@ -302,25 +302,25 @@ async def run_redis_mongodb_verification_test():
 		print("\n🟢 MONGODB VERIFICATION:")
 		mongo_adapter=container.mongo_adapter()
 		
-		# Query MongoDB for the specific session summary
-		session_summary=mongo_adapter.get_summary("longterm_summaries", business_id, "general", session_id)
+		# Query MongoDB for the specific session checkpoint
+		session_checkpoint=mongo_adapter.get_summary("session_memory_checkpoints", business_id, "general", session_id)
 		
-		doc_found=session_summary is not None and len(session_summary) > 0
+		doc_found=session_checkpoint is not None and len(session_checkpoint) > 0
 		print(f"  Session document found: {'✅' if doc_found else '❌'}")
 		
 		if doc_found:
-			print(f"  Document keys: {list(session_summary.keys())}")
-			print(f"  Session ID: {session_summary.get('session_id', 'N/A')}")
-			print(f"  Turn count: {session_summary.get('turn_count', 'N/A')}")
-			summary_text=session_summary.get('session_summary', '')
+			print(f"  Document keys: {list(session_checkpoint.keys())}")
+			print(f"  Session ID: {session_checkpoint.get('session_id', 'N/A')}")
+			print(f"  Turn count: {session_checkpoint.get('turn_count', 'N/A')}")
+			summary_text=session_checkpoint.get('session_summary', '')
 			print(f"  Session summary preview: {summary_text[:150]}..." if summary_text else "  Session summary: N/A")
 		else:
 			# Try to find any documents for this business to debug
 			print("  (No session document found - checking for any business documents...)")
-			all_summaries=mongo_adapter.get_all_session_summaries("longterm_summaries", business_id, "general")
-			print(f"  Total documents for business: {len(all_summaries)}")
-			if all_summaries:
-				for i, doc in enumerate(all_summaries[:3]):
+			all_checkpoints=mongo_adapter.get_all_session_summaries("session_memory_checkpoints", business_id, "general")
+			print(f"  Total documents for business: {len(all_checkpoints)}")
+			if all_checkpoints:
+				for i, doc in enumerate(all_checkpoints[:3]):
 					print(
 						f"    Doc {i + 1}: session_id={doc.get('session_id', 'N/A')}, turn_count={doc.get('turn_count', 'N/A')}")
 		
@@ -331,8 +331,8 @@ async def run_redis_mongodb_verification_test():
 		print(f"  Other business can't see this session: {'✅' if not other_exists else '❌'}")
 		
 		# Check MongoDB isolation
-		other_business_summary=mongo_adapter.get_summary("longterm_summaries", "other_business", "general", session_id)
-		mongo_isolated=other_business_summary is None or len(other_business_summary)==0
+		other_business_checkpoint=mongo_adapter.get_summary("session_memory_checkpoints", "other_business", "general", session_id)
+		mongo_isolated=other_business_checkpoint is None or len(other_business_checkpoint)==0
 		print(f"  MongoDB isolation verified: {'✅' if mongo_isolated else '❌'}")
 		
 		# Summary
@@ -402,14 +402,14 @@ async def run_session_restoration_test():
 		
 		# Verify MongoDB has the session
 		mongo_adapter=container.mongo_adapter()
-		mongo_summary=mongo_adapter.get_summary("longterm_summaries", business_id, "general", session_id)
+		session_checkpoint=mongo_adapter.get_summary("session_memory_checkpoints", business_id, "general", session_id)
 		
-		if not mongo_summary or not mongo_summary.get("session_summary"):
+		if not session_checkpoint or not session_checkpoint.get("session_summary"):
 			print("❌ MongoDB persistence failed - cannot test restoration")
 			return False
 		
-		print(f"  ✅ MongoDB has session summary (turn_count: {mongo_summary.get('turn_count')})")
-		original_summary=mongo_summary.get("session_summary", "")[:100]
+		print(f"  ✅ MongoDB has session checkpoint (turn_count: {session_checkpoint.get('turn_count')})")
+		original_summary=session_checkpoint.get("session_summary", "")[:100]
 		print(f"  Summary preview: {original_summary}...")
 		
 		# Phase 2: Simulate TTL expiry by clearing Redis

@@ -84,13 +84,13 @@ class DefaultMCPContextAssembler(MCPContextAssemblerProtocol):
 		kb_entries_raw=getattr(business_resources, "kb_entries", [])
 		kb_context=map_raw_kb_to_resolved_context(kb_entries_raw)
 		
-		# Inject cross-session business memory into MCPContext.memory.
+		# Inject cross-session memory into MCPContext.memory.
 		# Step 9 treats memory as variable per-request context and routes it
 		# through SmartContextManager budgeting before prompt assembly.
 		memory={}
-		business_summary=getattr(business_resources, "business_summary", None)
-		if business_summary and isinstance(business_summary, dict):
-			cross_session=business_summary.get("cross_session_context", "")
+		cross_session_memory=getattr(business_resources, "cross_session_memory", None)
+		if cross_session_memory and isinstance(cross_session_memory, dict):
+			cross_session=cross_session_memory.get("cross_session_context", "")
 			if cross_session:
 				memory["previous_session_context"]=cross_session
 		

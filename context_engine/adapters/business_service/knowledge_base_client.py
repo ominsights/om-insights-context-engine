@@ -39,7 +39,7 @@ class BusinessServiceKnowledgeBaseClient(KnowledgeBaseClientProtocol):
 
 	Architecture:
 		ParallelContextLoader
-		  ├── _load_business_summaries()
+		  ├── _load_cross_session_memory()
 		  └── KnowledgeBaseContextClientProtocol  ← this adapter
 	"""
 	

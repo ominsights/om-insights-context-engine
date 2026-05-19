@@ -26,8 +26,8 @@ def _request(**overrides) -> Request:
 	return Request(**data)
 
 
-class _SummaryStore:
-	def get_recent_session_summaries(self, *_args, **_kwargs):
+class _SessionCheckpointStore:
+	def get_recent_cross_session_checkpoints(self, *_args, **_kwargs):
 		return []
 
 
@@ -70,7 +70,7 @@ class _UnavailableRedis:
 
 def test_parallel_context_loader_degrades_when_kb_load_times_out():
 	loader = ParallelContextLoader(
-		summary_store=_SummaryStore(),
+		session_checkpoint_store=_SessionCheckpointStore(),
 		knowledge_base_client=_SlowKBClient(),
 		timeout=0.01,
 	)

@@ -6,7 +6,7 @@ This module provides the ContextLoader class that handles all READ operations
 for session memory, rolling summaries, and related context data.
 
 RESTORATION FEATURE:
-When Redis TTL expires but MongoDB has a session summary, the loader
+When Redis TTL expires but MongoDB has a session checkpoint, the loader
 automatically restores the session context from MongoDB. This provides
 continuity for users who return after the Redis TTL window (default 24hrs).
 """
@@ -20,7 +20,7 @@ from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.language_models import BaseLanguageModel
 
 from context_engine.memory.context_loading.protocols import ContextLoaderProtocol
-from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.session_checkpoints.session_checkpoint_store import SessionCheckpointStore
 from context_engine.memory.session_memory.langchain_history_adapter import LCMessageHistoryAdapter
 from context_engine.memory.session_memory.base_store import BaseSessionMemoryStore
 from context_engine.models.session import SessionContext
@@ -49,12 +49,12 @@ class ContextLoader(ContextLoaderProtocol):
 
 	SESSION RESTORATION:
 	When a user returns after Redis TTL expiry (e.g., 3 days later), the loader
-	checks MongoDB for a persisted session summary. If found, it hydrates Redis
+	checks MongoDB for a persisted session checkpoint. If found, it hydrates Redis
 	with the restored context, providing seamless continuity.
 	"""
 
 	def __init__(self, store: BaseSessionMemoryStore, language_model: BaseLanguageModel, *, max_token_limit: int = 1600,
-				 summary_store: Optional[BusinessSummaryStore] = None) -> None:
+				 session_checkpoint_store: Optional[SessionCheckpointStore] = None) -> None:
 		"""
 		Initialize the Context Loader with storage and LLM dependencies.
 
@@ -62,12 +62,12 @@ class ContextLoader(ContextLoaderProtocol):
 			store: Session memory store for loading conversation history
 			language_model: LLM for summary generation (used by LangChain memory)
 			max_token_limit: Maximum tokens for LangChain's buffer memory (default: 1600)
-			summary_store: Optional business summary store for MongoDB restoration
+			session_checkpoint_store: Optional MongoDB checkpoint store for restoration
 		"""
 		self.store=store
 		self.language_model=language_model
 		self.max_token_limit=max_token_limit
-		self.summary_store=summary_store
+		self.session_checkpoint_store=session_checkpoint_store
 
 	@log_operation(component="ContextLoader")
 	async def load_session_context(self, *, business_id: str, session_id: str, user_id: Optional[str] = None,
@@ -77,7 +77,7 @@ class ContextLoader(ContextLoaderProtocol):
 		Load session context and build LangChain memory object (async).
 
 		This async method allows context loading to run concurrently with other
-		I/O operations (like loading business summaries) to reduce overall
+		I/O operations (like loading cross-session memory) to reduce overall
 		request latency.
 
 		The method:
@@ -90,7 +90,7 @@ class ContextLoader(ContextLoaderProtocol):
 		RESTORATION FLOW (when Redis TTL expired):
 		┌─────────────────────────────────────────────────────────────────┐
 		│ 1. Check Redis → Empty (TTL expired)                            │
-		│ 2. Check MongoDB → Found session summary from turn 10           │
+		│ 2. Check MongoDB → Found session checkpoint from turn 10        │
 		│ 3. Hydrate Redis with:                                          │
 		│    ├─ rolling_summary = MongoDB.session_summary                 │
 		│    ├─ turn_count = 0 (fresh start for compression logic)        │
@@ -135,7 +135,7 @@ class ContextLoader(ContextLoaderProtocol):
 			context=await asyncio.to_thread(self.store.load_context, business_id, session_id, user_id)
 
 			# Check if Redis is empty but MongoDB might have data (TTL expiry case)
-			if (context is None or not context.history) and self.summary_store:
+			if (context is None or not context.history) and self.session_checkpoint_store:
 				context=await self._try_restore_from_mongodb(business_id, session_id, user_id, data_type, context)
 
 			# Safely extract prior summary with multiple fallback levels
@@ -175,7 +175,7 @@ class ContextLoader(ContextLoaderProtocol):
 		Attempt to restore session context from MongoDB when Redis is empty.
 
 		This handles the case where a user returns after Redis TTL expiry
-		(e.g., 3 days later). If MongoDB has a persisted session summary,
+		(e.g., 3 days later). If MongoDB has a persisted session checkpoint,
 		we restore it to Redis for seamless continuity.
 
 		Args:
@@ -189,23 +189,23 @@ class ContextLoader(ContextLoaderProtocol):
 		"""
 		try:
 			# Query MongoDB for this specific session
-			mongo_summary=await asyncio.to_thread(
-				self.summary_store.get_summaries,
+			session_checkpoint=await asyncio.to_thread(
+				self.session_checkpoint_store.get_checkpoint,
 				business_id,
 				data_type,
 				session_id,
 				user_id,
 			)
 
-			# Check if MongoDB has a valid session summary
-			session_summary=mongo_summary.get("session_summary") if mongo_summary else None
+			# Check if MongoDB has a valid rolling summary inside the checkpoint.
+			session_summary=session_checkpoint.get("session_summary") if session_checkpoint else None
 
 			if not session_summary:
 				# No MongoDB data - this is truly a new session or short session that never persisted
 				return existing_context
 
 			# MongoDB has data! Restore the session
-			restored_turn_count=mongo_summary.get("turn_count", 0)
+			restored_turn_count=session_checkpoint.get("turn_count", 0)
 
 			logger.info("Restoring session from MongoDB (Redis TTL expired)",
 							extra={"business_id": business_id, "session_id": session_id,
@@ -214,7 +214,7 @@ class ContextLoader(ContextLoaderProtocol):
 			# Restore recent messages if available (Enhancement 3)
 			# These provide specific recall instead of just vague summary context
 			restored_messages=[]
-			raw_messages=mongo_summary.get("recent_messages", [])
+			raw_messages=session_checkpoint.get("recent_messages", [])
 			if raw_messages:
 				from context_engine.models.session import ChatMessage
 				for msg_dict in raw_messages:

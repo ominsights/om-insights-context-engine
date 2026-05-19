@@ -12,7 +12,7 @@ provider wiring lives in responsibility-named sub-containers.
 │  ├── config + runtime overrides                                     │
 │  ├── deployment guards                                              │
 │  ├── core (SharedLayer AWS clients)                                 │
-│  ├── mongo_adapter, session_memory_store, summary_store             │
+│  ├── mongo_adapter, session_memory_store, session_checkpoint_store  │
 │  ├── model-provider roles                                           │
 │  └── telemetry_coordinator                                          │
 └─────────────────────────────────────────────────────────────────────┘

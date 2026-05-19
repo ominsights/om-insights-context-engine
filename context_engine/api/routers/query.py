@@ -97,18 +97,18 @@ async def extract_style(body: StyleExtractionRequest):
 @api_handler(debug=False)
 async def get_session_summary(session_id: str, business_id: str = None, user_id: str = None):
 	"""
-	Get the AI-generated session summary from longterm_summaries.
+	Get the AI-generated rolling summary from a session checkpoint.
 
 	Returns the rolling LLM-compressed summary for a session, including
 	turn count and last update time. Used by the UI to show a quick
 	preview of what a session was about (eye icon in session sidebar).
 
-	This reads from the context-engine MongoDB (longterm_summaries),
+	This reads from the context-engine MongoDB session checkpoint collection,
 	NOT from the business-service chat_sessions collection.
 	"""
 	import asyncio
 	container = ContainerManager.get_container()
-	summary_store = container.summary_store()
+	session_checkpoint_store = container.session_checkpoint_store()
 
 	try:
 		# Session summaries are uniquely identified by (business_id, session_id).
@@ -121,10 +121,10 @@ async def get_session_summary(session_id: str, business_id: str = None, user_id:
 		}
 		if user_id:
 			summary_kwargs["user_id"]=user_id
-		doc = await asyncio.to_thread(summary_store.get_summaries, **summary_kwargs)
+		doc = await asyncio.to_thread(session_checkpoint_store.get_checkpoint, **summary_kwargs)
 		if not doc:
 			summary_kwargs["data_type"]="general"
-			doc = await asyncio.to_thread(summary_store.get_summaries, **summary_kwargs)
+			doc = await asyncio.to_thread(session_checkpoint_store.get_checkpoint, **summary_kwargs)
 
 		if not doc:
 			return MCPResponse(success=True, data={

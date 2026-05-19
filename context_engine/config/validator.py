@@ -23,7 +23,13 @@ class ConfigValidator(BaseConfigValidator):
 	Adds MCP server structure validation.
 	"""
 
-	REQUIRED_KEYS=["mongo.uri", "mongo.db_name", "mongo.collection_name", "mcp.servers", "llm.model"]
+	REQUIRED_KEYS=[
+		"mongo.uri",
+		"mongo.db_name",
+		"mongo.session_checkpoint_collection_name",
+		"mcp.servers",
+		"llm.model",
+	]
 
 	# YAML shape required by DI providers. These paths must exist even when a
 	# local value is intentionally empty (for example API keys injected by env).
@@ -48,7 +54,7 @@ class ConfigValidator(BaseConfigValidator):
 		"post_llm.dispatch_mode", "post_llm.timeout_seconds", "post_llm.max_inflight_tasks",
 		"post_llm.kb_usage_timeout_seconds", "post_llm.post_turn_hook_timeout_seconds",
 		"post_llm.persistence.max_workers", "post_llm.persistence.session_timeout_seconds",
-		"post_llm.persistence.business_summary_timeout_seconds",
+		"post_llm.persistence.session_checkpoint_timeout_seconds",
 		"post_llm.persistence.mongo_retry_attempts",
 		"post_llm.persistence.mongo_retry_backoff_seconds",
 		"grounding_guard.enabled", "grounding_guard.mode", "grounding_guard.fail_open",
@@ -63,9 +69,9 @@ class ConfigValidator(BaseConfigValidator):
 		"context_needs.cross_session.enabled", "context_needs.kb_candidate_detection.enabled",
 		"context_plan_refinement.min_confidence", "context_plan_refinement.max_history_messages",
 		"context_plan_refinement.timeout_seconds", "context_plan_refinement.max_effective_query_chars",
-		"context_loading.cross_session.enabled", "context_loading.cross_session.max_summaries",
+		"context_loading.cross_session.enabled", "context_loading.cross_session.max_checkpoints",
 		"context_strategy.apply_budgets",
-		"mongo.uri", "mongo.db_name", "mongo.collection_name",
+		"mongo.uri", "mongo.db_name", "mongo.session_checkpoint_collection_name",
 		"mcp.timeout", "mcp.request_deadline_seconds", "mcp.servers",
 		"mcp.servers.default.url", "mcp.servers.default.transport",
 		"mcp.servers.default.timeout_seconds", "mcp.servers.default.read_timeout_seconds",

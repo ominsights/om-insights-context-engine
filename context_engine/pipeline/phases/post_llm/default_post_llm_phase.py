@@ -2,7 +2,7 @@
 """
 Default Post-LLM Phase Implementation.
 
-Handles asynchronous persistence of session memory and business summaries.
+Handles asynchronous persistence of session memory and session checkpoints.
 Runs in background after response is returned to user.
 """
 
@@ -256,7 +256,7 @@ class DefaultPostLLMPhase(PostLLMPhaseProtocol):
 			rollup_applied=result.get("rollup_applied", False),
 			summary_updated=result.get("summary_updated", False),
 			degraded_mode=result.get("degraded_mode", mode=="essential"),
-			mongo_written=result.get("summary_persisted", mongo_written),
+			mongo_written=result.get("session_checkpoint_persisted", mongo_written),
 			kb_usage_tracked=kb_usage_tracked,
 			post_turn_hooks_succeeded=(hook_summary or {}).get("succeeded"),
 			post_turn_hooks_failed=(hook_summary or {}).get("failed"),

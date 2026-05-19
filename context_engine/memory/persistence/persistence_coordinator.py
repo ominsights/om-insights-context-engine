@@ -5,10 +5,6 @@ Persistence Coordinator for handling all post-turn data persistence.
 This module provides the PersistenceCoordinator class that orchestrates
 all WRITE operations after request processing completes.
 
-ENHANCEMENT:
-- Added query cache population after full pipeline responses
-- Cache is populated asynchronously (fire-and-forget)
-- Enables Tier 1 cache hits for future similar queries
 """
 
 import asyncio
@@ -20,11 +16,11 @@ from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 
 from context_engine.memory.compression.protocols import MemoryCompressionProtocol
-from context_engine.memory.persistence.business_summary_checkpoint import BusinessSummaryCheckpointWriter
 from context_engine.memory.persistence.protocols import PersistenceCoordinatorProtocol
+from context_engine.memory.persistence.session_checkpoint_writer import SessionCheckpointWriter
 from context_engine.memory.persistence.session_writer import SessionMemoryWriter
 from context_engine.memory.persistence.turn_metadata import extract_turn_metadata
-from context_engine.memory.business_memory.business_memory_store import BusinessSummaryStore
+from context_engine.memory.session_checkpoints.session_checkpoint_store import SessionCheckpointStore
 from context_engine.memory.session_memory.base_store import BaseSessionMemoryStore
 from context_engine.models.mcp_context import MCPContext
 from context_engine.models.session import SessionContext
@@ -40,7 +36,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 	This coordinator focuses exclusively on WRITE operations:
 	- Persisting session memory updates (Redis/in-memory)
 	- Persisting rolling summary updates (session metadata)
-	- Persisting business summary updates (MongoDB)
+	- Persisting durable session checkpoints (MongoDB)
 	- Future: Analytics, audit logs, user preferences, etc.
 
 	The coordinator does NOT perform any read operations. All context loading
@@ -59,14 +55,14 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 	- Cross-turn persistence using external store (not LangChain's in-process memory)
 	"""
 
-	def __init__(self, session_memory_store: BaseSessionMemoryStore, summary_store: BusinessSummaryStore,
+	def __init__(self, session_memory_store: BaseSessionMemoryStore, session_checkpoint_store: SessionCheckpointStore,
 					 language_model: BaseLanguageModel, *, max_token_limit: int = 1600, rollup_every_n_turns: int = 10,
 					 keep_last_messages: int = 4, compression_enabled: bool = True, compression_threshold: float = 0.8,
 					 compression_target: float = 0.6, compression_keep_recent: int = 3, max_summary_tokens: int = 1600,
 					 compression_strategy: Optional[MemoryCompressionProtocol] = None,
 					 summary_update_every_n_turns: int = 1, mongo_persist_every_n_turns: int = 3,
 					 mongo_keep_messages: int = 16, track_kb_in_summary: bool = True,
-					 session_timeout_seconds: int = 20, business_summary_timeout_seconds: int = 5,
+					 session_timeout_seconds: int = 20, session_checkpoint_timeout_seconds: int = 5,
 					 mongo_retry_attempts: int = 2, mongo_retry_backoff_seconds: float = 1.0,
 					 max_workers: int = 8, ) -> None:
 		"""
@@ -74,7 +70,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 
 		Args:
 			session_memory_store: Store for persisting session memory (Redis/in-memory)
-			summary_store: Store for persisting business summaries (MongoDB)
+			session_checkpoint_store: Store for durable session-memory checkpoints (MongoDB)
 			language_model: LLM for generating conversation summaries
 			max_token_limit: Maximum tokens for LangChain's buffer memory (default: 1600)
 			rollup_every_n_turns: Number of turns before triggering history rollup (default: 10)
@@ -87,7 +83,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			compression_strategy: Optional injectable compression strategy. DI owns construction.
 		"""
 		self.session_memory_store=session_memory_store
-		self.summary_store=summary_store
+		self.session_checkpoint_store=session_checkpoint_store
 		self.language_model=language_model
 		self.max_token_limit=max_token_limit
 		self.rollup_every_n_turns=rollup_every_n_turns
@@ -100,7 +96,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		self.mongo_keep_messages=mongo_keep_messages
 		self.track_kb_in_summary=track_kb_in_summary
 		self.session_timeout_seconds=session_timeout_seconds
-		self.business_summary_timeout_seconds=business_summary_timeout_seconds
+		self.session_checkpoint_timeout_seconds=session_checkpoint_timeout_seconds
 		self.mongo_retry_attempts=max(1, mongo_retry_attempts)
 		self.mongo_retry_backoff_seconds=max(0.0, mongo_retry_backoff_seconds)
 		self._executor=ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ce-persist")
@@ -116,8 +112,8 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			summary_update_every_n_turns=summary_update_every_n_turns,
 			compression_strategy=self.compression_strategy,
 		)
-		self._summary_checkpoint_writer=BusinessSummaryCheckpointWriter(
-			summary_store,
+		self._session_checkpoint_writer=SessionCheckpointWriter(
+			session_checkpoint_store,
 			mongo_persist_every_n_turns=mongo_persist_every_n_turns,
 			mongo_keep_messages=mongo_keep_messages,
 			mongo_retry_attempts=mongo_retry_attempts,
@@ -135,10 +131,10 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 
 		This method orchestrates two persistence operations in sequence:
 		1. Session memory persistence (Redis/in-memory) - includes compression and rollup
-		2. Business summary persistence (MongoDB) - long-term user intent insights
+		2. Session checkpoint persistence (MongoDB) - durable restore/cross-session recall
 
-		Sequential execution is required because business summary generation depends on
-		the turn_count from session persistence to determine when to generate summaries.
+		Sequential execution is required because checkpoint persistence depends on the
+		turn_count from session persistence to determine when to write a checkpoint.
 
 		The session memory persistence includes:
 		- Saving the user/AI exchange to memory
@@ -146,10 +142,10 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		- Deterministic rollup every N turns
 		- Updating rolling summaries and metadata
 
-		The business summary persistence includes:
-		- Generating user intent summaries every 5 turns (configurable)
-		- Storing per-session summaries in MongoDB
-		- Capturing what users are looking for to help business owners make decisions
+		The session checkpoint persistence includes:
+		- Storing the rolling summary every N turns (configurable)
+		- Storing recent messages for Redis TTL restoration
+		- Providing bounded cross-session recall by querying other session checkpoints
 
 		Args:
 			business_id: Unique identifier for the business/tenant
@@ -163,10 +159,10 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 		Returns:
 			Dictionary containing persistence metrics:
 				- session_persisted: Whether session memory was persisted successfully
-				- summaries_updated: Whether business summaries were updated successfully
+				- session_checkpoint_persisted: Whether MongoDB checkpoint persistence succeeded
 				- compression_applied: Whether compression was triggered
 				- rollup_applied: Whether rollup was triggered
-				- summary_generated: Whether business summary was generated this turn
+				- summary_updated: Whether rolling summary was generated or updated this turn
 				- timings: Sub-timers for each persistence operation (ms)
 
 		Raises:
@@ -192,48 +188,50 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 				timeout=self.session_timeout_seconds,
 			)
 
-			# Get actual_turn_for_mongo (never resets) for business summary tracking
+			# Get actual_turn_for_mongo (never resets) for checkpoint cadence.
 			# This is the true cumulative turn count, not affected by rollup resets
 			actual_turn_for_mongo=session_result.get("actual_turn_for_mongo", session_result.get("total_turns", 0))
 			rolling_summary=session_result.get("rolling_summary", "")
 			conversation_history=langchain_memory.chat_memory.messages
-			summary_result={"timings": {"mongo_write_ms": 0.0}, "summary_persisted": False}
+			checkpoint_result={"timings": {"mongo_write_ms": 0.0}, "session_checkpoint_persisted": False}
 			persistence_errors=[]
 			skipped_steps=[]
 			if mode=="full":
 				try:
-					summary_result=await self._run_blocking(
-						self._summary_checkpoint_writer.persist,
+					checkpoint_result=await self._run_blocking(
+						self._session_checkpoint_writer.persist,
 						mcp_context,
 						actual_turn_for_mongo,
 						conversation_history,
 						rolling_summary,
-						timeout=self.business_summary_timeout_seconds,
+						timeout=self.session_checkpoint_timeout_seconds,
 					)
 				except Exception as exc:
 					logger.warning(
-						f"Business summary persistence failed for session {session_id}: {exc}",
+						f"Session checkpoint persistence failed for session {session_id}: {exc}",
 						business_id=business_id,
 						session_id=session_id,
 						error_type=type(exc).__name__,
-						persistence_stage="business_summary",
+						persistence_stage="session_checkpoint",
 					)
-					persistence_errors.append("business_summary_persist_failed")
+					persistence_errors.append("session_checkpoint_persist_failed")
 			else:
-				skipped_steps.append("business_summary_checkpoint")
+				skipped_steps.append("session_checkpoint")
 
 			persist_total_ms=(time.time() - persist_start) * 1000
 
 			# Combine timing metrics from both operations
 			timings={"persist_total_ms": persist_total_ms, **session_result.get("timings", {}),
-					 **summary_result.get("timings", {})}
+					 **checkpoint_result.get("timings", {})}
 
 			logger.info(f"Turn persistence completed successfully for session {session_id}",
 						extra={"business_id": business_id, "session_id": session_id, "session_result": session_result,
-							   "summary_persisted": summary_result.get("summary_persisted", False), "timings": timings})
+							   "session_checkpoint_persisted": checkpoint_result.get("session_checkpoint_persisted", False),
+							   "timings": timings})
 
-			return {"session_persisted": True, "summaries_updated": summary_result.get("summary_persisted", False),
-					"summary_persisted": summary_result.get("summary_persisted", False), "timings": timings,
+			return {"session_persisted": True,
+					"session_checkpoint_persisted": checkpoint_result.get("session_checkpoint_persisted", False),
+					"timings": timings,
 					"mode": mode, "skipped_steps": skipped_steps, "errors": persistence_errors,
 					**{k: v for k, v in session_result.items() if k not in ("timings", "rolling_summary")}}
 
