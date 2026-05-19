@@ -65,70 +65,105 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 		Returns:
 			ParallelLoadResult containing loaded data, timing info, and any errors
 		"""
+		logger.info(f"Starting parallel context loading for business_id={request.business_id}, "
+					f"session_id={getattr(request, 'session_id', 'none')}")
+		cross_session_result, kb_result=await asyncio.gather(
+			self.load_cross_session_context(request=request, context_needs=context_needs),
+			self.load_kb_context(request=request, context_needs=context_needs),
+		)
+		return self._combine_results(cross_session_result, kb_result)
+
+	async def load_cross_session_context(self, *, request: Any, context_needs: Any = None) -> ParallelLoadResult:
+		"""Load only cross-session memory for recipes that need it."""
 		business_id=request.business_id
 		user_id=getattr(request, "user_id", None)
 		session_id=getattr(request, "session_id", "none")
 		data_type=getattr(request, "data_type", None)
 
-		logger.info(f"Starting parallel context loading for business_id={business_id}, "
-					f"session_id={session_id}")
+		if not self._should_load_cross_session(context_needs):
+			logger.debug("Skipping cross-session memory for request",
+						 business_id=business_id, session_id=session_id,
+						 context_needs=context_needs.model_dump() if hasattr(context_needs, "model_dump") else None)
+			return ParallelLoadResult(cross_session_memory={}, kb_entries=[])
 
-		tasks: Dict[str, Any]={}
-
-		if self._should_load_cross_session(context_needs):
-			tasks["cross_session_memory"]=self._load_cross_session_memory(
+		name, result, elapsed, error=await self._execute_with_timeout(
+			"cross_session_memory",
+			self._load_cross_session_memory(
 				business_id=business_id,
 				data_type=data_type,
 				current_session_id=session_id,
 				user_id=user_id,
+			),
+		)
+		if error:
+			return ParallelLoadResult(cross_session_memory={}, kb_entries=[], load_times={name: elapsed}, errors=[error])
+		logger.info(f"Loaded {name} in {elapsed:.3f}s")
+		return ParallelLoadResult(cross_session_memory=result or {}, kb_entries=[], load_times={name: elapsed})
+
+	async def load_kb_context(self, *, request: Any, context_needs: Any = None) -> ParallelLoadResult:
+		"""Load only Knowledge Base entries for recipes that need them."""
+		if not self.knowledge_base_client or not self.kb_enabled:
+			return ParallelLoadResult(cross_session_memory={}, kb_entries=[])
+
+		task=self._build_kb_load_task(request=request, context_needs=context_needs)
+		if task is None:
+			return ParallelLoadResult(cross_session_memory={}, kb_entries=[])
+
+		name, result, elapsed, error=await self._execute_with_timeout("kb_entries", task)
+		if error:
+			return ParallelLoadResult(cross_session_memory={}, kb_entries=[], load_times={name: elapsed}, errors=[error])
+		logger.info(f"Loaded {name} in {elapsed:.3f}s")
+		return ParallelLoadResult(cross_session_memory={}, kb_entries=result or [], load_times={name: elapsed})
+
+	def _build_kb_load_task(self, *, request: Any, context_needs: Any = None):
+		filters=getattr(request, "filters", {}) or {}
+		metadata=getattr(request, "metadata", {}) or {}
+		kb_entry_ids=self._normalize_entry_ids(metadata.get("kb_entry_ids"))
+
+		if kb_entry_ids:
+			# User-selected KB wins. The user deliberately chose exact entries,
+			# so selective artifacts like templates/checklists are allowed here.
+			return self.knowledge_base_client.load_kb_entries(
+				business_id=request.business_id,
+				domain=getattr(request, "domain", None),
+				subdomain=filters.get("subdomain"),
+				project_id=filters.get("project_id"),
+				document_id=filters.get("document_id"),
+				active_tools=getattr(request, "active_tools", []),
+				entry_ids=kb_entry_ids,
 			)
-		else:
-			logger.debug("Skipping cross-session memory for request",
-						 business_id=business_id, session_id=session_id,
-						 context_needs=context_needs.model_dump() if hasattr(context_needs, "model_dump") else None)
+		if getattr(context_needs, "candidate_kb_needed", False):
+			# Detector-triggered KB is intentionally conservative: only ambient,
+			# user-configured auto-apply policies/style/terminology are loaded.
+			return self.knowledge_base_client.load_auto_apply_ambient_entries(
+				business_id=request.business_id,
+				domain=getattr(request, "domain", None),
+				subdomain=filters.get("subdomain"),
+				project_id=filters.get("project_id"),
+				document_id=filters.get("document_id"),
+				active_tools=getattr(request, "active_tools", []),
+			)
+		return None
 
-		if self.knowledge_base_client and self.kb_enabled:
-			filters=getattr(request, "filters", {}) or {}
-			metadata=getattr(request, "metadata", {}) or {}
-			kb_entry_ids=self._normalize_entry_ids(metadata.get("kb_entry_ids"))
-
-			if kb_entry_ids:
-				# User-selected KB wins. The user deliberately chose exact entries,
-				# so selective artifacts like templates/checklists are allowed here.
-				tasks["kb_entries"]=self.knowledge_base_client.load_kb_entries(
-					business_id=business_id,
-					domain=getattr(request, "domain", None),
-					subdomain=filters.get("subdomain"),
-					project_id=filters.get("project_id"),
-					document_id=filters.get("document_id"),
-					active_tools=getattr(request, "active_tools", []),
-					entry_ids=kb_entry_ids,
-				)
-			elif getattr(context_needs, "candidate_kb_needed", False):
-				# Detector-triggered KB is intentionally conservative: only ambient,
-				# user-configured auto-apply policies/style/terminology are loaded.
-				tasks["kb_entries"]=self.knowledge_base_client.load_auto_apply_ambient_entries(
-					business_id=business_id, domain=getattr(request, "domain", None),
-					subdomain=filters.get("subdomain"), project_id=filters.get("project_id"),
-					document_id=filters.get("document_id"), active_tools=getattr(request, "active_tools", []), )
-
-		results={}
+	@staticmethod
+	def _combine_results(*results: ParallelLoadResult) -> ParallelLoadResult:
+		cross_session_memory={}
+		kb_entries=[]
 		load_times={}
 		errors=[]
-
-		task_results=await asyncio.gather(*[self._execute_with_timeout(name, task) for name, task in tasks.items()],
-										  return_exceptions=False, )
-
-		for name, result, elapsed, error in task_results:
-			results[name]=result
-			load_times[name]=elapsed
-			if error:
-				errors.append(error)
-			else:
-				logger.info(f"Loaded {name} in {elapsed:.3f}s")
-
-		return ParallelLoadResult(cross_session_memory=results.get("cross_session_memory") or {},
-								  kb_entries=results.get("kb_entries") or [], load_times=load_times, errors=errors, )
+		for result in results:
+			if result.cross_session_memory:
+				cross_session_memory=result.cross_session_memory
+			if result.kb_entries:
+				kb_entries.extend(result.kb_entries)
+			load_times.update(result.load_times or {})
+			errors.extend(result.errors or [])
+		return ParallelLoadResult(
+			cross_session_memory=cross_session_memory,
+			kb_entries=kb_entries,
+			load_times=load_times,
+			errors=errors,
+		)
 
 	def _should_load_cross_session(self, context_needs: Any) -> bool:
 		"""Cross-session context is opt-in per request, not always-on."""

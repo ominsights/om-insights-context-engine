@@ -11,14 +11,18 @@ from context_engine.fusion.protocols import (
     PromptBuilderProtocol,
 )
 from context_engine.memory.context_loading.protocols import ContextLoaderProtocol, ParallelLoaderProtocol
+from context_engine.pipeline.parallel import ParallelStepGroup
 from context_engine.pipeline.runner import PipelineRunner
 from context_engine.pipeline.steps.pre_llm import (
     ContextNeedsStep,
     ContextPlanRefinementStep,
+    CrossSessionLoadingStep,
+    KnowledgeBaseLoadingStep,
     MCPContextAssemblyStep,
     PromptBuildStep,
-    SessionAndResourceLoadingStep,
+    SessionMemoryLoadingStep,
     ToolExecutionStep,
+    context_loading_metadata,
 )
 
 
@@ -38,7 +42,16 @@ def build_pre_llm_pipeline(
         name="pre_llm",
         steps=[
             ContextNeedsStep(context_needs_detector),
-            SessionAndResourceLoadingStep(context_loader, parallel_loader),
+            ParallelStepGroup(
+                name="context_loading",
+                stage_name="context_loading",
+                steps=[
+                    SessionMemoryLoadingStep(context_loader),
+                    KnowledgeBaseLoadingStep(parallel_loader),
+                    CrossSessionLoadingStep(parallel_loader),
+                ],
+                metadata_builder=context_loading_metadata,
+            ),
             ContextPlanRefinementStep(context_plan_refiner, active_focus_resolver),
             MCPContextAssemblyStep(mcp_assembler),
             ToolExecutionStep(tool_executor),

@@ -1,6 +1,11 @@
 """Composable Pre-LLM capability steps."""
 
-from context_engine.pipeline.steps.pre_llm.context_loading import SessionAndResourceLoadingStep
+from context_engine.pipeline.steps.pre_llm.context_loading import (
+    CrossSessionLoadingStep,
+    KnowledgeBaseLoadingStep,
+    SessionMemoryLoadingStep,
+    context_loading_metadata,
+)
 from context_engine.pipeline.steps.pre_llm.context_needs import ContextNeedsStep
 from context_engine.pipeline.steps.pre_llm.context_plan_refinement import ContextPlanRefinementStep
 from context_engine.pipeline.steps.pre_llm.mcp_context_assembly import MCPContextAssemblyStep
@@ -9,7 +14,10 @@ from context_engine.pipeline.steps.pre_llm.tool_execution import ToolExecutionSt
 
 __all__ = [
     "ContextNeedsStep",
-    "SessionAndResourceLoadingStep",
+    "SessionMemoryLoadingStep",
+    "KnowledgeBaseLoadingStep",
+    "CrossSessionLoadingStep",
+    "context_loading_metadata",
     "ContextPlanRefinementStep",
     "MCPContextAssemblyStep",
     "ToolExecutionStep",
