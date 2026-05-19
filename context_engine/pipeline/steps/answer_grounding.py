@@ -41,6 +41,6 @@ class AnswerGroundingStep(PipelineStepProtocol):
             if context.kb_refinement_triggered
             else None,
             tracker=context.tracker,
-            cache_tier=None,
+            cache_tier=context.cache_tier,
         )
         return context

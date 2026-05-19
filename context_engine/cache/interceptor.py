@@ -67,6 +67,7 @@ class CacheInterceptor:
     def __init__(
         self,
         service: ContextEngineRequestProcessorProtocol,
+        semantic_cache_service: Optional[ContextEngineRequestProcessorProtocol] = None,
         tiered_cache: Optional[ResponseCacheProtocol] = None,
         enabled: bool = True,
         session_memory_store: Optional[Any] = None,
@@ -74,6 +75,7 @@ class CacheInterceptor:
         post_turn_hook_timeout_seconds: float = 5.0,
     ):
         self.service = service
+        self.semantic_cache_service = semantic_cache_service
         self.cache = tiered_cache
         self.enabled = enabled and tiered_cache is not None
         self.recipe_name = getattr(getattr(service, "recipe", None), "name", None)
@@ -94,6 +96,12 @@ class CacheInterceptor:
         """Process request with response-cache interception."""
         trace_id = trace_id or "unknown"
         interceptor_warnings = []
+        selected_service = self.service
+        cache_tier = None
+        cache_hit = False
+        semantic_service_missing = False
+
+        self._drop_session_cache_payload(request)
 
         # ── PASSTHROUGH MODE (cache disabled) ────────────────────
         if not self.enabled:
@@ -172,16 +180,33 @@ class CacheInterceptor:
                         )
                         return bundle
                     elif tier == "semantic":
-                        # Pass through with payload attached so the conversational recipe uses the semantic-cache continuation step.
-                        if getattr(request, "metadata", None) is None:
-                            request.metadata = {}
-                        request.metadata["session_cache_payload"] = cached
-                        # Do not return here; the recipe still synthesizes and dispatches Post-LLM work.
+                        valid, reason = self._validate_semantic_cache_payload(cached)
+                        if not valid:
+                            logger.warning(
+                                f"[{trace_id}] Semantic cache payload rejected: {reason}"
+                            )
+                            interceptor_warnings.append(
+                                {
+                                    "code": "CACHE_BYPASSED",
+                                    "message": f"Semantic cache payload rejected: {reason}",
+                                    "stage": "cache_intercept",
+                                    "severity": "warning",
+                                }
+                            )
+                        else:
+                            if self.semantic_cache_service is None:
+                                semantic_service_missing = True
+                            else:
+                                self._attach_session_cache_payload(request, cached)
+                                selected_service = self.semantic_cache_service
+                                cache_tier = "semantic"
+                                cache_hit = True
 
-                logger.debug(
-                    f"[{trace_id}] Response cache miss for business {request.business_id} "
-                    f"(check_time: {cache_check_time * 1000:.2f}ms)"
-                )
+                if not cache_hit:
+                    logger.debug(
+                        f"[{trace_id}] Response cache miss for business {request.business_id} "
+                        f"(check_time: {cache_check_time * 1000:.2f}ms)"
+                    )
 
             except Exception as e:
                 logger.warning(f"[{trace_id}] Cache read failed, skipping: {e}")
@@ -194,17 +219,15 @@ class CacheInterceptor:
                     }
                 )
 
-        # ── SERVICE CALL (full pipeline) ─────────────────────────
-        service_start = time.time()
-        result = await self.service.process_request(request, trace_id)
-        service_time = time.time() - service_start
+        if semantic_service_missing:
+            raise RuntimeError(
+                "CacheInterceptor semantic_cache_service is required for semantic cache hits"
+            )
 
-        # Did it use semantic cache?
-        cache_tier = None
-        cache_hit = False
-        if request.metadata and request.metadata.get("session_cache_payload"):
-            cache_tier = "semantic"
-            cache_hit = True
+        # ── SERVICE CALL (full or semantic-continuation recipe) ──
+        service_start = time.time()
+        result = await selected_service.process_request(request, trace_id)
+        service_time = time.time() - service_start
 
         # ── RESPONSE CACHE WRITE (fire-and-forget) ───────────────
         if is_response_cacheable(result) and not cache_hit:
@@ -235,6 +258,39 @@ class CacheInterceptor:
             result.public.execution_warnings = interceptor_warnings + existing
 
         return result
+
+    @staticmethod
+    def _drop_session_cache_payload(request: Request) -> None:
+        """Ensure only the interceptor can attach semantic-cache continuation input."""
+        metadata = getattr(request, "metadata", None)
+        if isinstance(metadata, dict):
+            metadata.pop("session_cache_payload", None)
+
+    @staticmethod
+    def _attach_session_cache_payload(
+        request: Request, payload: Dict[str, Any]
+    ) -> None:
+        if getattr(request, "metadata", None) is None:
+            request.metadata = {}
+        request.metadata["session_cache_payload"] = payload
+
+    @staticmethod
+    def _validate_semantic_cache_payload(payload: Any) -> tuple[bool, str | None]:
+        if not isinstance(payload, dict):
+            return False, "payload is not an object"
+        response = payload.get("response")
+        if response is not None and not isinstance(response, str):
+            return False, "response is not a string"
+        tool_results = payload.get("tool_results", [])
+        if tool_results is not None and not isinstance(tool_results, list):
+            return False, "tool_results is not a list"
+        context_strategy = payload.get("context_strategy")
+        if context_strategy is not None and not isinstance(context_strategy, dict):
+            return False, "context_strategy is not an object"
+        response_mode = payload.get("response_mode")
+        if response_mode is not None and not isinstance(response_mode, str):
+            return False, "response_mode is not a string"
+        return True, None
 
     def _schedule_exact_cache_hit_hooks(
         self,

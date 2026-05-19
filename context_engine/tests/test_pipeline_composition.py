@@ -20,6 +20,10 @@ from context_engine.pipeline.recipes.conversational_query import (
     ConversationalQueryRecipe,
     build_conversational_query_pre_llm_runner,
 )
+from context_engine.pipeline.recipes.conversational_semantic_cache_continuation import (
+    ConversationalSemanticCacheContinuationRecipe,
+    build_conversational_semantic_cache_pre_llm_runner,
+)
 from context_engine.pipeline.recipes.structured_extraction import (
     StructuredExtractionRecipe,
     build_structured_extraction_pre_llm_runner,
@@ -71,6 +75,13 @@ def _structured_pre_llm_runner() -> PipelineRunner:
         mcp_assembler=object(),
         tool_executor=object(),
         context_needs_detector=None,
+    )
+
+
+def _semantic_cache_pre_llm_runner() -> PipelineRunner:
+    return build_conversational_semantic_cache_pre_llm_runner(
+        session_memory_store=None,
+        summarization_language_model=None,
     )
 
 
@@ -362,13 +373,10 @@ def test_conversational_query_recipe_preserves_canonical_step_order_without_extr
         post_llm_executor=object(),
         kb_refinement_executor=None,
         grounding_guard_executor=_grounding_executor(),
-        session_memory_store=None,
-        summarization_language_model=None,
     )
 
     assert recipe._runner.name == "conversational_query"
     assert [step.name for step in recipe._runner.steps] == [
-        "semantic_cache_continuation",
         "conversational_query_pre_llm",
         "llm_synthesis",
         "kb_refinement",
@@ -377,6 +385,42 @@ def test_conversational_query_recipe_preserves_canonical_step_order_without_extr
         "public_response",
     ]
     assert "structured_response" not in [step.name for step in recipe._runner.steps]
+
+
+def test_semantic_cache_continuation_recipe_is_dedicated_cache_hit_path():
+    recipe = ConversationalSemanticCacheContinuationRecipe(
+        pre_llm_runner=_semantic_cache_pre_llm_runner(),
+        llm_executor=object(),
+        post_llm_executor=object(),
+        grounding_guard_executor=_grounding_executor(),
+    )
+
+    assert recipe._runner.name == "conversational_semantic_cache_continuation"
+    assert [step.name for step in recipe._runner.steps] == [
+        "conversational_semantic_cache_pre_llm",
+        "llm_synthesis",
+        "answer_grounding",
+        "post_llm",
+        "public_response",
+    ]
+    assert "kb_refinement" not in [step.name for step in recipe._runner.steps]
+
+
+@pytest.mark.asyncio
+async def test_semantic_cache_pre_llm_profile_rejects_malformed_payload():
+    context = PipelineContext(
+        request=Request(
+            request_id="req",
+            business_id="biz",
+            query="hello",
+            metadata={"session_cache_payload": {"response": ["not", "text"]}},
+        ),
+        tracker=_Tracker(),
+        recipe_name="conversational_semantic_cache_continuation",
+    )
+
+    with pytest.raises(RuntimeError, match="response.*string"):
+        await _semantic_cache_pre_llm_runner().run(context)
 
 
 def test_structured_extraction_recipe_is_dedicated_raw_json_path():
@@ -521,8 +565,6 @@ async def test_conversational_recipe_fails_at_profile_boundary_before_llm():
         post_llm_executor=object(),
         kb_refinement_executor=None,
         grounding_guard_executor=_grounding_executor(),
-        session_memory_store=None,
-        summarization_language_model=None,
     )
 
     with pytest.raises(RuntimeError, match="did not satisfy output contract"):

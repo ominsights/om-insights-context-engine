@@ -22,9 +22,6 @@ from context_engine.pipeline.steps.run_pre_llm_profile import (
     RunPreLLMProfileStep,
 )
 from context_engine.pipeline.steps.public_response import PublicResponseStep
-from context_engine.pipeline.steps.semantic_cache_continuation import (
-    SemanticCacheContinuationStep,
-)
 
 
 class ConversationalQueryRecipe:
@@ -40,8 +37,6 @@ class ConversationalQueryRecipe:
         post_llm_executor: PostLLMExecutorProtocol,
         kb_refinement_executor: KBRefinementExecutorProtocol | None,
         grounding_guard_executor: GroundingGuardExecutor,
-        session_memory_store,
-        summarization_language_model,
     ):
         self.pre_llm_runner = pre_llm_runner
         self.llm_executor = llm_executor
@@ -51,13 +46,6 @@ class ConversationalQueryRecipe:
         self._runner = PipelineRunner(
             name=self.name,
             steps=[
-                SemanticCacheContinuationStep(
-                    llm_executor=llm_executor,
-                    post_llm_executor=post_llm_executor,
-                    session_memory_store=session_memory_store,
-                    summarization_language_model=summarization_language_model,
-                    grounding_guard_executor=grounding_guard_executor,
-                ),
                 RunPreLLMProfileStep(
                     pre_llm_runner,
                     name="conversational_query_pre_llm",

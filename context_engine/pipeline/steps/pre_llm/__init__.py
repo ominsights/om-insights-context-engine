@@ -17,6 +17,9 @@ from context_engine.pipeline.steps.pre_llm.prompt_build import PromptBuildStep
 from context_engine.pipeline.steps.pre_llm.result_build import (
     ToolResultPreLLMResultStep,
 )
+from context_engine.pipeline.steps.pre_llm.semantic_cache_context import (
+    SemanticCacheContextStep,
+)
 from context_engine.pipeline.steps.pre_llm.tool_execution import ToolExecutionStep
 
 __all__ = [
@@ -30,4 +33,5 @@ __all__ = [
     "ToolExecutionStep",
     "PromptBuildStep",
     "ToolResultPreLLMResultStep",
+    "SemanticCacheContextStep",
 ]
