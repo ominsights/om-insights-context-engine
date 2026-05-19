@@ -25,8 +25,16 @@ from context_engine.pipeline.phases.kb_refinement.default_kb_refinement_phase im
 from context_engine.pipeline.phases.kb_refinement.style_extractor import StyleExtractor
 from context_engine.pipeline.phases.llm.default_llm_phase import DefaultLLMPhase
 from context_engine.pipeline.phases.post_llm.default_post_llm_phase import DefaultPostLLMPhase
-from context_engine.pipeline.phases.pre_llm.default_pre_llm_phase import DefaultPreLLMPhase
-from context_engine.pipeline.orchestrator import ContextEnginePipelineOrchestrator
+from context_engine.pipeline.processor import RecipeRequestProcessor
+from context_engine.pipeline.recipes.conversational_query import (
+    ConversationalQueryRecipe,
+    build_conversational_query_pre_llm_runner,
+)
+from context_engine.pipeline.recipes.structured_extraction import (
+    StructuredExtractionRecipe,
+    build_structured_extraction_pre_llm_runner,
+)
+from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("context-engine")
@@ -57,7 +65,7 @@ class ContextEngineContainer(CoreInfraContainer):
     Read top-to-bottom as the Context Engine story:
     cache policy -> MCP tools -> context loading -> prompt fusion ->
     model routing -> answer quality -> post-turn persistence -> phases ->
-    service -> cache interceptor.
+    named recipes -> route processors -> cache interceptor.
 
     Public provider names from the prior flat container are preserved as aliases
     so existing routers, handlers, tests, and bootstrap code keep working.
@@ -136,6 +144,12 @@ class ContextEngineContainer(CoreInfraContainer):
     grounding_mode_deriver = answer_quality.grounding_mode_deriver
     grounding_evidence_extractor = answer_quality.grounding_evidence_extractor
     grounding_guard = answer_quality.grounding_guard
+    answer_grounding_step = providers.Singleton(
+        AnswerGroundingStep,
+        grounding_guard=grounding_guard,
+        grounding_mode_deriver=grounding_mode_deriver,
+        grounding_evidence_extractor=grounding_evidence_extractor,
+    )
     post_turn_hooks = providers.List(eval_event_writer)
 
     # Step 6: Memory and summary persistence after the response is returned.
@@ -149,9 +163,20 @@ class ContextEngineContainer(CoreInfraContainer):
     )
     persistence_coordinator = post_turn.persistence_coordinator
 
-    # Phase 1: Pre-LLM. Loads context, executes MCP tools, and builds the prompt.
-    pre_llm_phase = providers.Singleton(
-        DefaultPreLLMPhase,
+    # Recipe-owned Pre-LLM profiles. Each route composes the profile it needs.
+    conversational_query_pre_llm_runner = providers.Singleton(
+        build_conversational_query_pre_llm_runner,
+        context_loader=context_loader,
+        parallel_loader=parallel_context_loader,
+        mcp_assembler=mcp_context_assembler,
+        tool_executor=mcp.tool_stage_adapter,
+        prompt_builder=prompt_builder,
+        context_plan_refiner=context_plan_refiner,
+        context_needs_detector=context_needs_detector,
+        active_focus_resolver=active_focus_resolver,
+    )
+    structured_extraction_pre_llm_runner = providers.Singleton(
+        build_structured_extraction_pre_llm_runner,
         context_loader=context_loader,
         parallel_loader=parallel_context_loader,
         mcp_assembler=mcp_context_assembler,
@@ -199,19 +224,33 @@ class ContextEngineContainer(CoreInfraContainer):
         post_turn_hook_timeout_seconds=CoreInfraContainer.post_llm_settings.provided.post_turn_hook_timeout_seconds,
     )
 
-    # Canonical turn service. The grounding guard is an inline collaborator, not a phase.
-    context_engine_service = providers.Singleton(
-        ContextEnginePipelineOrchestrator,
-        pre_llm_phase=pre_llm_phase,
+    # Named route recipes. Each public route resolves to exactly one recipe.
+    conversational_query_recipe = providers.Singleton(
+        ConversationalQueryRecipe,
+        pre_llm_runner=conversational_query_pre_llm_runner,
         llm_phase=llm_phase,
         post_llm_phase=post_llm_phase,
-        telemetry=CoreInfraContainer.telemetry_coordinator,
         kb_refinement_phase=kb_refinement_phase,
+        grounding_step=answer_grounding_step,
         session_memory_store=CoreInfraContainer.session_memory_store,
         summarization_language_model=CoreInfraContainer.summarization_llm,
-        grounding_guard=grounding_guard,
-        grounding_mode_deriver=grounding_mode_deriver,
-        grounding_evidence_extractor=grounding_evidence_extractor,
+    )
+    structured_extraction_recipe = providers.Singleton(
+        StructuredExtractionRecipe,
+        pre_llm_runner=structured_extraction_pre_llm_runner,
+    )
+
+    # Route processors. The compatibility alias `context_engine_service` is the
+    # conversational query processor used by `/v1/context-engine`.
+    context_engine_service = providers.Singleton(
+        RecipeRequestProcessor,
+        recipe=conversational_query_recipe,
+        telemetry=CoreInfraContainer.telemetry_coordinator,
+    )
+    structured_extraction_processor = providers.Singleton(
+        RecipeRequestProcessor,
+        recipe=structured_extraction_recipe,
+        telemetry=CoreInfraContainer.telemetry_coordinator,
     )
 
     # Entry provider used by handler.py. Exact cache hits can bypass the service.

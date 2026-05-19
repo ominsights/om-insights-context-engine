@@ -1,1 +1,1 @@
-"""Named pipeline recipes and continuation paths."""
+"""Named route-level pipeline recipes."""

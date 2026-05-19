@@ -1,11 +1,11 @@
-"""Answer grounding step wrapper for the canonical query recipe."""
+"""Answer-grounding pipeline step for conversational query recipes."""
 
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol
 from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
 
 
-class QueryAnswerGroundingStep(PipelineStepProtocol):
+class GroundedAnswerStep(PipelineStepProtocol):
     """Run the no-IO grounding guard after KB refinement and before response build."""
 
     name = "answer_grounding"

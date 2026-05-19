@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request as FastAPIRequest
 
-from context_engine.handler import process_request
+from context_engine.handler import process_structured_extraction_request
 from context_engine.models.mcp_response import MCPResponse
 from context_engine.security.auth import verify_api_key
 from context_engine.pipeline.recipes.structured_extraction.models import StructuredExtractionRequest
@@ -31,7 +31,8 @@ async def extract_structured(
     """Run a structured extraction through the CE pipeline.
 
     The calling service owns prompt assembly and response interpretation.
-    CE provides orchestration: tool execution, LLM invocation, and token tracking.
+    CE provides orchestration: scoped tool execution, response normalization,
+    and token tracking.
     """
 
     trace_id = getattr(request.state, "trace_id", None)
@@ -39,7 +40,7 @@ async def extract_structured(
     ce_request = build_structured_extraction_request(body, trace_id=trace_id)
 
     try:
-        response_bundle = await process_request(ce_request, trace_id)
+        response_bundle = await process_structured_extraction_request(ce_request, trace_id)
     except Exception as exc:
         logger.warning(
             "Structured extraction failed",

@@ -12,7 +12,9 @@ from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.models.mcp_response import CEResponseData
 from context_engine.models.phase_results import LLMResult, PreLLMResult
 from context_engine.models.request import Request
-from context_engine.pipeline.orchestrator import ContextEnginePipelineOrchestrator
+from context_engine.pipeline.processor import RecipeRequestProcessor
+from context_engine.pipeline.recipes.conversational_query import ConversationalQueryRecipe
+from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
 
 
 def _request(**overrides):
@@ -78,12 +80,19 @@ class _Telemetry:
 		return False
 
 
-class _PreLLM:
+class _PreLLMRunner:
 	def __init__(self, pre_llm):
 		self.pre_llm=pre_llm
+		self.name="test_pre_llm"
 
-	async def execute(self, request, tracker):
-		return self.pre_llm
+	async def run(self, context):
+		if self.pre_llm is None:
+			raise AssertionError("Pre-LLM runner should not execute for this fixture")
+		context.pre_llm_result=self.pre_llm
+		context.mcp_context=self.pre_llm.mcp_context
+		context.final_messages=self.pre_llm.final_messages
+		context.debug_logs=self.pre_llm.debug_logs
+		return context
 
 
 class _LLM:
@@ -112,15 +121,23 @@ class _FailingGuard:
 def _service(*, pre_llm=None, llm_text="The payment cap is 100.", guard=None, post=None, telemetry=None):
 	post=post or _Post()
 	llm=_LLM(llm_text)
-	return ContextEnginePipelineOrchestrator(
-		pre_llm_phase=_PreLLM(pre_llm) if pre_llm else None,
-		llm_phase=llm,
-		post_llm_phase=post,
-		telemetry=telemetry or _Telemetry(),
+	grounding_step=AnswerGroundingStep(
 		grounding_guard=guard if guard is not None else DefaultAnswerGroundingGuard(),
 		grounding_mode_deriver=GroundingModeDeriver(),
 		grounding_evidence_extractor=GroundingEvidenceExtractor(),
-	), post
+	)
+	recipe=ConversationalQueryRecipe(
+		pre_llm_runner=_PreLLMRunner(pre_llm),
+		llm_phase=llm,
+		post_llm_phase=post,
+		kb_refinement_phase=None,
+		grounding_step=grounding_step,
+		session_memory_store=None,
+		summarization_language_model=None,
+	)
+	service=RecipeRequestProcessor(recipe=recipe, telemetry=telemetry or _Telemetry())
+	service.llm_phase=llm
+	return service, post
 
 
 @pytest.mark.asyncio

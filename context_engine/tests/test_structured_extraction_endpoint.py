@@ -22,7 +22,7 @@ class _TokenUsage:
 async def test_structured_extraction_forwards_scope_filters_and_returns_generic_payload(monkeypatch):
 	seen = {}
 
-	async def fake_process_request(request, trace_id):
+	async def fake_process_structured_extraction_request(request, trace_id):
 		seen["request"] = request
 		seen["trace_id"] = trace_id
 		return SimpleNamespace(
@@ -34,7 +34,11 @@ async def test_structured_extraction_forwards_scope_filters_and_returns_generic_
 			)
 		)
 
-	monkeypatch.setattr(structured_extraction, "process_request", fake_process_request)
+	monkeypatch.setattr(
+		structured_extraction,
+		"process_structured_extraction_request",
+		fake_process_structured_extraction_request,
+	)
 
 	body = StructuredExtractionRequest(
 		business_id="business-1",
@@ -67,7 +71,7 @@ async def test_structured_extraction_forwards_scope_filters_and_returns_generic_
 async def test_structured_extraction_preserves_explicit_empty_document_scope(monkeypatch):
 	seen = {}
 
-	async def fake_process_request(request, trace_id):
+	async def fake_process_structured_extraction_request(request, trace_id):
 		seen["request"] = request
 		return SimpleNamespace(
 			public=SimpleNamespace(
@@ -78,7 +82,11 @@ async def test_structured_extraction_preserves_explicit_empty_document_scope(mon
 			)
 		)
 
-	monkeypatch.setattr(structured_extraction, "process_request", fake_process_request)
+	monkeypatch.setattr(
+		structured_extraction,
+		"process_structured_extraction_request",
+		fake_process_structured_extraction_request,
+	)
 
 	body = StructuredExtractionRequest(
 		business_id="business-1",

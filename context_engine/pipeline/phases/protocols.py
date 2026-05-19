@@ -1,8 +1,7 @@
 """Top-level Context Engine phase contracts.
 
-Used by: ContextEnginePipelineOrchestrator
-Implemented by: DefaultPreLLMPhase, DefaultLLMPhase, DefaultPostLLMPhase,
-KBRefinementPhase
+Used by: named pipeline recipes and universal pipeline steps
+Implemented by: DefaultLLMPhase, DefaultPostLLMPhase, KBRefinementPhase
 Wired in: ContextEngineContainer
 """
 
@@ -17,17 +16,7 @@ __all__ = [
 	"KBRefinementPhaseProtocol",
 	"LLMPhaseProtocol",
 	"PostLLMPhaseProtocol",
-	"PreLLMPhaseProtocol",
 ]
-
-
-@runtime_checkable
-class PreLLMPhaseProtocol(Protocol):
-	"""Loads context, executes tools, and builds final prompt messages."""
-
-	async def execute(self, request: Any, tracker: Any) -> "PreLLMResult":
-		"""Execute pre-LLM phase."""
-		...
 
 
 @runtime_checkable

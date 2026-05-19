@@ -1,13 +1,13 @@
-"""KB refinement step for the canonical query recipe."""
+"""KB refinement step for conversational query recipes."""
 
 from typing import Any
 
-from context_engine.pipeline.phases.protocols import KBRefinementPhaseProtocol
 from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.phases.protocols import KBRefinementPhaseProtocol
 from context_engine.pipeline.protocols import PipelineStepProtocol
 
 
-class QueryKBRefinementStep(PipelineStepProtocol):
+class KBRefinementStep(PipelineStepProtocol):
     """Run optional Pass 2 KB refinement with the existing fail-open phase."""
 
     name = "kb_refinement"

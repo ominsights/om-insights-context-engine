@@ -1,6 +1,6 @@
 """Context-loading contracts.
 
-Used by: DefaultPreLLMPhase
+Used by: recipe-owned Pre-LLM profiles
 Implemented by: ContextLoader, ParallelContextLoader
 Wired in: ContextLoadingContainer
 """

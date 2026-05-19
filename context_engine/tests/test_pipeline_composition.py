@@ -1,15 +1,23 @@
 """Regression coverage for Python-composed CE pipeline recipes."""
 
 import asyncio
+import ast
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.parallel import ParallelStepGroup
 from context_engine.pipeline.registry import StepRegistry
-from context_engine.pipeline.recipes.pre_llm import build_pre_llm_pipeline
-from context_engine.pipeline.recipes.query import QueryPipelineRecipe
+from context_engine.pipeline.recipes.conversational_query import (
+    ConversationalQueryRecipe,
+    build_conversational_query_pre_llm_runner,
+)
+from context_engine.pipeline.recipes.structured_extraction import (
+    StructuredExtractionRecipe,
+    build_structured_extraction_pre_llm_runner,
+)
 from context_engine.pipeline.runner import PipelineRunner
 from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
 from context_engine.pipeline.steps.pre_llm import KnowledgeBaseLoadingStep, SessionMemoryLoadingStep
@@ -149,8 +157,8 @@ async def test_parallel_step_group_closes_stage_on_child_failure():
     assert tracker.ended_stages == [("parallel_stage", "failed", {"loaded": False, "error": "boom"})]
 
 
-def test_pre_llm_recipe_preserves_canonical_step_order():
-    runner = build_pre_llm_pipeline(
+def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
+    runner = build_conversational_query_pre_llm_runner(
         context_loader=object(),
         parallel_loader=object(),
         mcp_assembler=object(),
@@ -161,7 +169,7 @@ def test_pre_llm_recipe_preserves_canonical_step_order():
         active_focus_resolver=None,
     )
 
-    assert runner.name == "pre_llm"
+    assert runner.name == "conversational_query_pre_llm"
     assert [step.name for step in runner.steps] == [
         "context_needs",
         "context_loading",
@@ -174,6 +182,29 @@ def test_pre_llm_recipe_preserves_canonical_step_order():
         "session_memory_loading",
         "knowledge_base_loading",
         "cross_session_loading",
+    ]
+
+
+def test_structured_extraction_pre_llm_profile_preserves_current_raw_json_behavior():
+    runner = build_structured_extraction_pre_llm_runner(
+        context_loader=object(),
+        parallel_loader=object(),
+        mcp_assembler=object(),
+        tool_executor=object(),
+        prompt_builder=object(),
+        context_plan_refiner=None,
+        context_needs_detector=None,
+        active_focus_resolver=None,
+    )
+
+    assert runner.name == "structured_extraction_pre_llm"
+    assert [step.name for step in runner.steps] == [
+        "context_needs",
+        "context_loading",
+        "context_plan_refinement",
+        "mcp_context_assembly",
+        "tool_execution",
+        "prompt_build",
     ]
 
 
@@ -228,9 +259,9 @@ def test_knowledge_base_loading_step_runs_only_when_context_needs_or_selected_en
     assert step.should_run(context) is True
 
 
-def test_query_recipe_preserves_canonical_step_order():
-    recipe = QueryPipelineRecipe(
-        pre_llm_phase=object(),
+def test_conversational_query_recipe_preserves_canonical_step_order_without_extraction_shortcut():
+    recipe = ConversationalQueryRecipe(
+        pre_llm_runner=PipelineRunner(name="test_pre_llm", steps=[]),
         llm_phase=object(),
         post_llm_phase=object(),
         kb_refinement_phase=None,
@@ -239,18 +270,47 @@ def test_query_recipe_preserves_canonical_step_order():
             grounding_mode_deriver=None,
             grounding_evidence_extractor=None,
         ),
+        session_memory_store=None,
+        summarization_language_model=None,
     )
 
-    assert recipe._runner.name == "query"
+    assert recipe._runner.name == "conversational_query"
     assert [step.name for step in recipe._runner.steps] == [
-        "query_pre_llm",
-        "structured_passthrough",
+        "semantic_cache_continuation",
+        "conversational_query_pre_llm",
         "llm_synthesis",
         "kb_refinement",
         "answer_grounding",
         "post_llm",
         "public_response",
     ]
+    assert "structured_response" not in [step.name for step in recipe._runner.steps]
+
+
+def test_structured_extraction_recipe_is_dedicated_raw_json_path():
+    recipe = StructuredExtractionRecipe(pre_llm_runner=PipelineRunner(name="test_pre_llm", steps=[]))
+
+    assert recipe._runner.name == "structured_extraction"
+    assert [step.name for step in recipe._runner.steps] == [
+        "structured_extraction_pre_llm",
+        "structured_response",
+    ]
+
+
+def test_universal_steps_do_not_import_recipe_packages():
+    steps_root = Path(__file__).parents[1] / "pipeline" / "steps"
+    offenders: list[str] = []
+    for path in steps_root.rglob("*.py"):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("context_engine.pipeline.recipes"):
+                offenders.append(f"{path.relative_to(steps_root)}:{node.module}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("context_engine.pipeline.recipes"):
+                        offenders.append(f"{path.relative_to(steps_root)}:{alias.name}")
+
+    assert offenders == []
 
 
 def test_step_registry_resolves_named_factories_without_global_state():

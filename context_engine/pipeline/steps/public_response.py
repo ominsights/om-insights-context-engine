@@ -1,4 +1,4 @@
-"""Public response construction step for the canonical query recipe."""
+"""Public response construction step for conversational query recipes."""
 
 from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.pipeline.context import PipelineContext
@@ -7,7 +7,7 @@ from context_engine.pipeline.response_builder import build_public_response, inte
 from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
 
 
-class QueryPublicResponseStep(PipelineStepProtocol):
+class PublicResponseStep(PipelineStepProtocol):
     """Build the final public response envelope from completed query state."""
 
     name = "public_response"

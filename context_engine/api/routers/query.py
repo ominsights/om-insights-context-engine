@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Request as FastAPIRequest
 
 from context_engine.config.cors import build_preflight_headers
 from context_engine.di.container_manager import ContainerManager
-from context_engine.handler import process_request
+from context_engine.handler import process_conversational_query_request
 from context_engine.models.mcp_response import ContextEngineQueryResponse, MCPResponse
 from context_engine.models.request import Request
 from context_engine.security.auth import verify_api_key
@@ -29,7 +29,7 @@ async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	trace_id=request.state.trace_id
 	logger.info(f"[{trace_id}] Incoming request received")
 	
-	response_bundle=await process_request(mcp_request, trace_id)
+	response_bundle=await process_conversational_query_request(mcp_request, trace_id)
 	
 	return ContextEngineQueryResponse(success=True, data=response_bundle.public)
 
