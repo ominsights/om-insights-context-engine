@@ -142,4 +142,11 @@ class ToolExecutionStep(PipelineStepProtocol):
         return isinstance(parsed, dict) and parsed.get("success") is False and parsed.get("error_code") in {
             "EVIDENCE_SCOPE_REQUIRED",
             "TOOL_REQUIRED_ARTIFACT_MISSING",
+            "SCOPE_REQUIRED",
+            "CLARIFICATION_REQUIRED",
+            "EVIDENCE_UNAVAILABLE",
+            "PROVIDER_UNAVAILABLE",
+            "PLANNER_INVALID",
+            "POLICY_BLOCKED",
+            "BUDGET_EXCEEDED",
         }

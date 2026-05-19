@@ -11,6 +11,7 @@ DOMAIN_PROTOCOLS = {
 		"SimilarityEvaluatorProtocol",
 	],
 	"context_engine.adapters.mcp_server.protocols": [
+		"EvidencePlannerProtocol",
 		"LLMClient",
 		"MCPTransport",
 		"PostProcessor",
@@ -40,6 +41,9 @@ DOMAIN_PROTOCOLS = {
 		"KnowledgeBaseClientProtocol",
 		"KnowledgeBaseContextClientProtocol",
 		"KnowledgeBaseUsageTrackerProtocol",
+	],
+	"context_engine.evidence.protocols": [
+		"EvidencePlannerProtocol",
 	],
 	"context_engine.memory.compression.protocols": [
 		"MemoryCompressionProtocol",
@@ -106,6 +110,7 @@ def test_protocol_imports_do_not_pull_heavy_implementations():
 		"context_engine.cache.interceptor",
 		"context_engine.fusion.prompt.prompt_builder",
 		"context_engine.memory.persistence.persistence_coordinator",
+		"context_engine.evidence.planner",
 		"context_engine.pipeline.phases.post_llm.default_post_llm_phase",
 		"context_engine.pipeline.orchestrator",
 	}

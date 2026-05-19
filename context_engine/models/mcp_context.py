@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 from context_engine.models.execution_policy import ExecutionPolicy
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.evidence.models import EvidencePlan
 from context_engine.models.request import Request
 from shared_layer.model.kb_contracts import ResolvedKBContext
 
@@ -77,6 +78,7 @@ class MCPContext(BaseModel):
 		default=None,
 		description="Internal full Step 11.5 guard result for cache/eval sinks; public response uses context_strategy.actual",
 	)
+	evidence_plan: Optional[EvidencePlan]=Field(default=None, description="CE-owned evidence graph planned before MCP provider execution")
 	
 	# Final output
 	response: Optional[str]=Field(None, description="Final generated response from the LLM")

@@ -100,7 +100,18 @@ class ToolExecution(ToolStageDelegate):
                 idempotency_key=self._request_idempotency_key(mcp_context))
             return results, warnings, tool_calls
 
-        # Auto-materialization: insert missing provider tools
+        # Evidence plan application: CE decides evidence; MCP executes providers.
+        tool_calls, evidence_inserted, evidence_warnings = self._apply_evidence_plan(
+            tool_calls, tools, tool_by_name, mcp_context)
+        warnings.extend(evidence_warnings)
+        if evidence_inserted:
+            tool_by_name = {getattr(tool, "name", ""): tool for tool in tools}
+            strategy = getattr(mcp_context, "context_strategy", None)
+            if strategy:
+                existing = list(getattr(strategy.actual, "auto_inserted_tools", []) or [])
+                strategy.mark_actual(auto_inserted_tools=list(dict.fromkeys([*existing, *evidence_inserted])))
+
+        # Auto-materialization remains for non-evidence artifact contracts.
         tool_calls, auto_inserted, mat_warnings = self._auto_materialize_missing_providers(
             tool_calls, tools, tool_by_name, mcp_context)
         warnings.extend(mat_warnings)
@@ -111,7 +122,8 @@ class ToolExecution(ToolStageDelegate):
         # Record auto-inserted tools in context strategy trace
         strategy = getattr(mcp_context, "context_strategy", None)
         if strategy and auto_inserted:
-            strategy.mark_actual(auto_inserted_tools=list(auto_inserted))
+            existing = list(getattr(strategy.actual, "auto_inserted_tools", []) or [])
+            strategy.mark_actual(auto_inserted_tools=list(dict.fromkeys([*existing, *auto_inserted])))
 
         # Apply result budget hints to auto-inserted calls (main calls already have them)
         if auto_inserted:
@@ -153,17 +165,18 @@ class ToolExecution(ToolStageDelegate):
             if not ready:
                 blocked, deferred = self._pop_unsatisfied_required_calls(deferred, tool_by_name, board)
                 for call, missing in blocked:
+                    error_code, blocked_message = self._required_artifact_block_response(missing, mcp_context, call)
                     call_id = call.get("id")
                     if call_id:
                         results_by_id[call_id] = self._blocked_tool_message(
                             call,
                             missing,
-                            error_code="TOOL_REQUIRED_ARTIFACT_MISSING",
-                            message="This tool was blocked because required evidence was unavailable.",
+                            error_code=error_code,
+                            message=blocked_message,
                         )
                     self._record_blocked_tool(mcp_context, call, "missing_required_artifact")
                     warnings.append({
-                        "code": "TOOL_REQUIRED_ARTIFACT_MISSING",
+                        "code": error_code,
                         "message": f"Tool '{call.get('name')}' was blocked because required evidence was unavailable",
                         "stage": "tool_execution",
                         "severity": "warning",
@@ -235,13 +248,13 @@ class ToolExecution(ToolStageDelegate):
                 *required_artifacts(metadata),
                 *(call.get("_optional_materialized_artifacts") or []),
             ]
-            missing = [artifact_type for artifact_type in wait_for if not board.has(artifact_type)]
+            missing = [artifact_type for artifact_type in wait_for if not self._artifact_satisfies_wait(call, artifact_type, board)]
             if not missing:
                 ready.append(call)
                 continue
             required_missing = [
                 artifact_type for artifact_type in required_artifacts(metadata)
-                if not board.has(artifact_type)
+                if not self._artifact_satisfies_wait(call, artifact_type, board)
             ]
             other_pending_can_provide = any(
                 artifact_type in provided
@@ -263,15 +276,45 @@ class ToolExecution(ToolStageDelegate):
         remaining: list[dict] = []
         for call in pending:
             metadata = self._tool_metadata(tool_by_name.get(call.get("name")))
-            missing = [
-                artifact_type for artifact_type in required_artifacts(metadata)
-                if not board.has(artifact_type)
-            ]
+            missing = []
+            insufficient = []
+            for artifact_type in required_artifacts(metadata):
+                if not board.has(artifact_type):
+                    missing.append(artifact_type)
+                    continue
+                if not self._artifact_meets_min_items(call, artifact_type, board):
+                    missing.append(artifact_type)
+                    insufficient.append(artifact_type)
+            if insufficient:
+                call["_insufficient_required_artifacts"] = insufficient
             if missing:
                 blocked.append((call, missing))
             else:
                 remaining.append(call)
         return blocked, remaining
+
+    @staticmethod
+    def _required_artifact_block_response(missing: list[str], mcp_context, call: dict | None = None) -> tuple[str, str]:
+        if call and set(call.get("_insufficient_required_artifacts") or []) & set(missing):
+            return (
+                "EVIDENCE_INSUFFICIENT",
+                "This tool requires more evidence than the selected scope produced.",
+            )
+        plan = getattr(mcp_context, "evidence_plan", None)
+        if "evidence_chunks" in missing and plan and getattr(plan, "status", None) in {
+            "scope_required",
+            "clarification_required",
+            "evidence_unavailable",
+            "provider_unavailable",
+            "planner_invalid",
+            "policy_blocked",
+            "budget_exceeded",
+        }:
+            return (
+                str(getattr(plan, "status", "evidence_unavailable")).upper(),
+                "This tool requires evidence, but CE could not produce a valid evidence plan for the selected scope.",
+            )
+        return "TOOL_REQUIRED_ARTIFACT_MISSING", "This tool was blocked because required evidence was unavailable."
 
     def _evidence_provider_block_reason(self, call: dict, tool_by_name: dict, mcp_context) -> str | None:
         metadata = self._tool_metadata(tool_by_name.get(call.get("name")))
@@ -337,8 +380,51 @@ class ToolExecution(ToolStageDelegate):
                 "token_estimate": admitted.token_estimate,
                 "truncated": admission.truncated,
             }
+            requirement = self._evidence_requirement(call, artifact_type)
+            if requirement:
+                call["args"]["_artifact_context_meta"][artifact_type]["sufficiency"] = {
+                    "min_items": requirement["min_items"],
+                    "requires_citations": requirement["requires_citations"],
+                    "on_insufficient": requirement["on_insufficient"],
+                    "sufficient": self._artifact_meets_min_items(call, artifact_type, board),
+                }
             admissions.append(admission)
         return admissions
+
+    def _artifact_satisfies_wait(self, call: dict, artifact_type: str, board: ArtifactBoard) -> bool:
+        if not board.has(artifact_type):
+            return False
+        if self._artifact_meets_min_items(call, artifact_type, board):
+            return True
+        requirement = self._evidence_requirement(call, artifact_type)
+        return bool(requirement and requirement["on_insufficient"] == "degrade")
+
+    def _artifact_meets_min_items(self, call: dict, artifact_type: str, board: ArtifactBoard) -> bool:
+        requirement = self._evidence_requirement(call, artifact_type)
+        if not requirement:
+            return True
+        artifact = board.best(artifact_type)
+        if not artifact:
+            return False
+        item_count = artifact.item_count()
+        return item_count is None or item_count >= requirement["min_items"]
+
+    @staticmethod
+    def _evidence_requirement(call: dict, artifact_type: str) -> dict | None:
+        requirements = ((call.get("_evidence_plan_requirements") or {}).get(artifact_type) or [])
+        if not requirements:
+            return None
+        rank = {"degrade": 0, "clarify": 1, "block": 2}
+        on_insufficient = max(
+            (str(item.get("on_insufficient") or "degrade") for item in requirements),
+            key=lambda value: rank.get(value, 0),
+            default="degrade",
+        )
+        return {
+            "min_items": max(int(item.get("min_items") or 0) for item in requirements),
+            "requires_citations": any(bool(item.get("requires_citations")) for item in requirements),
+            "on_insufficient": on_insufficient if on_insufficient in rank else "degrade",
+        }
 
     def _mark_artifact_trace(self, mcp_context, board: ArtifactBoard, admissions: list, phase_count: int) -> None:
         strategy = getattr(mcp_context, "context_strategy", None)

@@ -308,6 +308,18 @@ mcp:
     # deadline before each execution/recovery attempt.
     timeout_seconds: 18.0
 
+  # Evidence Planning Configuration
+  evidence_planning:
+    # CE-owned contract-bound planner. Required evidence is planned from tool
+    # contracts; optional evidence decisions use the fast LLM and are
+    # deterministically validated before MCP executes any provider.
+    enabled: true
+    timeout_seconds: 4.0
+    max_provider_calls: 1
+    default_max_items: 12
+    default_max_tokens: 6000
+    default_timeout_ms: 8000
+
   # Retrieval Recovery Configuration
   retrieval_recovery:
     # Recovery is only attempted when the first tool set returned empty and

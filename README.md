@@ -18,6 +18,7 @@ The Context Engine is the **intelligent brain** of OmInsights. It orchestrates e
 **Core Capabilities:**
 - **Remembers conversations** - Session memory persists across turns
 - **Executes tools** - Calls business-specific and document-aware tools through MCP
+- **Plans evidence** - Decides required, optional, missing, or insufficient evidence before MCP provider execution
 - **Compresses intelligently** - Summarizes long conversations without losing key facts
 - **Persists checkpoints** - Stores durable session snapshots for Redis restoration and bounded cross-session recall
 
@@ -85,10 +86,11 @@ Prepare everything the LLM needs to generate a good response.
 │ STEP 2: Assemble MCP Context                                            │
 │ └─ Combine: request + history + summary + resources                     │
 │                                                                         │
-│ STEP 3: Execute MCP Tools (30s timeout per tool)                        │
-│ ├─ Tool Selection: Which tools are relevant to this query?              │
-│ ├─ Tool Invocation: Call selected tools via MCP Server                  │
-│ └─ Result Processing: Format tool results for prompt                    │
+│ STEP 3: Execute MCP Tool Stage                                          │
+│ ├─ Tool selection and preparation                                       │
+│ ├─ CE evidence planning from tool contracts and trusted scope           │
+│ ├─ MCP provider execution and artifact materialization                  │
+│ └─ Result processing for prompt safety                                  │
 │                                                                         │
 │ STEP 4: Build Prompt                                                    │
 │ └─ Assemble: system prompt + history + tool results + user query        │
@@ -129,6 +131,7 @@ STEP 4: Build Prompt
 | Context Loader | `memory/context_loading/context_loader.py` | Load session from Redis |
 | Parallel Loader | `memory/context_loading/parallel_context_loader.py` | Load resources, KB, and summaries |
 | MCP Server Adapter | `adapters/mcp_server/adapter.py` | Coordinate MCP Server tool discovery, selection, preparation, execution, recovery, materialization, and postprocessing |
+| Evidence Planner | `evidence/planner.py` | Plan required/optional evidence from selected MCP tool contracts |
 | Prompt Builder | `fusion/prompt/prompt_builder.py` | Assemble final prompt |
 
 ### Timeouts & Error Handling
@@ -137,6 +140,7 @@ STEP 4: Build Prompt
 |-----------|---------|------------|
 | Redis load | 5s | Continue with empty history |
 | MongoDB load | 5s | Continue with default config |
+| Evidence planning | 4s | Record explicit planning status; do not guess document evidence |
 | Tool execution | 30s per tool | Skip tool, continue without result |
 | Parallel loading | Uses `return_exceptions=True` | Graceful degradation |
 
@@ -444,6 +448,10 @@ om-insights-context-engine/
 │   ├── security/                       # Auth dependencies and startup security guards
 │   ├── scope/                          # Trusted evidence-scope policy
 │   │   └── evidence_scope.py
+│   ├── evidence/                       # CE-owned evidence graph planning
+│   │   ├── models.py                   # EvidencePlan, scope, budget, sufficiency contracts
+│   │   ├── planner.py                  # Contract-bound deterministic + LLM planner
+│   │   └── protocols.py
 │   │
 │   ├── api/                            # API layer (router-based)
 │   │   ├── routes.py                   # Router inclusion
@@ -539,7 +547,8 @@ om-insights-context-engine/
 | `memory/persistence/persistence_coordinator.py` | POST-LLM persistence logic |
 | `memory/context_loading/context_loader.py` | PRE-LLM session loading |
 | `fusion/prompt/prompt_builder.py` | How prompts are assembled |
-| `adapters/mcp_server/adapter.py` | How MCP Server tools are discovered, selected, prepared, executed, and recovered |
+| `adapters/mcp_server/adapter.py` | How MCP Server tools are discovered, selected, prepared, evidence-planned, executed, and recovered |
+| `evidence/planner.py` | CE-owned evidence graph planning and strict optional-evidence validation |
 | `scope/evidence_scope.py` | Trusted document/project evidence-scope policy |
 | `config/context_engine_config.yaml` | All configuration |
 

@@ -8,6 +8,7 @@ from langchain_core.messages import ToolMessage
 
 from context_engine.adapters.mcp_server.adapter import MCPServerToolStageAdapter
 from context_engine.adapters.mcp_server.selection.selection import ToolSelection
+from context_engine.evidence.models import EvidenceBudget, EvidencePlan, EvidencePlanNode, EvidenceScope
 from context_engine.models.context_strategy import ContextStrategyTrace
 
 
@@ -34,6 +35,24 @@ class _EchoToolExecutor:
 			)
 			for call in tool_calls
 		]
+
+
+class _EvidenceGraphToolExecutor:
+	def __init__(self):
+		self.calls = []
+
+	async def execute(self, tool_calls, tools, **kwargs):
+		self.calls.append((tool_calls, kwargs))
+		messages = []
+		for call in tool_calls:
+			if call["name"] == "document_search":
+				content = {"success": True, "data": [
+					{"content": "The order requires compliance affidavit before next date.", "score": 0.91}
+				]}
+			else:
+				content = {"success": True, "data": {"received_evidence": bool(call.get("args", {}).get("evidence_chunks"))}}
+			messages.append(ToolMessage(content=json.dumps(content), tool_call_id=call["id"], name=call["name"]))
+		return messages
 
 
 class _RecoveryToolExecutor:
@@ -72,6 +91,11 @@ class _SlowToolSelector:
 class _FailingToolSelector:
 	async def select_tool(self, *args, **kwargs):
 		raise RuntimeError("selector down")
+
+
+class _FailingEvidencePlanner:
+	async def plan(self, **_kwargs):
+		raise RuntimeError("planner down")
 
 
 def test_available_tools_by_identifier_accepts_name_and_slug():
@@ -115,6 +139,45 @@ def test_select_explicit_tools_accepts_name_slug_and_reports_invalid_identifier(
 	assert [call["name"] for call in tool_calls] == ["Risk Review Tool"]
 	assert tool_calls[0]["args"] == {"query": "review this risk"}
 	assert [warning["code"] for warning in warnings] == ["INVALID_ACTIVE_TOOLS"]
+
+
+@pytest.mark.asyncio
+async def test_evidence_planner_failure_records_explicit_invalid_plan():
+	client=_client_for_preparation_tests()
+	client.evidence_planner=_FailingEvidencePlanner()
+	mcp_context=SimpleNamespace(context_strategy=ContextStrategyTrace())
+
+	warnings=await client._plan_evidence(
+		query="summarize selected docs",
+		tool_calls=[{"name": "document_analyzer", "args": {}, "id": "call-1"}],
+		tools=[],
+		mcp_context=mcp_context,
+		deadline=time.monotonic() + 10,
+	)
+
+	assert mcp_context.evidence_plan.status == "planner_invalid"
+	assert mcp_context.context_strategy.actual.evidence_planning_status == "planner_invalid"
+	assert warnings[0]["code"] == "EVIDENCE_PLANNER_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_missing_evidence_planner_records_unavailable_plan_instead_of_guessing():
+	client=_client_for_preparation_tests()
+	client.evidence_planner=None
+	mcp_context=SimpleNamespace(context_strategy=ContextStrategyTrace())
+
+	warnings=await client._plan_evidence(
+		query="summarize selected docs",
+		tool_calls=[{"name": "document_analyzer", "args": {}, "id": "call-1"}],
+		tools=[],
+		mcp_context=mcp_context,
+		deadline=time.monotonic() + 10,
+	)
+
+	assert mcp_context.evidence_plan.status == "planner_invalid"
+	assert mcp_context.evidence_plan.planning_mode == "planner_unavailable"
+	assert mcp_context.context_strategy.actual.evidence_planning_status == "planner_invalid"
+	assert warnings[0]["code"] == "EVIDENCE_PLANNER_UNAVAILABLE"
 
 
 def test_explicit_retrieval_tool_uses_clean_retrieval_query_metadata():
@@ -590,6 +653,7 @@ def test_auto_materialization_base_args_uses_active_document_focus():
 		memory={
 			"active_focus": {
 				"focus_type": "document",
+				"document_id": "doc-active-123",
 				"document_filename": "02_Vendor_Services_Agreement_and_Change_Orders.docx",
 			}
 		},
@@ -598,7 +662,24 @@ def test_auto_materialization_base_args_uses_active_document_focus():
 	args=client.materialization._auto_materialization_base_args(mcp_context, [])
 
 	assert args["query"] == "summarize payment impact"
-	assert args["document_id"] == "02_Vendor_Services_Agreement_and_Change_Orders.docx"
+	assert args["document_id"] == "doc-active-123"
+
+
+def test_auto_materialization_base_args_does_not_treat_focus_filename_as_scope():
+	client=_client_for_preparation_tests()
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="summarize payment impact", filters={}),
+		memory={
+			"active_focus": {
+				"focus_type": "document",
+				"document_filename": "02_Vendor_Services_Agreement_and_Change_Orders.docx",
+			}
+		},
+	)
+
+	args=client.materialization._auto_materialization_base_args(mcp_context, [])
+
+	assert args == {"query": "summarize payment impact"}
 
 
 def test_auto_materialization_base_args_uses_concrete_document_list_filter_for_provider():
@@ -717,6 +798,267 @@ def test_optional_evidence_tool_materializes_with_trusted_scope():
 	assert warnings[-1]["code"] == "AUTO_MATERIALIZATION_APPLIED"
 
 
+def test_optional_evidence_tool_does_not_auto_materialize_when_ce_plan_declines_evidence():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_id": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="risk_tool",
+		metadata={"mcp_tool": {
+			"category": "research",
+			"side_effect": "read",
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	tool_calls=[{"name": "risk_tool", "args": {"query": "general risk framing"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="general risk framing", filters={"document_id": "doc-123"}, metadata={}),
+		policy=None,
+		memory={},
+		evidence_plan=EvidencePlan(status="no_evidence_needed", planning_mode="hybrid_llm_validated"),
+	)
+
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
+		tool_calls, [provider, consumer], {"document_search": provider, "risk_tool": consumer}, mcp_context)
+
+	assert updated == tool_calls
+	assert inserted == []
+	assert warnings == []
+
+
+def test_apply_evidence_plan_inserts_provider_and_marks_optional_consumer():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "retrieval",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_id": {}, "limit": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="risk_tool",
+		metadata={"mcp_tool": {
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+		}},
+	)
+	strategy=ContextStrategyTrace()
+	mcp_context=SimpleNamespace(
+		context_strategy=strategy,
+		evidence_plan=EvidencePlan(
+			status="planned",
+			planning_mode="hybrid_llm_validated",
+			nodes=[EvidencePlanNode(
+				node_id="ev_123",
+				artifact_type="evidence_chunks",
+				provider_tool="document_search",
+				required=False,
+				target_tools=["risk_tool"],
+				query="risks from selected order",
+				scope=EvidenceScope(document_id="doc-123", scope_source="selected_document"),
+				budget=EvidenceBudget(max_items=4, max_tokens=2000, timeout_ms=5000),
+			)],
+		),
+	)
+
+	updated, inserted, warnings=client.materialization._apply_evidence_plan(
+		tool_calls=[{"name": "risk_tool", "args": {"query": "risk"}, "id": "call-risk"}],
+		tools=[provider, consumer],
+		tool_by_name={"document_search": provider, "risk_tool": consumer},
+		mcp_context=mcp_context,
+	)
+
+	assert inserted == ["document_search"]
+	assert [call["name"] for call in updated] == ["document_search", "risk_tool"]
+	assert updated[0]["args"] == {"query": "risks from selected order", "document_id": "doc-123", "limit": 4}
+	assert updated[0]["_evidence_plan_node_id"] == "ev_123"
+	assert updated[1]["_optional_materialized_artifacts"] == ["evidence_chunks"]
+	assert updated[1]["_evidence_plan_requirements"]["evidence_chunks"] == [{
+		"node_id": "ev_123",
+		"artifact_type": "evidence_chunks",
+		"required": False,
+		"min_items": 1,
+		"requires_citations": False,
+		"on_insufficient": "degrade",
+	}]
+	assert [warning["code"] for warning in warnings] == ["EVIDENCE_PLAN_APPLIED"]
+	assert strategy.actual.auto_inserted_tools == ["document_search"]
+
+
+@pytest.mark.asyncio
+async def test_evidence_plan_provider_artifact_feeds_required_consumer():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_EvidenceGraphToolExecutor()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "retrieval",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"output_artifacts": {
+				"evidence_chunks": {"source_path": "data", "schema_version": "evidence_chunks.v1", "rank_by": "score"}
+			},
+			"input_schema": {"properties": {"query": {}, "document_id": {}, "limit": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="document_analyzer",
+		metadata={"mcp_tool": {
+			"requires": ["evidence_chunks"],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {
+					"mode": "required",
+					"target_arg": "evidence_chunks",
+					"max_items": 3,
+					"max_tokens": 1000,
+					"prefer": "top_ranked",
+				}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(user_id="user-123", idempotency_key=None, filters={"document_id": "doc-123"}),
+		context_strategy=ContextStrategyTrace(),
+		session_id="sess-123",
+		conversation_id="conv-123",
+		langchain_config=None,
+		evidence_plan=EvidencePlan(
+			status="planned",
+			planning_mode="deterministic_contract",
+			nodes=[EvidencePlanNode(
+				node_id="ev_required",
+				artifact_type="evidence_chunks",
+				provider_tool="document_search",
+				required=True,
+				target_tools=["document_analyzer"],
+				query="compliance affidavit before next date",
+				scope=EvidenceScope(document_id="doc-123", scope_source="selected_document"),
+				budget=EvidenceBudget(max_items=3, max_tokens=1000, timeout_ms=5000),
+			)],
+		),
+	)
+	planned_calls, _, _=client.materialization._apply_evidence_plan(
+		tool_calls=[{"name": "document_analyzer", "args": {"query": "summarize obligation"}, "id": "call-analysis"}],
+		tools=[provider, consumer],
+		tool_by_name={"document_search": provider, "document_analyzer": consumer},
+		mcp_context=mcp_context,
+	)
+
+	results, executed, warnings=await client.execution._execute_selected_tools(
+		tool_calls=planned_calls,
+		tools=[provider, consumer],
+		mcp_context=mcp_context,
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert [warning["code"] for warning in warnings] == []
+	assert [call["name"] for call in executed] == ["document_search", "document_analyzer"]
+	assert len(client.tool_executor.calls) == 2
+	consumer_call = client.tool_executor.calls[1][0][0]
+	assert consumer_call["name"] == "document_analyzer"
+	assert consumer_call["args"]["evidence_chunks"][0]["excerpt"].startswith("The order requires")
+	assert json.loads(results[1].content)["data"]["received_evidence"] is True
+	assert mcp_context.context_strategy.actual.artifact_count == 1
+	assert mcp_context.context_strategy.actual.artifact_admission_count == 1
+
+
+@pytest.mark.asyncio
+async def test_required_evidence_blocks_when_provider_returns_too_few_items():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_EvidenceGraphToolExecutor()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "retrieval",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"output_artifacts": {
+				"evidence_chunks": {"source_path": "data", "schema_version": "evidence_chunks.v1", "rank_by": "score"}
+			},
+			"input_schema": {"properties": {"query": {}, "document_id": {}, "limit": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="document_analyzer",
+		metadata={"mcp_tool": {
+			"requires": ["evidence_chunks"],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {
+					"mode": "required",
+					"target_arg": "evidence_chunks",
+					"max_items": 3,
+					"max_tokens": 1000,
+				}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(user_id="user-123", idempotency_key=None, filters={"document_id": "doc-123"}),
+		context_strategy=ContextStrategyTrace(),
+		session_id="sess-123",
+		conversation_id="conv-123",
+		langchain_config=None,
+		evidence_plan=EvidencePlan(
+			status="planned",
+			planning_mode="deterministic_contract",
+			nodes=[EvidencePlanNode(
+				node_id="ev_required",
+				artifact_type="evidence_chunks",
+				provider_tool="document_search",
+				required=True,
+				target_tools=["document_analyzer"],
+				query="compliance affidavit before next date",
+				scope=EvidenceScope(document_id="doc-123", scope_source="selected_document"),
+				budget=EvidenceBudget(max_items=3, max_tokens=1000, timeout_ms=5000),
+				min_items=2,
+				on_insufficient="block",
+			)],
+		),
+	)
+	planned_calls, _, _=client.materialization._apply_evidence_plan(
+		tool_calls=[{"name": "document_analyzer", "args": {"query": "summarize obligation"}, "id": "call-analysis"}],
+		tools=[provider, consumer],
+		tool_by_name={"document_search": provider, "document_analyzer": consumer},
+		mcp_context=mcp_context,
+	)
+
+	results, executed, warnings=await client.execution._execute_selected_tools(
+		tool_calls=planned_calls,
+		tools=[provider, consumer],
+		mcp_context=mcp_context,
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert [call["name"] for call in executed] == ["document_search", "document_analyzer"]
+	assert len(client.tool_executor.calls) == 1
+	assert client.tool_executor.calls[0][0][0]["name"] == "document_search"
+	assert warnings[-1]["code"] == "EVIDENCE_INSUFFICIENT"
+	payload=json.loads(results[1].content)
+	assert payload["error_code"] == "EVIDENCE_INSUFFICIENT"
+	assert payload["missing_artifacts"] == ["evidence_chunks"]
+
+
 def test_optional_evidence_tool_materializes_with_active_focus_scope():
 	client=_client_for_preparation_tests()
 	provider=SimpleNamespace(
@@ -755,6 +1097,95 @@ def test_optional_evidence_tool_materializes_with_active_focus_scope():
 	assert updated[0]["args"]["document_ids"] == ["doc-prior"]
 	assert updated[1]["_optional_materialized_artifacts"] == ["evidence_chunks"]
 	assert warnings[-1]["code"] == "AUTO_MATERIALIZATION_APPLIED"
+
+
+def test_apply_evidence_plan_uses_document_list_scope_for_provider():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_ids": {}, "limit": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="risk_tool",
+		metadata={"mcp_tool": {
+			"category": "analysis",
+			"side_effect": "read",
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	plan=EvidencePlan(status="planned", planning_mode="test", nodes=[
+		EvidencePlanNode(
+			node_id="ev-1",
+			artifact_type="evidence_chunks",
+			provider_tool="document_search",
+			target_tools=["risk_tool"],
+			query="matter risks",
+			scope=EvidenceScope(document_ids=["doc-1"], scope_source="test"),
+			budget=EvidenceBudget(max_items=7, max_tokens=3000),
+		)
+	])
+	tool_calls=[{"name": "risk_tool", "args": {"query": "risks"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(evidence_plan=plan)
+
+	updated, inserted, warnings=client.materialization._apply_evidence_plan(
+		tool_calls=tool_calls,
+		tools=[provider, consumer],
+		tool_by_name={"document_search": provider, "risk_tool": consumer},
+		mcp_context=mcp_context)
+
+	assert inserted == ["document_search"]
+	assert [call["name"] for call in updated] == ["document_search", "risk_tool"]
+	assert updated[0]["args"] == {"query": "matter risks", "document_ids": ["doc-1"], "limit": 7}
+	assert updated[1]["_optional_materialized_artifacts"] == ["evidence_chunks"]
+	assert warnings[0]["code"] == "EVIDENCE_PLAN_APPLIED"
+
+
+def test_auto_materialization_does_not_override_evidence_plan_no_evidence_decision():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "document_id": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="risk_tool",
+		metadata={"mcp_tool": {
+			"category": "analysis",
+			"side_effect": "read",
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	tool_calls=[{"name": "risk_tool", "args": {"query": "general risks"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="general risks", filters={"document_id": "doc-1"}, metadata={}),
+		evidence_plan=EvidencePlan(status="no_evidence_needed", planning_mode="hybrid_llm_validated"),
+		policy=None,
+		memory={},
+	)
+
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
+		tool_calls, [provider, consumer], {"document_search": provider, "risk_tool": consumer}, mcp_context)
+
+	assert updated == tool_calls
+	assert inserted == []
+	assert warnings == []
 
 
 def test_required_evidence_tool_does_not_search_documents_for_unscoped_general_query():
@@ -819,7 +1250,7 @@ async def test_selected_evidence_provider_is_blocked_without_concrete_scope():
 			idempotency_key=None,
 		),
 		context_strategy=strategy,
-		memory={},
+		memory={"active_focus": {"focus_type": "document", "document_filename": "Label Only.pdf"}},
 		session_id="sess-123",
 		conversation_id="conv-123",
 		langchain_config=None,
@@ -903,6 +1334,42 @@ async def test_execute_selected_tools_blocks_missing_required_artifact():
 	]
 	payload=json.loads(results[0].content)
 	assert payload["error_code"] == "TOOL_REQUIRED_ARTIFACT_MISSING"
+	assert payload["missing_artifacts"] == ["evidence_chunks"]
+
+
+@pytest.mark.asyncio
+async def test_execute_selected_tools_uses_evidence_plan_block_reason_for_required_evidence():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_RecordingToolExecutor()
+	tool=SimpleNamespace(
+		name="consumer_tool",
+		metadata={"mcp_tool": {
+			"requires": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+
+	results, executed, warnings=await client.execution._execute_selected_tools(
+		tool_calls=[{"name": "consumer_tool", "args": {"query": "summarize"}, "id": "call-1"}],
+		tools=[tool],
+		mcp_context=SimpleNamespace(
+			request=SimpleNamespace(user_id="user-123", idempotency_key=None, filters={}),
+			context_strategy=ContextStrategyTrace(),
+			evidence_plan=EvidencePlan(status="scope_required", planning_mode="deterministic_contract"),
+			session_id="sess-123",
+			conversation_id="conv-123",
+			langchain_config=None,
+		),
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert executed[0]["name"] == "consumer_tool"
+	assert client.tool_executor.calls == []
+	assert [warning["code"] for warning in warnings] == ["SCOPE_REQUIRED"]
+	payload=json.loads(results[0].content)
+	assert payload["error_code"] == "SCOPE_REQUIRED"
 	assert payload["missing_artifacts"] == ["evidence_chunks"]
 
 

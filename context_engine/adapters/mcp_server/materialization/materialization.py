@@ -13,6 +13,7 @@ from .consumer_status import (
 	mark_optional_materialization_consumers,
 	unsatisfied_artifact_consumers,
 )
+from .evidence_plan_application import apply_evidence_plan
 from .provider_selection import auto_materialization_base_args, find_provider_tool
 from .scope_values import (
 	is_request_multi_document_overview,
@@ -47,6 +48,8 @@ def auto_materialize_missing_providers(
 	selected_names = {call.get("name") for call in tool_calls}
 	provided_types = _provided_artifact_types(client, tool_calls, tool_by_name)
 	missing_types = _missing_artifact_types(client, tool_calls, tool_by_name, provided_types, mcp_context)
+	if getattr(mcp_context, "evidence_plan", None):
+		missing_types = {artifact_type for artifact_type in missing_types if artifact_type != "evidence_chunks"}
 	if not missing_types:
 		return tool_calls, auto_inserted, warnings
 
@@ -148,13 +151,14 @@ def _missing_artifact_types(
 	missing_types: set[str] = set()
 	request = getattr(mcp_context, "request", None)
 	has_scope = has_concrete_evidence_scope(request, mcp_context)
+	ce_evidence_plan = getattr(mcp_context, "evidence_plan", None)
 	for call in tool_calls:
 		tool = tool_by_name.get(call.get("name"))
 		if not tool:
 			continue
 		metadata = client._tool_metadata(tool)
 		candidate_artifacts = required_artifacts(metadata)
-		if has_scope:
+		if has_scope and ce_evidence_plan is None:
 			candidate_artifacts.extend(optional_materialization_artifacts(metadata, scoped=True))
 		for art_type in candidate_artifacts:
 			if art_type not in provided_types:
@@ -223,6 +227,11 @@ class ArtifactMaterialization(ToolStageDelegate):
 		self, tool_calls: list[dict], tools: list, tool_by_name: dict, mcp_context,
 	) -> tuple[list[dict], list[str], list[dict]]:
 		return auto_materialize_missing_providers(self, tool_calls, tools, tool_by_name, mcp_context)
+
+	def _apply_evidence_plan(
+		self, tool_calls: list[dict], tools: list, tool_by_name: dict, mcp_context,
+	) -> tuple[list[dict], list[str], list[dict]]:
+		return apply_evidence_plan(self, tool_calls, tools, tool_by_name, mcp_context)
 
 	def _auto_materialization_base_args(self, mcp_context, tool_calls: list[dict], provider=None) -> dict:
 		return auto_materialization_base_args(self, mcp_context, tool_calls, provider)
