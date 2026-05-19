@@ -2,7 +2,7 @@
 
 Used by: named pipeline recipes and universal pipeline steps
 Implemented by: DefaultLLMExecutor, DefaultPostLLMExecutor, DefaultKBRefinementExecutor
-Wired in: ContextEngineContainer
+Wired in: ConversationalQueryContainer
 """
 
 from typing import Any, List, Optional, Protocol, TYPE_CHECKING, runtime_checkable

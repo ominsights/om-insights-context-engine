@@ -2,8 +2,8 @@
 """Context Engine feature container.
 
 This file is the readable pipeline map. Responsibility-specific provider
-details live in `context_engine.di.containers.*`; the parent container wires
-those domains into executors, recipes, route processors, and cache interception.
+details live in `context_engine.di.containers.*`, while named route recipes
+own their profiles, executors, and processors in `context_engine.di.recipes.*`.
 """
 
 from dependency_injector import containers, providers
@@ -23,30 +23,13 @@ from context_engine.di.core_infra_container import (
     validate_core_configuration,
 )
 from context_engine.di.mcp_server_adapter_container import MCPServerAdapterContainer
-from context_engine.exceptions.configuration import ConfigurationError
-from context_engine.pipeline.executors.kb_refinement.default_kb_refinement_executor import (
-    DefaultKBRefinementExecutor,
+from context_engine.di.recipes import (
+    ConversationalQueryContainer,
+    StructuredExtractionContainer,
 )
+from context_engine.exceptions.configuration import ConfigurationError
 from context_engine.pipeline.executors.kb_refinement.style_extractor import (
     StyleExtractor,
-)
-from context_engine.pipeline.executors.llm.default_llm_executor import (
-    DefaultLLMExecutor,
-)
-from context_engine.pipeline.executors.post_llm.default_post_llm_executor import (
-    DefaultPostLLMExecutor,
-)
-from context_engine.pipeline.processor import RecipeRequestProcessor
-from context_engine.pipeline.recipes.conversational_query import (
-    ConversationalQueryRecipe,
-    build_conversational_query_pre_llm_runner,
-)
-from context_engine.pipeline.recipes.structured_extraction import (
-    StructuredExtractionRecipe,
-    build_structured_extraction_pre_llm_runner,
-)
-from context_engine.pipeline.executors.grounding import (
-    GroundingGuardExecutor,
 )
 from shared_layer.logging import StructuredLogger
 
@@ -83,8 +66,8 @@ class ContextEngineContainer(CoreInfraContainer):
 
     Read top-to-bottom as the Context Engine story:
     cache policy -> MCP tools -> context loading -> prompt fusion ->
-    model routing -> answer quality -> post-turn persistence -> executors ->
-    named recipes -> route processors -> cache interceptor.
+    model routing -> answer quality -> post-turn persistence ->
+    named recipe containers -> cache interceptor.
 
     Public provider names from the prior flat container are preserved as aliases
     so existing routers, handlers, tests, and bootstrap code keep working.
@@ -163,12 +146,6 @@ class ContextEngineContainer(CoreInfraContainer):
     grounding_mode_deriver = answer_quality.grounding_mode_deriver
     grounding_evidence_extractor = answer_quality.grounding_evidence_extractor
     grounding_guard = answer_quality.grounding_guard
-    grounding_guard_executor = providers.Singleton(
-        GroundingGuardExecutor,
-        grounding_guard=grounding_guard,
-        grounding_mode_deriver=grounding_mode_deriver,
-        grounding_evidence_extractor=grounding_evidence_extractor,
-    )
     post_turn_hooks = providers.List(eval_event_writer)
 
     # Step 6: Memory and summary persistence after the response is returned.
@@ -182,92 +159,59 @@ class ContextEngineContainer(CoreInfraContainer):
     )
     persistence_coordinator = post_turn.persistence_coordinator
 
-    # Recipe-owned Pre-LLM profiles. Each route composes the profile it needs.
-    conversational_query_pre_llm_runner = providers.Singleton(
-        build_conversational_query_pre_llm_runner,
-        context_loader=context_loader,
-        parallel_loader=parallel_context_loader,
-        mcp_assembler=mcp_context_assembler,
-        tool_executor=mcp.tool_stage_adapter,
-        prompt_builder=prompt_builder,
-        context_plan_refiner=context_plan_refiner,
-        context_needs_detector=context_needs_detector,
-        active_focus_resolver=active_focus_resolver,
-    )
-    structured_extraction_pre_llm_runner = providers.Singleton(
-        build_structured_extraction_pre_llm_runner,
-        mcp_assembler=mcp_context_assembler,
-        tool_executor=mcp.tool_stage_adapter,
-        context_needs_detector=context_needs_detector,
-    )
-
-    # LLM synthesis executor with request-aware model routing.
-    llm_executor = providers.Singleton(
-        DefaultLLMExecutor,
-        llm_model=CoreInfraContainer.llm,
-        timeout_seconds=CoreInfraContainer.llm_settings.provided.timeout_seconds,
-        model_selector=model_selector,
-    )
-
-    # Optional KB template/exemplar refinement executor, fail-open to pass 1.
-    kb_refinement_executor = providers.Singleton(
-        DefaultKBRefinementExecutor,
-        llm_model=CoreInfraContainer.refinement_llm,
-        timeout_seconds=CoreInfraContainer.config.kb_refinement.timeout_seconds,
-        min_response_chars=CoreInfraContainer.config.kb_refinement.min_response_chars,
-        template_max_tokens=CoreInfraContainer.config.kb_refinement.template_max_tokens,
-        evidence_max_tokens=CoreInfraContainer.config.kb_refinement.evidence_max_tokens,
-        max_templates=CoreInfraContainer.config.kb_refinement.max_templates,
-        max_exemplars=CoreInfraContainer.config.kb_refinement.max_exemplars,
-        max_checklists=CoreInfraContainer.config.kb_refinement.max_checklists,
-    )
-
     # Internal style extraction endpoint support.
     style_extractor = providers.Singleton(
         StyleExtractor, llm_model=CoreInfraContainer.llm
     )
 
-    # Non-blocking post-turn persistence executor, KB usage tracking, and hooks.
-    post_llm_executor = providers.Singleton(
-        DefaultPostLLMExecutor,
+    # Named route recipes. Each recipe container declares the exact capabilities
+    # its route needs and owns its profile, executor stack, recipe, and processor.
+    conversational_query = providers.Container(
+        ConversationalQueryContainer,
+        config=CoreInfraContainer.config,
+        llm_settings=CoreInfraContainer.llm_settings,
+        post_llm_settings=CoreInfraContainer.post_llm_settings,
+        telemetry=CoreInfraContainer.telemetry_coordinator,
+        context_loader=context_loader,
+        parallel_context_loader=parallel_context_loader,
+        mcp_context_assembler=mcp_context_assembler,
+        tool_executor=mcp.tool_stage_adapter,
+        prompt_builder=prompt_builder,
+        context_plan_refiner=context_plan_refiner,
+        context_needs_detector=context_needs_detector,
+        active_focus_resolver=active_focus_resolver,
+        default_llm=CoreInfraContainer.llm,
+        refinement_llm=CoreInfraContainer.refinement_llm,
+        model_selector=model_selector,
         persistence_coordinator=persistence_coordinator,
-        timeout_seconds=CoreInfraContainer.post_llm_settings.provided.timeout_seconds,
-        kb_usage_tracker=knowledge_base_client,
-        max_inflight_tasks=CoreInfraContainer.post_llm_settings.provided.max_inflight_tasks,
-        kb_usage_timeout_seconds=CoreInfraContainer.post_llm_settings.provided.kb_usage_timeout_seconds,
-        dispatch_mode=CoreInfraContainer.post_llm_settings.provided.dispatch_mode,
-        post_turn_hooks=post_turn_hooks,
-        post_turn_hook_timeout_seconds=CoreInfraContainer.post_llm_settings.provided.post_turn_hook_timeout_seconds,
-    )
-
-    # Named route recipes. Each public route resolves to exactly one recipe.
-    conversational_query_recipe = providers.Singleton(
-        ConversationalQueryRecipe,
-        pre_llm_runner=conversational_query_pre_llm_runner,
-        llm_executor=llm_executor,
-        post_llm_executor=post_llm_executor,
-        kb_refinement_executor=kb_refinement_executor,
-        grounding_guard_executor=grounding_guard_executor,
+        knowledge_base_usage_tracker=knowledge_base_client,
         session_memory_store=CoreInfraContainer.session_memory_store,
-        summarization_language_model=CoreInfraContainer.summarization_llm,
-    )
-    structured_extraction_recipe = providers.Singleton(
-        StructuredExtractionRecipe,
-        pre_llm_runner=structured_extraction_pre_llm_runner,
+        summarization_llm=CoreInfraContainer.summarization_llm,
+        post_turn_hooks=post_turn_hooks,
+        grounding_guard=grounding_guard,
+        grounding_mode_deriver=grounding_mode_deriver,
+        grounding_evidence_extractor=grounding_evidence_extractor,
     )
 
-    # Route processors. The compatibility alias `context_engine_service` is the
-    # conversational query processor used by `/v1/context-engine`.
-    context_engine_service = providers.Singleton(
-        RecipeRequestProcessor,
-        recipe=conversational_query_recipe,
+    structured_extraction = providers.Container(
+        StructuredExtractionContainer,
         telemetry=CoreInfraContainer.telemetry_coordinator,
+        mcp_context_assembler=mcp_context_assembler,
+        tool_executor=mcp.tool_stage_adapter,
+        context_needs_detector=context_needs_detector,
     )
-    structured_extraction_processor = providers.Singleton(
-        RecipeRequestProcessor,
-        recipe=structured_extraction_recipe,
-        telemetry=CoreInfraContainer.telemetry_coordinator,
-    )
+
+    # Compatibility aliases preserve the existing public provider contract.
+    conversational_query_pre_llm_runner = conversational_query.pre_llm_runner
+    structured_extraction_pre_llm_runner = structured_extraction.pre_llm_runner
+    llm_executor = conversational_query.llm_executor
+    kb_refinement_executor = conversational_query.kb_refinement_executor
+    grounding_guard_executor = conversational_query.grounding_guard_executor
+    post_llm_executor = conversational_query.post_llm_executor
+    conversational_query_recipe = conversational_query.recipe
+    structured_extraction_recipe = structured_extraction.recipe
+    context_engine_service = conversational_query.processor
+    structured_extraction_processor = structured_extraction.processor
 
     # Entry provider used by handler.py. Exact cache hits can bypass the service.
     cache_interceptor = providers.Singleton(

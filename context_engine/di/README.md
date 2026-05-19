@@ -4,7 +4,8 @@
 
 The DI system uses a layered container architecture for extensibility. The
 parent `ContextEngineContainer` is intentionally a pipeline map; detailed
-provider wiring lives in responsibility-named sub-containers.
+provider wiring lives in responsibility-named sub-containers and route recipe
+containers.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -28,8 +29,9 @@ provider wiring lives in responsibility-named sub-containers.
 │  ├── model_routing → request-aware model selection                  │
 │  ├── answer_quality → grounding guard, eval event hooks             │
 │  ├── post_turn → memory/summary persistence                         │
-│  ├── phases → pre_llm, llm, kb_refinement, post_llm                 │
-│  └── pipeline boundary → context_engine_service alias, cache_interceptor │
+│  ├── conversational_query → query profile, executors, recipe, processor │
+│  ├── structured_extraction → lean tool-only profile, recipe, processor │
+│  └── pipeline boundary aliases → context_engine_service, cache_interceptor │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -51,6 +53,8 @@ provider wiring lives in responsibility-named sub-containers.
 | `containers/model_routing.py` | Request-aware model selector |
 | `containers/answer_quality.py` | Grounding guard and eval-event hook/store |
 | `containers/post_turn.py` | Post-response persistence coordinator |
+| `recipes/conversational_query.py` | Conversational query profile, executors, recipe, and processor wiring |
+| `recipes/structured_extraction.py` | Lean structured extraction profile, recipe, and processor wiring |
 | `mcp_server_adapter_container.py` | CE-to-MCP Server adapter boundary |
 | `container_manager.py` | Singleton lifecycle management |
 
@@ -72,14 +76,16 @@ service=container.context_engine_service()
 from dependency_injector import providers
 
 class ContextEngineContainer(CoreInfraContainer):
-    # Add providers to the smallest matching sub-container first.
-    # The parent should only wire pipeline phase/cache boundaries or preserve aliases.
+    # Add reusable providers to the smallest matching capability container.
+    # Add route recipe wiring to context_engine.di.recipes.{use_case}.
+    # The parent should compose sub-containers or preserve aliases.
     answer_quality = providers.Container(AnswerQualityContainer, ...)
 ```
 
 Rules:
 - New foundation/provider-factory behavior belongs in `infra/`.
-- New provider belongs in the smallest responsibility-named sub-container.
+- New reusable provider belongs in the smallest responsibility-named sub-container.
+- New route use cases need a recipe folder, a recipe DI container, and a route handler.
 - Keep `context_engine_container.py` readable as the CE pipeline story.
 - Keep `core_infra_container.py` readable as the foundation story.
 - Preserve public provider aliases when moving existing providers.

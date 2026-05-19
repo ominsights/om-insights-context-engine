@@ -55,6 +55,7 @@ persistence.
 │ RECIPE                                                                  │
 │ conversational_query or structured_extraction                           │
 │ Recipe composes universal steps and its own Pre-LLM profile             │
+│ Recipe dependencies are declared in context_engine/di/recipes/          │
 └─────────────────────────────────────────────────────────────────────────┘
                                   ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -633,6 +634,11 @@ response = await engine.process_request(request)
 # Or inject custom implementations
 custom_loader: ContextLoaderProtocol = MyCustomLoader()
 ```
+
+Route-level recipe wiring lives under `context_engine/di/recipes/`. Add a new
+use case by adding a route, a `pipeline/recipes/{use_case}/` folder, and a
+matching `di/recipes/{use_case}.py` container instead of expanding the parent
+`ContextEngineContainer`.
 
 ---
 
