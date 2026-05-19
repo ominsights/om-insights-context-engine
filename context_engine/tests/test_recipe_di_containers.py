@@ -147,16 +147,21 @@ def test_conversational_query_container_resolves_with_mocked_shared_capabilities
     ]
 
 
-def test_parent_container_exposes_recipe_containers_and_compatibility_aliases():
-    assert ContextEngineContainer.context_engine_service is (
-        ContextEngineContainer.conversational_query.processor
-    )
-    assert ContextEngineContainer.structured_extraction_processor is (
-        ContextEngineContainer.structured_extraction.processor
-    )
-    assert ContextEngineContainer.llm_executor is (
-        ContextEngineContainer.conversational_query.llm_executor
-    )
-    assert ContextEngineContainer.structured_extraction_pre_llm_runner is (
-        ContextEngineContainer.structured_extraction.pre_llm_runner
-    )
+def test_parent_container_does_not_expose_recipe_level_aliases():
+    forbidden_aliases = {
+        "conversational_query_pre_llm_runner",
+        "structured_extraction_pre_llm_runner",
+        "llm_executor",
+        "kb_refinement_executor",
+        "grounding_guard_executor",
+        "post_llm_executor",
+        "conversational_query_recipe",
+        "structured_extraction_recipe",
+        "context_engine_service",
+        "structured_extraction_processor",
+    }
+
+    assert forbidden_aliases.isdisjoint(ContextEngineContainer.providers)
+    assert "conversational_query" in ContextEngineContainer.providers
+    assert "structured_extraction" in ContextEngineContainer.providers
+    assert "cache_interceptor" in ContextEngineContainer.providers

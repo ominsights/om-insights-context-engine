@@ -31,7 +31,7 @@ async def run_20_turn_test():
 	try:
 		container=ContainerManager.initialize()
 		
-		service=container.context_engine_service()
+		service=container.conversational_query.processor()
 		session_store=container.session_memory_store()
 		
 		session_id=f"test_{uuid.uuid4().hex[:8]}"
