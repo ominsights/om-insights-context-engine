@@ -15,7 +15,7 @@ class SessionCheckpointStore:
 
 	Backed by any repository implementing MongoRepository (e.g., MongoDBAdapter).
 	"""
-	
+
 	def __init__(self, repository: Any, collection_name: str = "session_memory_checkpoints") -> None:
 		"""
 		:param repository: An implementation of MongoRepository (e.g., MongoDBAdapter).
@@ -23,10 +23,10 @@ class SessionCheckpointStore:
 		"""
 		self.repository=repository
 		self.collection_name=collection_name
-		
+
 		logger.info(f"[SessionCheckpointStore] Initialized with repository={repository.__class__.__name__}, "
 					f"collection={collection_name}")
-	
+
 	def get_checkpoint(
 		self,
 		business_id: str,
@@ -36,12 +36,12 @@ class SessionCheckpointStore:
 	) -> Dict[str, Any]:
 		"""
 		Fetch one session checkpoint for a given business/session.
-		
+
 		Args:
 			business_id: Business identifier
 			data_type: Data type (general, sales, etc.)
 			session_id: Optional session ID for session-specific checkpoint
-			
+
 		Returns:
 			Dictionary containing checkpoint data, or empty dict if not found
 		"""
@@ -62,19 +62,19 @@ class SessionCheckpointStore:
 				f"for {business_id}/{data_type}: {e}",
 				extra={"degraded_mode": True, "component": "session_checkpoints"})
 			return {}
-	
+
 	def get_all_session_checkpoints(self, business_id: str, data_type: str) -> List[Dict[str, Any]]:
 		"""
 		Fetch all session checkpoints for a given business and data_type.
-		
+
 		Returns all session-level checkpoint documents. This is intended for
 		test doubles and maintenance paths; production cross-session loading
 		should use get_recent_cross_session_checkpoints().
-		
+
 		Args:
 			business_id: Business identifier
 			data_type: Data type (general, sales, etc.)
-			
+
 		Returns:
 			List of session checkpoint documents
 		"""
@@ -155,14 +155,14 @@ class SessionCheckpointStore:
 				f"for {business_id}/{data_type}: {e}",
 				extra={"degraded_mode": True, "component": "session_checkpoints"})
 			return []
-	
+
 	def upsert_checkpoint(self, mcp_context: Any) -> bool:
 		"""
 		Write/merge one durable checkpoint for a session after processing.
-		
+
 		Each session gets its own checkpoint document containing the rolling
 		summary, recent restore messages, turn count, and scope metadata.
-		
+
 		Continues processing with warning on MongoDB connection errors.
 		"""
 		try:
@@ -177,14 +177,14 @@ class SessionCheckpointStore:
 					f"[Session Checkpoints] Skipping checkpoint update for {business_id}/{data_type}: "
 					"session_id is required for durable session checkpoints")
 				return False
-			
+
 			# Skip if response is not a dict (e.g., raw LLM text response)
 			if not isinstance(checkpoint_payload, dict):
 				logger.debug(
 					f"[Session Checkpoints] Skipping checkpoint update for {business_id}/{data_type}/{session_id}: "
 					f"response is not a dict (type: {type(checkpoint_payload).__name__})")
 				return False
-			
+
 			checkpoint_doc={
 				"business_id": business_id,
 				"data_type": data_type,
@@ -192,9 +192,9 @@ class SessionCheckpointStore:
 				"session_id": session_id,
 				**checkpoint_payload,
 			}
-			
+
 			success=self.repository.upsert_summary(self.collection_name, business_id, data_type, checkpoint_doc)
-			
+
 			if success:
 				logger.info(
 					f"[Session Checkpoints] Upserted checkpoint for {business_id}/{data_type}/{session_id}",
