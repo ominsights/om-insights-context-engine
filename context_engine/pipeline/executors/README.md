@@ -6,7 +6,7 @@ The Context Engine uses named route recipes. This package owns only the coarse
 executors that are still true protocol boundaries inside those recipes:
 
 ```
-Route -> RecipeRequestProcessor -> one named recipe
+Route -> optional cache entry -> RecipeRequestProcessor -> one named recipe
                               │
         ┌─────────────────────┼─────────────────────┬─────────────────────┐
         ▼                     ▼                     ▼                     ▼
@@ -26,6 +26,10 @@ profile runner          KB refinement        no-IO guard          background per
 Pre-LLM is not a phase adapter anymore. Each route recipe owns a named Pre-LLM
 profile under its recipe folder, and that profile composes universal steps from
 `context_engine/pipeline/steps/`.
+
+Exact response-cache hits are the only path that bypasses
+`RecipeRequestProcessor`. Session-semantic cache hits still run the dedicated
+`conversational_semantic_cache_continuation` recipe.
 
 ## Default Implementations
 

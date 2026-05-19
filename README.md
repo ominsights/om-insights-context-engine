@@ -30,8 +30,10 @@ The Context Engine is the **intelligent brain** of OmInsights. It orchestrates e
 
 ### Named Recipe Pipeline
 
-Every CE route resolves to exactly one named recipe. A recipe owns its step
-composition and uses only the universal step pool under `pipeline/steps/`.
+Every CE pipeline-running path resolves to exactly one named recipe. Exact
+response-cache hits are the only processor bypass and still stamp
+`context_strategy.recipe_name`. A recipe owns its step composition and uses
+only the universal step pool under `pipeline/steps/`.
 Coarse executors under `pipeline/executors/` handle stable capability
 boundaries such as LLM invocation, KB refinement, and post-response
 persistence.
@@ -47,13 +49,15 @@ persistence.
 └─────────────────────────────────────────────────────────────────────────┘
                                   ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ RecipeRequestProcessor                                                   │
-│ Tracks telemetry and runs exactly one named recipe                       │
+│ CACHE / RECIPE ENTRY                                                     │
+│ query: CacheInterceptor exact-hit / semantic-hit / miss selection        │
+│ extract: RecipeRequestProcessor directly                                │
 └─────────────────────────────────────────────────────────────────────────┘
                                   ↓
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ RECIPE                                                                  │
-│ conversational_query or structured_extraction                           │
+│ conversational_query, conversational_semantic_cache_continuation,         │
+│ or structured_extraction                                                 │
 │ Recipe composes universal steps and its own Pre-LLM profile             │
 │ Recipe dependencies are declared in context_engine/di/recipes/          │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -190,6 +194,18 @@ tool_result_pre_llm_result
 
 This keeps raw JSON extraction tool-backed and avoids conversational synthesis
 latency.
+
+## Where To Add Code
+
+| Need | Location |
+|---|---|
+| New endpoint/use case | `context_engine/api/routers/*`, `handler.py`, `pipeline/recipes/{use_case}/`, `di/recipes/{use_case}.py` |
+| New Pre-LLM capability | `pipeline/steps/pre_llm/*`, then compose it in the recipe's `pre_llm_profile.py` |
+| New reusable pipeline step | `pipeline/steps/*` |
+| New LLM/KB/grounding/PostLLM implementation | `pipeline/executors/{capability}/` behind the owning protocol |
+| New CE -> MCP stage behavior | `adapters/mcp_server/{discovery,selection,preparation,execution,recovery,materialization,postprocessing}` |
+| New CE -> Business Service read | `adapters/business_service/` as a narrow capability client |
+| New response-cache hit variant | A named recipe plus DI container; keep selection in `CacheInterceptor` unless variants grow enough to justify a selector |
 
 ---
 
