@@ -224,9 +224,38 @@ class _FailingReadResponseCache:
         return {"enabled": True}
 
 
+class _SemanticHitResponseCache:
+    def __init__(self, payload=None):
+        self.payload = payload or {
+            "cache_tier": "semantic",
+            "response": "Cached earlier answer",
+            "response_mode": "auto",
+            "tool_results": [],
+            "context_strategy": ContextStrategyTrace().to_response_dict(),
+        }
+        self.set_calls = []
+
+    async def get(self, *_args, **_kwargs):
+        return self.payload
+
+    async def set(self, **kwargs):
+        self.set_calls.append(kwargs)
+
+    async def invalidate_session(self, _session_id):
+        return {"exact": 0, "semantic": 0}
+
+    async def invalidate_business(self, _business_id):
+        return {"exact": 0, "semantic": 0}
+
+    async def get_stats(self):
+        return {"enabled": True}
+
+
 class _Service:
-    def __init__(self):
+    def __init__(self, response="Fresh answer after cache read failure", recipe_name=None):
         self.calls = []
+        self.response = response
+        self.recipe = SimpleNamespace(name=recipe_name) if recipe_name else None
 
     async def process_request(self, request, trace_id=None):
         self.calls.append((request, trace_id))
@@ -234,7 +263,7 @@ class _Service:
             public=CEResponseData(
                 request_id=request.request_id,
                 trace_id=trace_id or "trace-1",
-                response="Fresh answer after cache read failure",
+                response=self.response,
                 response_mode="auto",
                 context_strategy=ContextStrategyTrace().to_response_dict(),
             ),
@@ -361,6 +390,77 @@ async def test_cache_read_failure_fails_open_to_service_response():
     assert result.public.context_strategy["actual"]["cache_hit"] is False
     assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
     assert "Cache read failed" in result.public.execution_warnings[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_cache_interceptor_routes_semantic_hit_to_semantic_processor():
+    primary = _Service(response="Primary answer", recipe_name="conversational_query")
+    semantic = _Service(
+        response="Semantic continuation answer",
+        recipe_name="conversational_semantic_cache_continuation",
+    )
+    cache = _SemanticHitResponseCache()
+    interceptor = CacheInterceptor(
+        service=primary,
+        semantic_cache_service=semantic,
+        tiered_cache=cache,
+        enabled=True,
+    )
+    request = _request(metadata={"session_cache_payload": {"client": "spoofed"}})
+
+    result = await interceptor.process_request(request, trace_id="trace-semantic")
+
+    assert primary.calls == []
+    assert len(semantic.calls) == 1
+    assert semantic.calls[0][0].metadata["session_cache_payload"] is cache.payload
+    assert result.public.response == "Semantic continuation answer"
+    assert result.public.cache.hit is True
+    assert result.public.cache.tier == "semantic"
+    assert result.public.context_strategy["actual"]["cache_hit"] is True
+    assert cache.set_calls == []
+
+
+@pytest.mark.asyncio
+async def test_cache_interceptor_rejects_malformed_semantic_payload_as_miss():
+    primary = _Service(response="Primary answer")
+    semantic = _Service(response="Semantic answer")
+    cache = _SemanticHitResponseCache(
+        payload={
+            "cache_tier": "semantic",
+            "response": "Cached earlier answer",
+            "tool_results": "not-a-list",
+        }
+    )
+    interceptor = CacheInterceptor(
+        service=primary,
+        semantic_cache_service=semantic,
+        tiered_cache=cache,
+        enabled=True,
+    )
+    request = _request(metadata={"session_cache_payload": {"client": "spoofed"}})
+
+    result = await interceptor.process_request(request, trace_id="trace-semantic-bad")
+
+    assert len(primary.calls) == 1
+    assert semantic.calls == []
+    assert "session_cache_payload" not in request.metadata
+    assert result.public.cache.hit is False
+    assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
+    assert "Semantic cache payload rejected" in result.public.execution_warnings[0][
+        "message"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cache_interceptor_requires_semantic_processor_for_semantic_hit():
+    interceptor = CacheInterceptor(
+        service=_Service(response="Primary answer"),
+        tiered_cache=_SemanticHitResponseCache(),
+        enabled=True,
+    )
+
+    with pytest.raises(RuntimeError, match="semantic_cache_service is required"):
+        await interceptor.process_request(_request(), trace_id="trace-missing-service")
 
 
 @pytest.mark.asyncio

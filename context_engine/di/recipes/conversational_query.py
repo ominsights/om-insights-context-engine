@@ -44,8 +44,6 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
 
     persistence_coordinator = providers.Dependency()
     knowledge_base_usage_tracker = providers.Dependency()
-    session_memory_store = providers.Dependency()
-    summarization_llm = providers.Dependency()
     post_turn_hooks = providers.Dependency()
 
     grounding_guard = providers.Dependency()
@@ -109,8 +107,6 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
         post_llm_executor=post_llm_executor,
         kb_refinement_executor=kb_refinement_executor,
         grounding_guard_executor=grounding_guard_executor,
-        session_memory_store=session_memory_store,
-        summarization_language_model=summarization_llm,
     )
 
     processor = providers.Singleton(

@@ -22,6 +22,10 @@ from context_engine.pipeline.protocols import StepContract
 from context_engine.pipeline.recipes.conversational_query import (
     ConversationalQueryRecipe,
 )
+from context_engine.pipeline.recipes.conversational_semantic_cache_continuation import (
+    ConversationalSemanticCacheContinuationRecipe,
+    build_conversational_semantic_cache_pre_llm_runner,
+)
 from context_engine.pipeline.executors.grounding import (
     GroundingGuardExecutor,
 )
@@ -191,8 +195,34 @@ def _service(
         post_llm_executor=post,
         kb_refinement_executor=None,
         grounding_guard_executor=grounding_guard_executor,
-        session_memory_store=None,
-        summarization_language_model=None,
+    )
+    service = RecipeRequestProcessor(recipe=recipe, telemetry=telemetry or _Telemetry())
+    service.llm_executor = llm
+    return service, post
+
+
+def _semantic_service(
+    *,
+    llm_text="The payment cap is 100.",
+    guard=None,
+    post=None,
+    telemetry=None,
+):
+    post = post or _Post()
+    llm = _LLM(llm_text)
+    grounding_guard_executor = GroundingGuardExecutor(
+        grounding_guard=guard if guard is not None else DefaultAnswerGroundingGuard(),
+        grounding_mode_deriver=GroundingModeDeriver(),
+        grounding_evidence_extractor=GroundingEvidenceExtractor(),
+    )
+    recipe = ConversationalSemanticCacheContinuationRecipe(
+        pre_llm_runner=build_conversational_semantic_cache_pre_llm_runner(
+            session_memory_store=None,
+            summarization_language_model=None,
+        ),
+        llm_executor=llm,
+        post_llm_executor=post,
+        grounding_guard_executor=grounding_guard_executor,
     )
     service = RecipeRequestProcessor(recipe=recipe, telemetry=telemetry or _Telemetry())
     service.llm_executor = llm
@@ -263,7 +293,7 @@ async def test_service_grounding_guard_error_fails_open_with_warning():
 
 @pytest.mark.asyncio
 async def test_service_semantic_cache_path_runs_guard_with_cached_evidence():
-    service, _post = _service(pre_llm=None, llm_text="The payment cap is 100.")
+    service, post = _semantic_service(llm_text="The payment cap is 100.")
     request = _request(
         metadata={
             "session_cache_payload": {
@@ -296,10 +326,15 @@ async def test_service_semantic_cache_path_runs_guard_with_cached_evidence():
     bundle = await service.process_request(request, trace_id="trace-ground")
 
     actual = bundle.public.context_strategy["actual"]
-    assert bundle.public.context_strategy["recipe_name"] == "conversational_query"
+    assert (
+        bundle.public.context_strategy["recipe_name"]
+        == "conversational_semantic_cache_continuation"
+    )
     assert actual["cache_hit"] is True
+    assert actual["cache_tier"] == "semantic"
     assert actual["grounding_action"] == "pass"
     assert actual["grounding_passed"] is True
+    assert post.calls[0][2].mcp_context.tool_results
     prompt_text = "\n".join(
         str(message.content) for message in service.llm_executor.calls[0]
     )

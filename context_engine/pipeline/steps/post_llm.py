@@ -29,9 +29,13 @@ class PostLLMStep(PipelineStepProtocol):
             context.pre_llm_result,
             context.tracker,
         )
+        completion_metadata = dict(
+            context.tracker_completion_metadata
+            or {"response_mode": context.response_mode}
+        )
         context.tracker.complete(
             response=context.llm_result.response_text,
             status="success",
-            metadata={"response_mode": context.response_mode},
+            metadata=completion_metadata,
         )
         return context

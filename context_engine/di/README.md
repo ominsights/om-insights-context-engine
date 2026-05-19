@@ -30,8 +30,9 @@ containers.
 │  ├── answer_quality → grounding guard, eval event hooks             │
 │  ├── post_turn → memory/summary persistence                         │
 │  ├── conversational_query → query profile, executors, recipe, processor │
+│  ├── conversational_semantic_cache_continuation → cache-hit recipe stack │
 │  ├── structured_extraction → lean tool-only profile, recipe, processor │
-│  └── pipeline boundary → cache_interceptor wraps conversational_query.processor │
+│  └── pipeline boundary → cache_interceptor selects query or cache-hit recipe │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -54,6 +55,7 @@ containers.
 | `containers/answer_quality.py` | Grounding guard and eval-event hook/store |
 | `containers/post_turn.py` | Post-response persistence coordinator |
 | `recipes/conversational_query.py` | Conversational query profile, executors, recipe, and processor wiring |
+| `recipes/conversational_semantic_cache_continuation.py` | Semantic-cache hit profile, executors, recipe, and processor wiring |
 | `recipes/structured_extraction.py` | Lean structured extraction profile, recipe, and processor wiring |
 | `mcp_server_adapter_container.py` | CE-to-MCP Server adapter boundary |
 | `container_manager.py` | Singleton lifecycle management |
@@ -68,6 +70,7 @@ container=ContainerManager.initialize()
 
 # Get route processors
 service=container.conversational_query.processor()
+semantic_cache_service=container.conversational_semantic_cache_continuation.processor()
 extractor=container.structured_extraction.processor()
 ```
 
@@ -79,7 +82,7 @@ from dependency_injector import providers
 class ContextEngineContainer(CoreInfraContainer):
     # Add reusable providers to the smallest matching capability container.
     # Add route recipe wiring to context_engine.di.recipes.{use_case}.
-    # The parent should compose sub-containers or preserve aliases.
+    # The parent should compose sub-containers without preserving aliases.
     answer_quality = providers.Container(AnswerQualityContainer, ...)
 ```
 

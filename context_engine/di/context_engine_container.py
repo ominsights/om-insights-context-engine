@@ -25,6 +25,7 @@ from context_engine.di.core_infra_container import (
 from context_engine.di.mcp_server_adapter_container import MCPServerAdapterContainer
 from context_engine.di.recipes import (
     ConversationalQueryContainer,
+    ConversationalSemanticCacheContinuationContainer,
     StructuredExtractionContainer,
 )
 from context_engine.exceptions.configuration import ConfigurationError
@@ -67,7 +68,7 @@ class ContextEngineContainer(CoreInfraContainer):
     Read top-to-bottom as the Context Engine story:
     cache policy -> MCP tools -> context loading -> prompt fusion ->
     model routing -> answer quality -> post-turn persistence ->
-    named recipe containers -> cache interceptor.
+    named recipe containers -> cache interceptor recipe selection.
 
     Route-specific processors and executors are accessed through their recipe
     containers so the dependency boundary has one obvious path.
@@ -185,6 +186,21 @@ class ContextEngineContainer(CoreInfraContainer):
         model_selector=model_selector,
         persistence_coordinator=persistence_coordinator,
         knowledge_base_usage_tracker=knowledge_base_client,
+        post_turn_hooks=post_turn_hooks,
+        grounding_guard=grounding_guard,
+        grounding_mode_deriver=grounding_mode_deriver,
+        grounding_evidence_extractor=grounding_evidence_extractor,
+    )
+
+    conversational_semantic_cache_continuation = providers.Container(
+        ConversationalSemanticCacheContinuationContainer,
+        llm_settings=CoreInfraContainer.llm_settings,
+        post_llm_settings=CoreInfraContainer.post_llm_settings,
+        telemetry=CoreInfraContainer.telemetry_coordinator,
+        default_llm=CoreInfraContainer.llm,
+        model_selector=model_selector,
+        persistence_coordinator=persistence_coordinator,
+        knowledge_base_usage_tracker=knowledge_base_client,
         session_memory_store=CoreInfraContainer.session_memory_store,
         summarization_llm=CoreInfraContainer.summarization_llm,
         post_turn_hooks=post_turn_hooks,
@@ -205,6 +221,7 @@ class ContextEngineContainer(CoreInfraContainer):
     cache_interceptor = providers.Singleton(
         CacheInterceptor,
         service=conversational_query.processor,
+        semantic_cache_service=conversational_semantic_cache_continuation.processor,
         tiered_cache=tiered_cache,
         enabled=CoreInfraContainer.config.caching.semantic_cache.enabled,
         session_memory_store=CoreInfraContainer.session_memory_store,

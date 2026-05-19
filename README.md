@@ -77,7 +77,6 @@ persistence.
 The full query route uses this canonical order:
 
 ```
-semantic_cache_continuation
 conversational_query_pre_llm
 llm_synthesis
 kb_refinement
@@ -86,8 +85,11 @@ post_llm
 public_response
 ```
 
-`semantic_cache_continuation` is a cache-hit variant of the same conversational
-use case. It does not route to structured extraction or any other use case.
+Semantic response-cache hits use the same endpoint, but the cache interceptor
+selects `conversational_semantic_cache_continuation` before any recipe runs.
+That recipe builds prompt-ready context from the validated cache payload, then
+reuses LLM synthesis, grounding, PostLLM, and public response steps without
+running the full conversational Pre-LLM profile.
 
 ## Conversational Pre-LLM Profile
 
