@@ -1,6 +1,5 @@
 """Pre-LLM context loading step."""
 
-import asyncio
 from typing import Any
 
 from langchain_classic.memory import ConversationSummaryBufferMemory
@@ -17,14 +16,57 @@ from shared_layer.logging import StructuredLogger
 logger = StructuredLogger.get_logger("context-engine")
 
 
-class SessionAndResourceLoadingStep(PipelineStepProtocol):
-    """Load session memory and business resources in parallel."""
+def _ensure_business_resources(context: PipelineContext) -> ParallelLoadResult:
+    """Keep the legacy aggregate resource shape available for downstream assembly."""
+    if not isinstance(context.business_resources, ParallelLoadResult):
+        context.business_resources = ParallelLoadResult(
+            cross_session_memory=context.cross_session_context or {},
+            kb_entries=list(context.kb_entries or []),
+            load_times=dict(context.context_load_times or {}),
+            errors=list(context.context_load_errors or []),
+        )
+    return context.business_resources
 
-    name = "session_and_resource_loading"
 
-    def __init__(self, context_loader: ContextLoaderProtocol, parallel_loader: ParallelLoaderProtocol):
+def _merge_parallel_result(context: PipelineContext, result: ParallelLoadResult) -> None:
+    """Merge one resource-load result into direct fields and compatibility aggregate."""
+    if result.kb_entries:
+        context.kb_entries = list(result.kb_entries)
+    if result.cross_session_memory:
+        context.cross_session_context = dict(result.cross_session_memory)
+    context.context_load_times.update(result.load_times or {})
+    context.context_load_errors.extend(result.errors or [])
+
+    resources = _ensure_business_resources(context)
+    resources.kb_entries = list(context.kb_entries or [])
+    resources.cross_session_memory = dict(context.cross_session_context or {})
+    resources.load_times = dict(context.context_load_times or {})
+    resources.errors = list(context.context_load_errors or [])
+
+
+def context_loading_metadata(context: PipelineContext) -> dict[str, Any]:
+    """Build the same context-loading trace metadata after split parallel loaders finish."""
+    memory = context.langchain_memory
+    summary = getattr(memory, "moving_summary_buffer", "") if memory else ""
+    messages = getattr(getattr(memory, "chat_memory", None), "messages", []) if memory else []
+    context_needs = context.context_needs
+    return {
+        "has_prior_context": context.session_context is not None,
+        "summary_length": len(summary) if summary else 0,
+        "history_message_count": len(messages or []),
+        "load_errors": list(context.context_load_errors or []),
+        "load_times": dict(context.context_load_times or {}),
+        "context_needs": context_needs.model_dump() if hasattr(context_needs, "model_dump") else None,
+    }
+
+
+class SessionMemoryLoadingStep(PipelineStepProtocol):
+    """Load current-session memory from Redis/MongoDB with safe fallback."""
+
+    name = "session_memory_loading"
+
+    def __init__(self, context_loader: ContextLoaderProtocol):
         self.context_loader = context_loader
-        self.parallel_loader = parallel_loader
 
     def should_run(self, context: PipelineContext) -> bool:
         return True
@@ -32,31 +74,16 @@ class SessionAndResourceLoadingStep(PipelineStepProtocol):
     async def execute(self, context: PipelineContext) -> PipelineContext:
         tracker = context.tracker
         request = context.request
-        context_needs = context.context_needs
-
-        tracker.start_stage("context_loading")
         data_type = getattr(request, "data_type", "general")
 
-        business_resources_task = self.parallel_loader.load_all(request=request, context_needs=context_needs)
-        session_memory_task = self.context_loader.load_session_context(
-            business_id=request.business_id,
-            session_id=request.session_id,
-            user_id=request.user_id,
-            data_type=data_type,
-        )
-
-        results = await asyncio.gather(business_resources_task, session_memory_task, return_exceptions=True)
-        business_resources = results[0]
-        session_result = results[1]
-
-        if isinstance(business_resources, Exception):
-            logger.error(
-                f"Failed to load business resources: {business_resources}",
-                extra={"business_id": request.business_id, "error": str(business_resources)},
+        try:
+            context.langchain_memory, context.session_context = await self.context_loader.load_session_context(
+                business_id=request.business_id,
+                session_id=request.session_id,
+                user_id=request.user_id,
+                data_type=data_type,
             )
-            business_resources = ParallelLoadResult(errors=[str(business_resources)])
-
-        if isinstance(session_result, Exception):
+        except Exception as session_result:
             logger.error(
                 f"Failed to load session memory: {session_result}",
                 extra={"business_id": request.business_id, "session_id": request.session_id},
@@ -69,28 +96,6 @@ class SessionAndResourceLoadingStep(PipelineStepProtocol):
                 "context_loading",
                 "degraded",
             )
-        else:
-            context.langchain_memory, context.session_context = session_result
-
-        if hasattr(business_resources, "errors") and business_resources.errors:
-            for err in business_resources.errors:
-                if "kb" in str(err).lower():
-                    tracker.add_warning(WARN_KB_LOAD_FAILED, str(err), "context_loading", "warning")
-
-        context.business_resources = business_resources
-        tracker.end_stage(
-            "context_loading",
-            metadata={
-                "has_prior_context": context.session_context is not None,
-                "summary_length": len(context.langchain_memory.moving_summary_buffer)
-                if context.langchain_memory.moving_summary_buffer
-                else 0,
-                "history_message_count": len(context.langchain_memory.chat_memory.messages),
-                "load_errors": business_resources.errors if hasattr(business_resources, "errors") else [],
-                "load_times": business_resources.load_times if hasattr(business_resources, "load_times") else {},
-                "context_needs": context_needs.model_dump() if hasattr(context_needs, "model_dump") else None,
-            },
-        )
         return context
 
     async def _create_fallback_memory(self, request: Any) -> Any:
@@ -115,3 +120,62 @@ class SessionAndResourceLoadingStep(PipelineStepProtocol):
             return_messages=True,
             max_token_limit=1600,
         )
+
+
+class KnowledgeBaseLoadingStep(PipelineStepProtocol):
+    """Load Business Service Knowledge Base entries when selected or safely auto-applied."""
+
+    name = "knowledge_base_loading"
+
+    def __init__(self, parallel_loader: ParallelLoaderProtocol):
+        self.parallel_loader = parallel_loader
+
+    def should_run(self, context: PipelineContext) -> bool:
+        metadata = getattr(context.request, "metadata", {}) or {}
+        return bool(metadata.get("kb_entry_ids")) or bool(getattr(context.context_needs, "candidate_kb_needed", False))
+
+    async def execute(self, context: PipelineContext) -> PipelineContext:
+        try:
+            result = await self.parallel_loader.load_kb_context(
+                request=context.request,
+                context_needs=context.context_needs,
+            )
+        except Exception as exc:
+            logger.error(
+                f"Failed to load KB context: {exc}",
+                extra={"business_id": context.request.business_id, "error": str(exc)},
+            )
+            result = ParallelLoadResult(errors=[str(exc)])
+
+        _merge_parallel_result(context, result)
+        for err in result.errors or []:
+            context.tracker.add_warning(WARN_KB_LOAD_FAILED, str(err), "context_loading", "warning")
+        return context
+
+
+class CrossSessionLoadingStep(PipelineStepProtocol):
+    """Load other-session summaries only when the deterministic plan requests them."""
+
+    name = "cross_session_loading"
+
+    def __init__(self, parallel_loader: ParallelLoaderProtocol):
+        self.parallel_loader = parallel_loader
+
+    def should_run(self, context: PipelineContext) -> bool:
+        return bool(getattr(context.context_needs, "needs_cross_session", False))
+
+    async def execute(self, context: PipelineContext) -> PipelineContext:
+        try:
+            result = await self.parallel_loader.load_cross_session_context(
+                request=context.request,
+                context_needs=context.context_needs,
+            )
+        except Exception as exc:
+            logger.error(
+                f"Failed to load cross-session context: {exc}",
+                extra={"business_id": context.request.business_id, "error": str(exc)},
+            )
+            result = ParallelLoadResult(errors=[str(exc)])
+
+        _merge_parallel_result(context, result)
+        return context

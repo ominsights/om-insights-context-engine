@@ -3,6 +3,7 @@
 from typing import Any
 
 from context_engine.fusion.protocols import MCPContextAssemblerProtocol
+from context_engine.memory.context_loading.models import ParallelLoadResult
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol
@@ -25,7 +26,7 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
         mcp_context = self.mcp_assembler.assemble(
             request,
             context.langchain_memory,
-            context.business_resources,
+            context.business_resources or self._business_resources_from_direct_fields(context),
             context.tracker,
         )
         mcp_context.context_strategy = ContextStrategyTrace.from_plan(context_needs)
@@ -50,6 +51,16 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
 
         context.mcp_context = mcp_context
         return context
+
+    @staticmethod
+    def _business_resources_from_direct_fields(context: PipelineContext) -> ParallelLoadResult:
+        """Build the legacy aggregate resource shape for recipes that load only selected blocks."""
+        return ParallelLoadResult(
+            cross_session_memory=context.cross_session_context or {},
+            kb_entries=list(context.kb_entries or []),
+            load_times=dict(context.context_load_times or {}),
+            errors=list(context.context_load_errors or []),
+        )
 
     @staticmethod
     def _count_kb_entries(kb_context: Any) -> int:

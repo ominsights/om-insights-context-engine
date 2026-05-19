@@ -18,6 +18,10 @@ class PipelineContext:
     context_needs: Any = None
     langchain_memory: Any = None
     session_context: Any = None
+    kb_entries: list[dict[str, Any]] = field(default_factory=list)
+    cross_session_context: dict[str, Any] = field(default_factory=dict)
+    context_load_times: dict[str, float] = field(default_factory=dict)
+    context_load_errors: list[str] = field(default_factory=list)
     business_resources: Any = None
     active_focus: Any = None
     mcp_context: Any = None

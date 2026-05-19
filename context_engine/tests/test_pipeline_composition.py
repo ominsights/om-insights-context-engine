@@ -1,15 +1,18 @@
 """Regression coverage for Python-composed CE pipeline recipes."""
 
+import asyncio
 from dataclasses import dataclass
 
 import pytest
 
 from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.parallel import ParallelStepGroup
 from context_engine.pipeline.registry import StepRegistry
 from context_engine.pipeline.recipes.pre_llm import build_pre_llm_pipeline
 from context_engine.pipeline.recipes.query import QueryPipelineRecipe
 from context_engine.pipeline.runner import PipelineRunner
 from context_engine.pipeline.steps.answer_grounding import AnswerGroundingStep
+from context_engine.pipeline.steps.pre_llm import KnowledgeBaseLoadingStep, SessionMemoryLoadingStep
 
 
 @dataclass
@@ -24,6 +27,21 @@ class _Step:
     async def execute(self, context: PipelineContext) -> PipelineContext:
         self.calls.append(self.name)
         return context
+
+
+class _Tracker:
+    def __init__(self):
+        self.ended_stages: list[tuple[str, str, dict | None]] = []
+
+    def start_stage(self, _stage):
+        pass
+
+    def end_stage(self, _stage, status="complete", metadata=None):
+        self.ended_stages.append((_stage, status, metadata))
+        pass
+
+    def add_warning(self, *_args, **_kwargs):
+        pass
 
 
 @pytest.mark.asyncio
@@ -45,6 +63,92 @@ async def test_pipeline_runner_executes_enabled_steps_in_order():
     assert calls == ["first", "second"]
 
 
+@pytest.mark.asyncio
+async def test_parallel_step_group_runs_enabled_steps_concurrently():
+    started = 0
+    all_started = asyncio.Event()
+    calls: list[str] = []
+
+    class _BlockingStep:
+        def __init__(self, name: str):
+            self.name = name
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            nonlocal started
+            started += 1
+            if started == 2:
+                all_started.set()
+            await all_started.wait()
+            calls.append(self.name)
+            return context
+
+    runner = PipelineRunner(
+        name="test",
+        steps=[
+            ParallelStepGroup(
+                name="parallel",
+                steps=[_BlockingStep("a"), _BlockingStep("b")],
+            )
+        ],
+    )
+
+    request = type("Request", (), {"query": "hello"})()
+    context = PipelineContext(request=request, tracker=_Tracker())
+
+    assert await asyncio.wait_for(runner.run(context), timeout=0.2) is context
+    assert sorted(calls) == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_parallel_step_group_closes_stage_on_child_failure():
+    calls: list[str] = []
+
+    class _FailingStep:
+        name = "failing"
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, _context):
+            raise RuntimeError("boom")
+
+    class _SiblingStep:
+        name = "sibling"
+
+        def should_run(self, _context):
+            return True
+
+        async def execute(self, context):
+            await asyncio.sleep(0)
+            calls.append("sibling_completed")
+            return context
+
+    tracker = _Tracker()
+    runner = PipelineRunner(
+        name="test",
+        steps=[
+            ParallelStepGroup(
+                name="parallel",
+                stage_name="parallel_stage",
+                steps=[_FailingStep(), _SiblingStep()],
+                metadata_builder=lambda _context: {"loaded": False},
+            )
+        ],
+    )
+
+    request = type("Request", (), {"query": "hello"})()
+    context = PipelineContext(request=request, tracker=tracker)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await runner.run(context)
+
+    assert calls == ["sibling_completed"]
+    assert tracker.ended_stages == [("parallel_stage", "failed", {"loaded": False, "error": "boom"})]
+
+
 def test_pre_llm_recipe_preserves_canonical_step_order():
     runner = build_pre_llm_pipeline(
         context_loader=object(),
@@ -60,12 +164,68 @@ def test_pre_llm_recipe_preserves_canonical_step_order():
     assert runner.name == "pre_llm"
     assert [step.name for step in runner.steps] == [
         "context_needs",
-        "session_and_resource_loading",
+        "context_loading",
         "context_plan_refinement",
         "mcp_context_assembly",
         "tool_execution",
         "prompt_build",
     ]
+    assert [step.name for step in runner.steps[1].steps] == [
+        "session_memory_loading",
+        "knowledge_base_loading",
+        "cross_session_loading",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_session_memory_loading_step_is_composable_without_kb_or_cross_session():
+    class _Memory:
+        moving_summary_buffer = ""
+        chat_memory = type("ChatMemory", (), {"messages": []})()
+
+    class _ContextLoader:
+        store = object()
+        language_model = object()
+
+        async def load_session_context(self, **_kwargs):
+            return _Memory(), {"restored": True}
+
+    request = type(
+        "Request",
+        (),
+        {
+            "query": "document-only question",
+            "business_id": "biz",
+            "session_id": "session",
+            "user_id": "user",
+            "data_type": "general",
+        },
+    )()
+    context = PipelineContext(request=request, tracker=_Tracker())
+    runner = PipelineRunner(name="document_only", steps=[SessionMemoryLoadingStep(_ContextLoader())])
+
+    result = await runner.run(context)
+
+    assert result.langchain_memory.chat_memory.messages == []
+    assert result.session_context == {"restored": True}
+    assert result.kb_entries == []
+    assert result.cross_session_context == {}
+
+
+def test_knowledge_base_loading_step_runs_only_when_context_needs_or_selected_entries_require_it():
+    step = KnowledgeBaseLoadingStep(parallel_loader=object())
+    request = type("Request", (), {"query": "hello", "metadata": {}})()
+    context_needs = type("ContextNeeds", (), {"candidate_kb_needed": False})()
+    context = PipelineContext(request=request, tracker=_Tracker(), context_needs=context_needs)
+
+    assert step.should_run(context) is False
+
+    context.context_needs = type("ContextNeeds", (), {"candidate_kb_needed": True})()
+    assert step.should_run(context) is True
+
+    context.context_needs = type("ContextNeeds", (), {"candidate_kb_needed": False})()
+    context.request = type("Request", (), {"query": "hello", "metadata": {"kb_entry_ids": ["kb_1"]}})()
+    assert step.should_run(context) is True
 
 
 def test_query_recipe_preserves_canonical_step_order():
