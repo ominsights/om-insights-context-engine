@@ -4,7 +4,10 @@ from context_engine.models.mcp_response import InternalResponseBundle
 from context_engine.models.request import Request
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.runner import PipelineRunner
-from context_engine.pipeline.steps.run_pre_llm_profile import RunPreLLMProfileStep
+from context_engine.pipeline.steps.run_pre_llm_profile import (
+    PreLLMProfileOutputContract,
+    RunPreLLMProfileStep,
+)
 from context_engine.pipeline.steps.structured_response import StructuredResponseStep
 
 
@@ -19,7 +22,14 @@ class StructuredExtractionRecipe:
             name=self.name,
             steps=[
                 RunPreLLMProfileStep(
-                    pre_llm_runner, name="structured_extraction_pre_llm"
+                    pre_llm_runner,
+                    name="structured_extraction_pre_llm",
+                    output_contract=PreLLMProfileOutputContract(
+                        required_context_fields=frozenset(
+                            {"mcp_context", "tool_result"}
+                        ),
+                        required_result_fields=frozenset({"mcp_context"}),
+                    ),
                 ),
                 StructuredResponseStep(),
             ],
