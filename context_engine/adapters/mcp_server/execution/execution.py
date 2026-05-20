@@ -28,6 +28,12 @@ _PRECONDITION_BLOCKED_ERROR_CODES = {
     "SCOPE_REQUIRED",
     "TOOL_REQUIRED_ARTIFACT_MISSING",
 }
+_LATENCY_THRESHOLDS_MS = {
+    "fast": (8000, 12000),
+    "standard": (15000, 25000),
+    "slow": (25000, 30000),
+    "default": (25000, 30000),
+}
 
 
 class ToolExecution(ToolStageDelegate):
@@ -35,7 +41,7 @@ class ToolExecution(ToolStageDelegate):
         return await self._execute_selected_tools(**kwargs)
 
     @staticmethod
-    def _tool_latency_warnings(tool_result_messages: list) -> list[dict]:
+    def _tool_latency_warnings(tool_result_messages: list, timeout_classes: dict[str, str] | None = None) -> list[dict]:
         warnings = []
         for message in tool_result_messages or []:
             payload = ToolExecution._parse_tool_result_payload(getattr(message, "content", None))
@@ -46,17 +52,27 @@ class ToolExecution(ToolStageDelegate):
                 latency_ms = int(latency_ms)
             except (TypeError, ValueError):
                 continue
-            if latency_ms < 25000:
-                continue
             tool_name = getattr(message, "name", None) or payload.get("tool") or "tool"
-            severity = "degraded" if latency_ms >= 30000 else "warning"
+            warning_ms, degraded_ms = ToolExecution._latency_thresholds_for(
+                timeout_classes.get(str(tool_name)) if timeout_classes else None
+            )
+            if latency_ms < warning_ms:
+                continue
+            severity = "degraded" if latency_ms >= degraded_ms else "warning"
             warnings.append({
                 "code": "TOOL_EXECUTION_SLOW",
                 "message": f"{tool_name} took {latency_ms / 1000:.1f}s to complete",
                 "stage": "tool_execution",
                 "severity": severity,
+                "tool_name": tool_name,
+                "latency_ms": latency_ms,
+                "timeout_class": (timeout_classes or {}).get(str(tool_name)),
             })
         return warnings
+
+    @staticmethod
+    def _latency_thresholds_for(timeout_class: str | None) -> tuple[int, int]:
+        return _LATENCY_THRESHOLDS_MS.get(str(timeout_class or "").strip().lower(), _LATENCY_THRESHOLDS_MS["default"])
 
     @staticmethod
     def _tool_status_warnings(tool_result_messages: list) -> list[dict]:
@@ -121,8 +137,27 @@ class ToolExecution(ToolStageDelegate):
             tool_calls=tool_calls, tools=tools, mcp_context=mcp_context,
             business_id=business_id, deadline=deadline, timeout_override=execution_timeout)
         status_warnings = self._tool_status_warnings(tool_result_messages)
-        latency_warnings = self._tool_latency_warnings(tool_result_messages)
+        latency_warnings = self._tool_latency_warnings(
+            tool_result_messages,
+            timeout_classes=self._timeout_classes_by_tool(tools),
+        )
         return tool_result_messages, executed_tool_calls, [*artifact_warnings, *status_warnings, *latency_warnings]
+
+    @staticmethod
+    def _timeout_classes_by_tool(tools: list) -> dict[str, str]:
+        timeout_classes: dict[str, str] = {}
+        for tool in tools or []:
+            name = str(getattr(tool, "name", "") or "").strip()
+            if not name:
+                continue
+            metadata = getattr(tool, "metadata", None)
+            if isinstance(metadata, dict):
+                timeout_class = metadata.get("timeout_class")
+            else:
+                timeout_class = getattr(tool, "timeout_class", None)
+            if timeout_class:
+                timeout_classes[name] = str(timeout_class)
+        return timeout_classes
 
     async def _execute_with_artifact_board(self, *, tool_calls: list[dict], tools: list, mcp_context,
                                            business_id: str, deadline: float,

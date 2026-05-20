@@ -489,6 +489,27 @@ def test_tool_latency_warnings_align_with_gateway_budget():
 	assert degraded[0]["severity"] == "degraded"
 
 
+def test_tool_latency_warnings_respect_timeout_class():
+	fast_warning = ToolExecution._tool_latency_warnings(
+		[ToolMessage(content=json.dumps({"latency_ms": 9000}), tool_call_id="call-1", name="fast_tool")],
+		timeout_classes={"fast_tool": "fast"},
+	)
+	assert fast_warning[0]["severity"] == "warning"
+	assert fast_warning[0]["timeout_class"] == "fast"
+
+	standard_degraded = ToolExecution._tool_latency_warnings(
+		[ToolMessage(content=json.dumps({"latency_ms": 25000}), tool_call_id="call-2", name="standard_tool")],
+		timeout_classes={"standard_tool": "standard"},
+	)
+	assert standard_degraded[0]["severity"] == "degraded"
+
+	slow_ok = ToolExecution._tool_latency_warnings(
+		[ToolMessage(content=json.dumps({"latency_ms": 24999}), tool_call_id="call-3", name="slow_tool")],
+		timeout_classes={"slow_tool": "slow"},
+	)
+	assert slow_ok == []
+
+
 def test_tool_status_warnings_surface_timeout_and_skip_precondition_blocks():
 	warnings = ToolExecution._tool_status_warnings([
 		ToolMessage(

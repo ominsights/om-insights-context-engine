@@ -8,6 +8,10 @@ import pytest
 from context_engine.pipeline.executors.kb_refinement.default_kb_refinement_executor import (
     DefaultKBRefinementExecutor,
 )
+from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.steps.kb_refinement import KBRefinementStep
+from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.phase_results import LLMResult, PreLLMResult
 from shared_layer.model.kb_contracts import ResolvedKBContext
 
 
@@ -19,8 +23,8 @@ class _RecordingTracker:
     def start_stage(self, name):
         self._stages.append({"name": name, "metadata": {}})
 
-    def end_stage(self, name, metadata=None):
-        self._stages.append({"name": name, "metadata": metadata or {}})
+    def end_stage(self, name, status="complete", metadata=None):
+        self._stages.append({"name": name, "status": status, "metadata": metadata or {}})
 
     def add_warning(self, code, message, stage, severity="warning"):
         self.warnings.append(
@@ -43,6 +47,18 @@ class _SlowLLM:
     def invoke(self, _messages):
         time.sleep(0.1)
         return SimpleNamespace(content='{"refined_text":"too late"}')
+
+
+class _ExecutableRefinement:
+    def __init__(self):
+        self.called = False
+
+    def should_refine(self, *_args, **_kwargs):
+        return True
+
+    async def execute(self, **_kwargs):
+        self.called = True
+        return LLMResult(response_text="refined", token_usage={"input": 1, "output": 1, "total": 2})
 
 
 def _kb_context():
@@ -129,3 +145,42 @@ async def test_kb_refinement_timeout_fails_open_without_pass2_usage():
         "KB_REFINEMENT_TIMEOUT"
     ]
     assert tracker._stages[-1]["metadata"]["error"] == "timeout"
+
+
+@pytest.mark.asyncio
+async def test_kb_refinement_step_skips_when_pass1_had_degraded_evidence():
+    executor = _ExecutableRefinement()
+    step = KBRefinementStep(executor)
+    strategy = ContextStrategyTrace()
+    strategy.mark_actual(blocked_tools=["document_search"])
+    tracker = _RecordingTracker()
+    context = PipelineContext(
+        request=SimpleNamespace(query="Apply the selected template"),
+        tracker=tracker,
+        pre_llm_result=PreLLMResult(
+            final_messages=[],
+            mcp_context=SimpleNamespace(kb_context=_kb_context()),
+            langchain_memory=None,
+        ),
+        llm_result=LLMResult(
+            response_text="Pass 1 degraded answer.",
+            token_usage={"input": 10, "output": 20, "total": 30},
+        ),
+        pass1_response_text="Pass 1 degraded answer.",
+        context_strategy=strategy,
+    )
+
+    assert step.should_run(context) is True
+
+    result = await step.execute(context)
+
+    assert executor.called is False
+    assert result.llm_result.response_text == "Pass 1 degraded answer."
+    assert [warning["code"] for warning in tracker.warnings] == [
+        "KB_REFINEMENT_SKIPPED_DEGRADED_INPUT"
+    ]
+    assert tracker.warnings[0]["severity"] == "info"
+    assert tracker._stages[-1]["status"] == "skipped"
+    assert tracker._stages[-1]["metadata"] == {"skipped": "blocked_tools"}
+    assert strategy.actual.kb_refinement_rejection_reason == "blocked_tools"
+    assert strategy.actual.kb_refinement_pass2_tokens == 0

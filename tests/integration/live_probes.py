@@ -416,18 +416,18 @@ def _public_chunk_ref(chunk: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def _vector_index_dimensions(definition: dict[str, Any]) -> int | None:
-    for field in definition.get("fields") or []:
-        if field.get("type") == "vector" and field.get("path") == "embedding":
-            value = field.get("numDimensions")
+    for field_def in definition.get("fields") or []:
+        if field_def.get("type") == "vector" and field_def.get("path") == "embedding":
+            value = field_def.get("numDimensions")
             return int(value) if isinstance(value, int) else None
     return None
 
 
 def _vector_index_filter_fields(definition: dict[str, Any]) -> list[str]:
     fields = []
-    for field in definition.get("fields") or []:
-        if field.get("type") == "filter" and field.get("path"):
-            fields.append(str(field["path"]))
+    for field_def in definition.get("fields") or []:
+        if field_def.get("type") == "filter" and field_def.get("path"):
+            fields.append(str(field_def["path"]))
     return fields
 
 

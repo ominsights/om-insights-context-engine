@@ -56,6 +56,28 @@ def test_extract_source_refs_does_not_infer_sources_from_plain_answer_text():
 	assert sources == []
 
 
+def test_extract_source_refs_from_structured_tool_output_sources():
+	message=ToolMessage(
+		name="research_tool",
+		tool_call_id="call-structured",
+		content=(
+			'{"success": true, "data": {"structured_data": {"source_refs": ['
+			'{"case_name": "Example v Sample", "citation": "(2024) 1 SCR 10", '
+			'"relevance": 0.88}'
+			']}}}'
+		),
+	)
+
+	sources=extract_source_refs([message])
+
+	assert len(sources) == 1
+	assert sources[0].kind == "tool_result"
+	assert sources[0].source_id == "(2024) 1 SCR 10"
+	assert sources[0].label == "Example v Sample"
+	assert sources[0].tool == "research_tool"
+	assert sources[0].relevance == 0.88
+
+
 def test_extract_source_refs_does_not_treat_bare_tool_text_as_source():
 	message=ToolMessage(
 		name="document_search",
