@@ -54,6 +54,7 @@ class MCPServerAdapterContainer(containers.DeclarativeContainer):
 		ContractBoundEvidencePlanner,
 		language_model_client=shared_llm,
 		enabled=config.evidence_planning.enabled,
+		optional_llm_enabled=config.evidence_planning.optional_llm_enabled,
 		timeout_seconds=config.evidence_planning.timeout_seconds.as_float(),
 		max_provider_calls=config.evidence_planning.max_provider_calls.as_int(),
 		default_max_items=config.evidence_planning.default_max_items.as_int(),

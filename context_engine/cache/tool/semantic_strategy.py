@@ -83,8 +83,7 @@ class SemanticToolCacheStrategy:
 		user_id: Optional[str],
 	) -> Optional[Any]:
 		"""Embed query, compare cached embeddings, and fetch payload on confirmed hit."""
-		biz=business_id or "_global_"
-		meta_key=build_meta_key(self.cache_prefix, tool_name, tool_args, biz, user_id)
+		meta_key=build_meta_key(self.cache_prefix, tool_name, tool_args, business_id, user_id)
 		query_text=tool_args.get("query", "")
 
 		if not query_text:
@@ -180,8 +179,7 @@ class SemanticToolCacheStrategy:
 		user_id: Optional[str],
 	) -> bool:
 		"""Store tool result with query embedding and bounded metadata growth."""
-		biz=business_id or "_global_"
-		meta_key=build_meta_key(self.cache_prefix, tool_name, tool_args, biz, user_id)
+		meta_key=build_meta_key(self.cache_prefix, tool_name, tool_args, business_id, user_id)
 		query_text=tool_args.get("query", "")
 
 		if not query_text:

@@ -26,6 +26,7 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 		*,
 		language_model_client: Any | None = None,
 		enabled: bool = True,
+		optional_llm_enabled: bool = True,
 		timeout_seconds: float = 4.0,
 		max_provider_calls: int = 1,
 		default_max_items: int = 12,
@@ -34,6 +35,7 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 	) -> None:
 		self.language_model_client = language_model_client
 		self.enabled = bool(enabled)
+		self.optional_llm_enabled = bool(optional_llm_enabled)
 		self.timeout_seconds = max(0.5, float(timeout_seconds or 4.0))
 		self.max_provider_calls = max(0, int(max_provider_calls or 0))
 		self.default_budget = EvidenceBudget(
@@ -108,18 +110,23 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 				reasons=[*required_plan.reasons, "Optional scoped evidence requires trusted scope"],
 			)
 
-		if not self.enabled or not self.language_model_client:
+		if not self.enabled or not self.optional_llm_enabled or not self.language_model_client:
+			reason = (
+				"Optional evidence LLM planner is disabled"
+				if not self.optional_llm_enabled
+				else "Optional evidence requires planner enablement"
+			)
 			return EvidencePlan(
 				status="planned" if required_plan.nodes else "no_evidence_needed",
 				planning_mode="deterministic_contract",
 				nodes=list(required_plan.nodes),
 				warnings=[*required_plan.warnings, {
-					"code": "EVIDENCE_LLM_PLANNER_DISABLED",
-					"message": "Optional evidence planning skipped because the LLM planner is disabled",
+					"code": "EVIDENCE_OPTIONAL_LLM_PLANNER_DISABLED",
+					"message": "Optional evidence planning skipped because optional LLM evidence planning is disabled",
 					"stage": "evidence_planning",
 					"severity": "warning",
 				}],
-				reasons=[*required_plan.reasons, "Optional evidence requires planner enablement"],
+				reasons=[*required_plan.reasons, reason],
 			)
 
 		llm_result = await self._plan_optional_with_llm(
@@ -320,7 +327,21 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 			return content
 		if not isinstance(content, str):
 			raise ValueError("planner response content must be JSON text")
-		return json.loads(content)
+		return json.loads(self._strict_json_text(content))
+
+	@staticmethod
+	def _strict_json_text(content: str) -> str:
+		"""Accept strict JSON, or one fenced JSON block with no surrounding prose."""
+		text = content.strip()
+		if not text.startswith("```"):
+			return text
+		lines = text.splitlines()
+		if len(lines) < 3 or not lines[0].strip().startswith("```") or lines[-1].strip() != "```":
+			return text
+		language = lines[0].strip()[3:].strip().lower()
+		if language and language != "json":
+			return text
+		return "\n".join(lines[1:-1]).strip()
 
 	def _validate_llm_optional_plan(
 		self,

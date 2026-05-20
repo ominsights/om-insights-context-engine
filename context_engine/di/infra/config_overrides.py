@@ -19,6 +19,27 @@ def _copy_env(overrides: Dict[str, Any], env_name: str, path: tuple[str, ...]) -
         _set_nested(overrides, path, value)
 
 
+def _copy_bool_env(overrides: Dict[str, Any], env_name: str, path: tuple[str, ...]) -> None:
+    value = os.getenv(env_name)
+    if value is None:
+        return
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        _set_nested(overrides, path, True)
+    elif normalized in {"0", "false", "no", "off"}:
+        _set_nested(overrides, path, False)
+
+
+def _copy_int_env(overrides: Dict[str, Any], env_name: str, path: tuple[str, ...]) -> None:
+    value = os.getenv(env_name)
+    if value is None:
+        return
+    try:
+        _set_nested(overrides, path, int(value))
+    except ValueError:
+        return
+
+
 def load_runtime_overrides() -> Dict[str, Any]:
     """Overlay checked-in YAML with runtime environment values."""
     overrides: Dict[str, Any] = {}
@@ -53,6 +74,30 @@ def load_runtime_overrides() -> Dict[str, Any]:
     }
     for env_name, path in env_paths.items():
         _copy_env(overrides, env_name, path)
+
+    bool_env_paths = {
+        "CE_ADMISSION_CONTROL_ENABLED": ("admission_control", "enabled"),
+        "CE_SESSION_SEMANTIC_CACHE_ENABLED": ("caching", "session_cache", "enabled"),
+        "CE_SESSION_SEMANTIC_CACHE_REQUIRE_POLICY_OPT_IN": (
+            "caching",
+            "session_cache",
+            "require_policy_opt_in",
+        ),
+        "CE_OPTIONAL_EVIDENCE_LLM_ENABLED": (
+            "mcp",
+            "evidence_planning",
+            "optional_llm_enabled",
+        ),
+    }
+    for env_name, path in bool_env_paths.items():
+        _copy_bool_env(overrides, env_name, path)
+
+    int_env_paths = {
+        "CE_MAX_CONCURRENT_REQUESTS": ("admission_control", "max_concurrent_requests"),
+        "CE_ADMISSION_RETRY_AFTER_SECONDS": ("admission_control", "retry_after_seconds"),
+    }
+    for env_name, path in int_env_paths.items():
+        _copy_int_env(overrides, env_name, path)
 
     if os.getenv("MONGODB_DATABASE"):
         _set_nested(

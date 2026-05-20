@@ -8,6 +8,7 @@ from context_engine.cache.core.cache_scope import CacheScope
 from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
+from context_engine.cache.response.tiered_cache import TieredResponseCache
 from context_engine.cache.response.write_back import schedule_response_cache_write
 from context_engine.cache.exact_cache_hit_hooks import (
     build_exact_cache_hit_hook_payload,
@@ -60,6 +61,15 @@ def test_cache_scope_changes_with_filters_and_model_policy():
     assert base.scope_key != other_user.scope_key
 
 
+def test_cache_scope_requires_user_and_session_identity():
+    with pytest.raises(ValueError, match="business_id"):
+        CacheScope.from_request(_request(business_id=" "))
+    with pytest.raises(ValueError, match="user_id"):
+        CacheScope.from_request(_request(user_id=None))
+    with pytest.raises(ValueError, match="session_id"):
+        CacheScope.from_request(_request(session_id=None))
+
+
 def test_tool_semantic_cache_scope_includes_project_id():
     cache = object.__new__(MCPToolCache)
     cache.cache_prefix = "tool_cache"
@@ -72,6 +82,7 @@ def test_tool_semantic_cache_scope_includes_project_id():
             "project_id": "project-a",
         },
         "biz-1",
+        user_id="user-1",
     )
     project_b = cache._build_meta_key(
         "document_search",
@@ -81,6 +92,7 @@ def test_tool_semantic_cache_scope_includes_project_id():
             "project_id": "project-b",
         },
         "biz-1",
+        user_id="user-1",
     )
 
     assert project_a != project_b
@@ -111,6 +123,19 @@ def test_tool_semantic_cache_scope_includes_user_id():
 
     assert user_a != user_b
     assert "user-1" not in user_a
+
+
+def test_tool_cache_key_builder_requires_concrete_user_scope():
+    cache = object.__new__(MCPToolCache)
+    cache.cache_prefix = "tool_cache"
+
+    with pytest.raises(ValueError, match="user_id"):
+        cache._build_meta_key(
+            "document_search",
+            {"query": "payment clause"},
+            "biz-1",
+            user_id=" ",
+        )
 
 
 def test_session_semantic_cache_meta_key_includes_response_signature():
@@ -234,8 +259,10 @@ class _SemanticHitResponseCache:
             "context_strategy": ContextStrategyTrace().to_response_dict(),
         }
         self.set_calls = []
+        self.get_calls = []
 
     async def get(self, *_args, **_kwargs):
+        self.get_calls.append((_args, _kwargs))
         return self.payload
 
     async def set(self, **kwargs):
@@ -271,6 +298,59 @@ class _Service:
         )
 
 
+class _MissExact:
+    async def get(self, *_args, **_kwargs):
+        return None
+
+    async def set(self, *_args, **_kwargs):
+        return True
+
+    async def invalidate_business(self, _business_id):
+        return 0
+
+    async def invalidate_session(self, _session_id):
+        return 0
+
+    async def clear(self):
+        return True
+
+
+class _RecordingSemantic:
+    is_available = True
+
+    def __init__(self):
+        self.get_calls = []
+        self.set_calls = []
+
+    async def get(self, request, scope):
+        self.get_calls.append((request, scope))
+        return {"response": "semantic", "cache_tier": "semantic"}
+
+    async def set_payload(self, request, scope, payload):
+        self.set_calls.append((request, scope, payload))
+        return True
+
+    async def invalidate_business(self, _business_id):
+        return 0
+
+    async def invalidate_session(self, _session_id):
+        return 0
+
+
+class _Stats:
+    async def record_hit(self, *_args, **_kwargs):
+        return None
+
+    async def record_miss(self, *_args, **_kwargs):
+        return None
+
+    async def get_global_stats(self):
+        return {}
+
+    async def reset(self):
+        return None
+
+
 @pytest.mark.asyncio
 async def test_cache_interceptor_invalidates_session_without_business_widening():
     cache = _FakeResponseCache()
@@ -281,6 +361,48 @@ async def test_cache_interceptor_invalidates_session_without_business_widening()
     assert success is True
     assert cache.session_ids == ["sess-1"]
     assert cache.business_ids == []
+
+
+@pytest.mark.asyncio
+async def test_session_semantic_cache_requires_policy_opt_in_even_when_enabled():
+    semantic = _RecordingSemantic()
+    cache = TieredResponseCache(
+        exact_cache=_MissExact(),
+        semantic_cache=semantic,
+        stats=_Stats(),
+        enabled=True,
+        tier2_enabled=True,
+        tier2_requires_policy_opt_in=True,
+    )
+    request = _request()
+    scope = CacheScope.from_request(request)
+
+    result = await cache.get(request, scope)
+
+    assert result is None
+    assert semantic.get_calls == []
+
+
+@pytest.mark.asyncio
+async def test_session_semantic_cache_runs_when_policy_opts_in():
+    semantic = _RecordingSemantic()
+    cache = TieredResponseCache(
+        exact_cache=_MissExact(),
+        semantic_cache=semantic,
+        stats=_Stats(),
+        enabled=True,
+        tier2_enabled=True,
+        tier2_requires_policy_opt_in=True,
+    )
+    request = _request(
+        metadata={"execution_policy": {"allow_semantic_response_cache": True}}
+    )
+    scope = CacheScope.from_request(request)
+
+    result = await cache.get(request, scope)
+
+    assert result["cache_tier"] == "semantic"
+    assert len(semantic.get_calls) == 1
 
 
 @pytest.mark.asyncio
@@ -327,6 +449,74 @@ def test_tool_cache_semantic_tool_set_is_config_driven():
 
     assert cache._is_semantic_tool("custom_search") is True
     assert cache._is_semantic_tool("document_search") is False
+
+
+@pytest.mark.asyncio
+async def test_tool_cache_skips_read_and_write_without_user_identity():
+    cache = object.__new__(MCPToolCache)
+    calls = {"miss": 0, "get": 0, "set": 0}
+
+    async def _record_miss():
+        calls["miss"] += 1
+
+    async def _get_exact(*_args, **_kwargs):
+        calls["get"] += 1
+        return {"unsafe": True}
+
+    async def _set_exact(*_args, **_kwargs):
+        calls["set"] += 1
+        return True
+
+    cache._record_miss = _record_miss
+    cache._get_exact = _get_exact
+    cache._set_exact = _set_exact
+    cache._is_semantic_tool = lambda _tool_name: False
+    cache._get_ttl_for_tool = lambda _tool_name: 300
+
+    result = await cache.get_tool_result(
+        "template_tool",
+        {"query": "hello"},
+        business_id="biz-1",
+        user_id=None,
+    )
+    written = await cache.set_tool_result(
+        "template_tool",
+        {"query": "hello"},
+        {"ok": True},
+        business_id="biz-1",
+        user_id=None,
+    )
+
+    assert result is None
+    assert written is False
+    assert calls == {"miss": 1, "get": 0, "set": 0}
+
+
+@pytest.mark.asyncio
+async def test_tool_cache_treats_blank_identity_as_missing():
+    cache = object.__new__(MCPToolCache)
+    calls = {"miss": 0, "get": 0}
+
+    async def _record_miss():
+        calls["miss"] += 1
+
+    async def _get_exact(*_args, **_kwargs):
+        calls["get"] += 1
+        return {"unsafe": True}
+
+    cache._record_miss = _record_miss
+    cache._get_exact = _get_exact
+    cache._is_semantic_tool = lambda _tool_name: False
+
+    result = await cache.get_tool_result(
+        "template_tool",
+        {"query": "hello"},
+        business_id="biz-1",
+        user_id="   ",
+    )
+
+    assert result is None
+    assert calls == {"miss": 1, "get": 0}
 
 
 @pytest.mark.asyncio
@@ -390,6 +580,22 @@ async def test_cache_read_failure_fails_open_to_service_response():
     assert result.public.context_strategy["actual"]["cache_hit"] is False
     assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
     assert "Cache read failed" in result.public.execution_warnings[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_cache_interceptor_bypasses_cache_when_session_identity_missing():
+    service = _Service(response="Stateless answer")
+    cache = _SemanticHitResponseCache()
+    interceptor = CacheInterceptor(service=service, tiered_cache=cache, enabled=True)
+    request = _request(session_id=None)
+
+    result = await interceptor.process_request(request, trace_id="trace-no-session")
+
+    assert len(service.calls) == 1
+    assert cache.get_calls == []
+    assert result.public.cache.hit is False
+    assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
+    assert "no concrete session_id" in result.public.execution_warnings[0]["message"]
 
 
 @pytest.mark.asyncio

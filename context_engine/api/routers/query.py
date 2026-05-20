@@ -1,6 +1,8 @@
 # context_engine/api/routers/query.py
 """Query endpoints for Context Engine."""
 
+from types import SimpleNamespace
+
 from fastapi import APIRouter, Depends, Request as FastAPIRequest
 
 from context_engine.config.cors import build_preflight_headers
@@ -9,6 +11,7 @@ from context_engine.handler import process_conversational_query_request
 from context_engine.models.mcp_response import ContextEngineQueryResponse, MCPResponse
 from context_engine.models.request import Request
 from context_engine.security.auth import verify_api_key
+from context_engine.security.request_guards import require_concrete_user_identity
 from shared_layer.exceptions import api_handler
 from shared_layer.logging import StructuredLogger
 from shared_layer.model.kb_contracts import StyleExtractionRequest
@@ -27,6 +30,7 @@ async def context_engine_handler(mcp_request: Request, request: FastAPIRequest):
 	Requires X-API-Key header in production.
 	"""
 	trace_id=request.state.trace_id
+	require_concrete_user_identity(mcp_request, route_name="conversational_query")
 	logger.info(f"[{trace_id}] Incoming request received")
 	
 	response_bundle=await process_conversational_query_request(mcp_request, trace_id)
@@ -107,6 +111,10 @@ async def get_session_summary(session_id: str, business_id: str = None, user_id:
 	NOT from the business-service chat_sessions collection.
 	"""
 	import asyncio
+	require_concrete_user_identity(
+		SimpleNamespace(business_id=business_id, user_id=user_id, request_id=None),
+		route_name="session_summary",
+	)
 	container = ContainerManager.get_container()
 	session_checkpoint_store = container.session_checkpoint_store()
 
@@ -115,12 +123,11 @@ async def get_session_summary(session_id: str, business_id: str = None, user_id:
 		# The data_type field may be None for older sessions, so we query without
 		# it first and fall back to the typed query for forward compatibility.
 		summary_kwargs={
-			"business_id": business_id or "unknown",
+			"business_id": business_id,
 			"data_type": None,
 			"session_id": session_id,
+			"user_id": user_id,
 		}
-		if user_id:
-			summary_kwargs["user_id"]=user_id
 		doc = await asyncio.to_thread(session_checkpoint_store.get_checkpoint, **summary_kwargs)
 		if not doc:
 			summary_kwargs["data_type"]="general"

@@ -35,7 +35,7 @@ class SessionCheckpointStore:
 		user_id: Optional[str] = None,
 	) -> Dict[str, Any]:
 		"""
-		Fetch one session checkpoint for a given business/session.
+		Fetch one session checkpoint for a given business/user/session.
 
 		Args:
 			business_id: Business identifier

@@ -90,6 +90,7 @@ async def test_structured_extraction_preserves_explicit_empty_document_scope(mon
 
 	body = StructuredExtractionRequest(
 		business_id="business-1",
+		user_id="user-1",
 		domain="legal",
 		document_ids=[],
 		query="Extract JSON only",

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Request as FastAPIRequest
 from context_engine.handler import process_structured_extraction_request
 from context_engine.models.mcp_response import MCPResponse
 from context_engine.security.auth import verify_api_key
+from context_engine.security.request_guards import require_concrete_user_identity
 from context_engine.pipeline.recipes.structured_extraction.models import StructuredExtractionRequest
 from context_engine.pipeline.recipes.structured_extraction.request_builder import build_structured_extraction_request
 from shared_layer.logging import StructuredLogger
@@ -36,6 +37,7 @@ async def extract_structured(
     """
 
     trace_id = getattr(request.state, "trace_id", None)
+    require_concrete_user_identity(body, route_name="structured_extraction")
 
     ce_request = build_structured_extraction_request(body, trace_id=trace_id)
 

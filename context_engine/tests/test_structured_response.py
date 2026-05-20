@@ -208,7 +208,6 @@ async def test_structured_extraction_recipe_returns_raw_json_response_from_tool_
     assert bundle.public.structured_data["candidates"][0]["description"] == "Pay costs"
     assert bundle.public.token_usage.total == 321
     assert bundle.public.context_strategy["actual"]["llm_model_label"] == "gpt-4.1"
-    assert tracker.completed["metadata"] == {
-        "response_mode": "raw_json",
-        "structured_extraction": True,
-    }
+    assert tracker.completed["metadata"]["response_mode"] == "raw_json"
+    assert tracker.completed["metadata"]["structured_extraction"] is True
+    assert tracker.completed["metadata"]["recipe_name"] == "structured_extraction"

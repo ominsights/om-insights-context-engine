@@ -306,6 +306,64 @@ async def test_optional_evidence_with_scope_uses_validated_llm_plan():
 
 
 @pytest.mark.asyncio
+async def test_optional_evidence_llm_gate_disables_optional_without_affecting_required_path():
+	payload = json.dumps({
+		"decision": "use_evidence",
+		"nodes": [{
+			"artifact_type": "evidence_chunks",
+			"provider_tool": "document_search",
+			"target_tools": ["risk_tool"],
+		}],
+	})
+	llm = _LLM(payload)
+	planner = ContractBoundEvidencePlanner(
+		language_model_client=llm,
+		optional_llm_enabled=False,
+	)
+
+	plan = await planner.plan(
+		query="analyze this scoped contract",
+		tool_calls=[{"name": "risk_tool", "args": {}, "id": "call-1"}],
+		tools=[_provider(), _optional_consumer()],
+		mcp_context=_context(filters={"document_ids": ["doc-1"]}),
+	)
+
+	assert plan.status == "no_evidence_needed"
+	assert plan.nodes == []
+	assert llm.calls == []
+	assert plan.warnings[0]["code"] == "EVIDENCE_OPTIONAL_LLM_PLANNER_DISABLED"
+
+	required_plan = await planner.plan(
+		query="analyze this scoped contract",
+		tool_calls=[{"name": "document_analyzer", "args": {}, "id": "call-required"}],
+		tools=[_provider(), _required_consumer()],
+		mcp_context=_context(filters={"document_ids": ["doc-1"]}),
+	)
+
+	assert required_plan.status == "planned"
+	assert required_plan.nodes[0].required is True
+	assert llm.calls == []
+
+
+@pytest.mark.asyncio
+async def test_optional_evidence_accepts_single_fenced_json_block():
+	payload = """```json
+{"decision":"use_evidence","nodes":[{"artifact_type":"evidence_chunks","provider_tool":"document_search","target_tools":["risk_tool"]}]}
+```"""
+	planner = ContractBoundEvidencePlanner(language_model_client=_LLM(payload))
+
+	plan = await planner.plan(
+		query="analyze this scoped contract",
+		tool_calls=[{"name": "risk_tool", "args": {}, "id": "call-1"}],
+		tools=[_provider(), _optional_consumer()],
+		mcp_context=_context(filters={"document_ids": ["doc-1"]}),
+	)
+
+	assert plan.status == "planned"
+	assert plan.nodes[0].provider_tool == "document_search"
+
+
+@pytest.mark.asyncio
 async def test_optional_evidence_planner_receives_document_filenames_as_labels_only():
 	payload = json.dumps({"decision": "no_evidence_needed", "reason": "general"})
 	llm = _LLM(payload)

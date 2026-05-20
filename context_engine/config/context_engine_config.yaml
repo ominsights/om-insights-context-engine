@@ -314,6 +314,10 @@ mcp:
     # contracts; optional evidence decisions use the fast LLM and are
     # deterministically validated before MCP executes any provider.
     enabled: true
+    # Launch-safe gate for optional evidence decisions. Required evidence stays
+    # deterministic even when this is false. Enable only after real-model golden
+    # prompts prove the planner emits valid strict JSON for scoped optional tools.
+    optional_llm_enabled: false
     timeout_seconds: 4.0
     max_provider_calls: 1
     default_max_items: 12
@@ -385,6 +389,10 @@ caching:
   session_cache:
     # Requires installing the optional local-embeddings extra.
     enabled: false
+    # Semantic response-cache hits are opt-in even when the feature flag is on.
+    # BS must set metadata.execution_policy.allow_semantic_response_cache=true
+    # for the current request. Exact dedup cache is unaffected.
+    require_policy_opt_in: true
     similarity_threshold: 0.70
     max_entries_per_scope: 20
     ttl_seconds: 3600
@@ -438,6 +446,16 @@ caching:
     enabled: true
     # Timeout for parallel operations in seconds (default: 2.0)
     timeout_seconds: 2.0
+
+# Admission control protects CE from burst collapse. It is intentionally simple:
+# reject over-limit public CE route requests quickly instead of letting every
+# request enter the LLM/tool pipeline and time out together.
+admission_control:
+  enabled: true
+  max_concurrent_requests: 50
+  retry_after_seconds: 2
+  protected_path_prefixes:
+    - "/v1/context-engine"
 
 # Performance Configuration
 # QUALITY-OPTIMIZED: Prioritizes answer quality over cost savings.

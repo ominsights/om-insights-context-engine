@@ -47,6 +47,12 @@ RUNTIME_OVERRIDE_ENV_VARS=(
 	"INTERNAL_SERVICE_API_KEY",
 	"MCP_SERVER_URL",
 	"MCP_TRANSPORT",
+	"CE_ADMISSION_CONTROL_ENABLED",
+	"CE_MAX_CONCURRENT_REQUESTS",
+	"CE_ADMISSION_RETRY_AFTER_SECONDS",
+	"CE_SESSION_SEMANTIC_CACHE_ENABLED",
+	"CE_SESSION_SEMANTIC_CACHE_REQUIRE_POLICY_OPT_IN",
+	"CE_OPTIONAL_EVIDENCE_LLM_ENABLED",
 )
 
 
@@ -180,6 +186,12 @@ def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
 	monkeypatch.setenv("INTERNAL_SERVICE_API_KEY", "service-secret")
 	monkeypatch.setenv("MCP_SERVER_URL", "http://mcp-server")
 	monkeypatch.setenv("MCP_TRANSPORT", "sse")
+	monkeypatch.setenv("CE_ADMISSION_CONTROL_ENABLED", "false")
+	monkeypatch.setenv("CE_MAX_CONCURRENT_REQUESTS", "25")
+	monkeypatch.setenv("CE_ADMISSION_RETRY_AFTER_SECONDS", "3")
+	monkeypatch.setenv("CE_SESSION_SEMANTIC_CACHE_ENABLED", "true")
+	monkeypatch.setenv("CE_SESSION_SEMANTIC_CACHE_REQUIRE_POLICY_OPT_IN", "true")
+	monkeypatch.setenv("CE_OPTIONAL_EVIDENCE_LLM_ENABLED", "false")
 
 	overrides=load_runtime_overrides()
 
@@ -192,6 +204,12 @@ def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
 	assert overrides["kb"]["internal_service_api_key"] == "service-secret"
 	assert overrides["mcp"]["servers"]["default"]["url"] == "http://mcp-server"
 	assert overrides["mcp"]["servers"]["default"]["transport"] == "sse"
+	assert overrides["admission_control"]["enabled"] is False
+	assert overrides["admission_control"]["max_concurrent_requests"] == 25
+	assert overrides["admission_control"]["retry_after_seconds"] == 3
+	assert overrides["caching"]["session_cache"]["enabled"] is True
+	assert overrides["caching"]["session_cache"]["require_policy_opt_in"] is True
+	assert overrides["mcp"]["evidence_planning"]["optional_llm_enabled"] is False
 
 
 def test_ce_yaml_contains_all_di_referenced_config_paths():

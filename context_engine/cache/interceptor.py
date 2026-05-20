@@ -118,10 +118,20 @@ class CacheInterceptor:
             result.public.execution_warnings = list(
                 result.public.execution_warnings or []
             )
+            self._log_cache_routing_outcome(
+                request=request,
+                trace_id=trace_id,
+                selected_recipe=self.recipe_name,
+                cache_hit=False,
+                cache_tier=None,
+                cache_check_time_ms=0.0,
+                service_time_ms=service_time * 1000,
+                warning_codes=[],
+            )
             return result
 
         # ── CACHE-ENABLED MODE ───────────────────────────────────
-        scope = CacheScope.from_request(request)
+        scope = None
         cache_check_time = 0.0
 
         # Allow per-request cache bypass via execution policy or legacy metadata flag
@@ -140,9 +150,34 @@ class CacheInterceptor:
                     "severity": "info",
                 }
             )
+        elif not getattr(request, "session_id", None):
+            skip_cache = True
+            logger.info(f"[{trace_id}] Cache bypassed because request has no concrete session_id")
+            interceptor_warnings.append(
+                {
+                    "code": "CACHE_BYPASSED",
+                    "message": "Cache bypassed because the request has no concrete session_id",
+                    "stage": "cache_intercept",
+                    "severity": "info",
+                }
+            )
+        else:
+            try:
+                scope = CacheScope.from_request(request)
+            except ValueError as error:
+                skip_cache = True
+                logger.warning(f"[{trace_id}] Cache bypassed because scope was incomplete: {error}")
+                interceptor_warnings.append(
+                    {
+                        "code": "CACHE_BYPASSED",
+                        "message": f"Cache bypassed because scope was incomplete: {error}",
+                        "stage": "cache_intercept",
+                        "severity": "warning",
+                    }
+                )
 
         # ── RESPONSE CACHE LOOKUP (Layer 2) ──────────────────────
-        if not skip_cache:
+        if not skip_cache and scope is not None:
             try:
                 # Inject recent user messages for context-aware session cache matching.
                 # This is a lightweight Redis read (~1ms) that enables the session cache
@@ -177,6 +212,16 @@ class CacheInterceptor:
                             tier=tier,
                             cached=cached,
                             response=bundle.public,
+                        )
+                        self._log_cache_routing_outcome(
+                            request=request,
+                            trace_id=trace_id,
+                            selected_recipe=self.recipe_name,
+                            cache_hit=True,
+                            cache_tier="exact",
+                            cache_check_time_ms=cache_check_time * 1000,
+                            service_time_ms=0.0,
+                            warning_codes=[warning.get("code") for warning in interceptor_warnings],
                         )
                         return bundle
                     elif tier == "semantic":
@@ -230,7 +275,7 @@ class CacheInterceptor:
         service_time = time.time() - service_start
 
         # ── RESPONSE CACHE WRITE (fire-and-forget) ───────────────
-        if is_response_cacheable(result) and not cache_hit:
+        if is_response_cacheable(result) and not cache_hit and scope is not None:
             if not cache_write_allowed(request):
                 logger.info(f"[{trace_id}] Cache write skipped via execution policy")
             else:
@@ -256,6 +301,17 @@ class CacheInterceptor:
         if interceptor_warnings:
             existing = list(result.public.execution_warnings or [])
             result.public.execution_warnings = interceptor_warnings + existing
+
+        self._log_cache_routing_outcome(
+            request=request,
+            trace_id=trace_id,
+            selected_recipe=getattr(getattr(selected_service, "recipe", None), "name", self.recipe_name),
+            cache_hit=cache_hit,
+            cache_tier=cache_tier,
+            cache_check_time_ms=cache_check_time * 1000,
+            service_time_ms=service_time * 1000,
+            warning_codes=[warning.get("code") for warning in interceptor_warnings],
+        )
 
         return result
 
@@ -291,6 +347,34 @@ class CacheInterceptor:
         if response_mode is not None and not isinstance(response_mode, str):
             return False, "response_mode is not a string"
         return True, None
+
+    @staticmethod
+    def _log_cache_routing_outcome(
+        *,
+        request: Request,
+        trace_id: str,
+        selected_recipe: str | None,
+        cache_hit: bool,
+        cache_tier: str | None,
+        cache_check_time_ms: float,
+        service_time_ms: float,
+        warning_codes: list[str | None],
+    ) -> None:
+        logger.info(
+            "Context Engine cache routing completed",
+            event="ce_cache_routing_outcome",
+            trace_id=trace_id,
+            business_id=request.business_id,
+            user_id=request.user_id,
+            session_id=request.session_id,
+            request_id=request.request_id,
+            selected_recipe=selected_recipe,
+            cache_hit=cache_hit,
+            cache_tier=cache_tier,
+            cache_check_time_ms=round(cache_check_time_ms, 2),
+            service_time_ms=round(service_time_ms, 2),
+            warning_codes=[code for code in warning_codes if code],
+        )
 
     def _schedule_exact_cache_hit_hooks(
         self,

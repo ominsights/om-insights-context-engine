@@ -40,7 +40,8 @@ class TieredResponseCache(ResponseCacheProtocol):
 	"""
 	
 	def __init__(self, exact_cache: ExactMatchCache, semantic_cache: SessionSemanticCache, stats: CacheStats,
-				 enabled: bool = True, tier2_enabled: bool = False, ):
+				 enabled: bool = True, tier2_enabled: bool = False,
+				 tier2_requires_policy_opt_in: bool = True, ):
 		"""
 		Initialize tiered cache.
 
@@ -56,6 +57,7 @@ class TieredResponseCache(ResponseCacheProtocol):
 		self.stats=stats
 		self.enabled=enabled
 		self.tier2_enabled=tier2_enabled
+		self.tier2_requires_policy_opt_in=tier2_requires_policy_opt_in
 	
 	async def get(self, request: Any, scope: CacheScope) -> Optional[Dict[str, Any]]:
 		"""
@@ -93,7 +95,12 @@ class TieredResponseCache(ResponseCacheProtocol):
 		
 		if self.tier2_enabled:
 			from context_engine.cache.response.eligibility import is_cacheable as _is_cacheable
-			if not getattr(request, "session_id", None):
+			if self.tier2_requires_policy_opt_in and not self._semantic_policy_opted_in(request):
+				logger.debug("Tier 2 skipped — request did not opt in to semantic response cache",
+							business_id=scope.business_id, session_id=scope.session_id,
+							**query_log_meta(request.query))
+				cacheable = False
+			elif not getattr(request, "session_id", None):
 				logger.debug("Tier 2 skipped — no concrete session_id on request",
 							business_id=scope.business_id, session_id=scope.session_id,
 							**query_log_meta(request.query))
@@ -168,6 +175,10 @@ class TieredResponseCache(ResponseCacheProtocol):
 		# Write to Tier 2 (semantic) — only if feature flag is on and it's eligible
 		if (
 			self.tier2_enabled
+			and (
+				not self.tier2_requires_policy_opt_in
+				or self._semantic_policy_opted_in(request)
+			)
 			and getattr(request, "session_id", None)
 			and is_cacheable(request, session_has_history=True)
 		):
@@ -210,6 +221,7 @@ class TieredResponseCache(ResponseCacheProtocol):
 		stats["enabled"]=self.enabled
 		stats["tier2_enabled"]=self.tier2_enabled
 		stats["tier2_available"]=self.tier2_enabled and self.semantic.is_available
+		stats["tier2_requires_policy_opt_in"]=self.tier2_requires_policy_opt_in
 		return stats
 	
 	async def clear(self) -> bool:
@@ -217,3 +229,13 @@ class TieredResponseCache(ResponseCacheProtocol):
 		t1=await self.exact.clear()
 		await self.stats.reset()
 		return t1
+
+	@staticmethod
+	def _semantic_policy_opted_in(request: Any) -> bool:
+		metadata = getattr(request, "metadata", None) or {}
+		policy = metadata.get("execution_policy") if isinstance(metadata, dict) else {}
+		if isinstance(policy, dict) and policy.get("allow_semantic_response_cache") is True:
+			return True
+		if isinstance(metadata, dict) and metadata.get("allow_semantic_response_cache") is True:
+			return True
+		return False

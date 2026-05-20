@@ -15,6 +15,7 @@ from context_engine.models.mcp_response import (
 )
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
+from context_engine.pipeline.completion_metadata import build_completion_metadata
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 from context_engine.pipeline.response_builder import internal_tool_messages
@@ -185,10 +186,10 @@ class StructuredResponseStep(PipelineStepProtocol):
         context.tracker.complete(
             response=public.response,
             status="success",
-            metadata={
+            metadata=build_completion_metadata(context, extra={
                 "response_mode": public.response_mode,
                 "structured_extraction": True,
-            },
+            }),
         )
         context.response_bundle = InternalResponseBundle(
             public=public,
