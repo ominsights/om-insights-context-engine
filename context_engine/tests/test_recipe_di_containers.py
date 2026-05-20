@@ -70,7 +70,7 @@ def test_conversational_query_container_declares_full_query_dependencies():
         "scope_validator",
         "context_plan_refiner",
         "context_needs_detector",
-        "active_focus_resolver",
+        "scope_continuity_resolver",
         "default_llm",
         "refinement_llm",
         "model_selector",
@@ -122,7 +122,7 @@ def test_conversational_query_container_resolves_with_mocked_shared_capabilities
         scope_validator=providers.Object(None),
         context_plan_refiner=providers.Object(None),
         context_needs_detector=providers.Object(None),
-        active_focus_resolver=providers.Object(None),
+        scope_continuity_resolver=providers.Object(None),
         default_llm=_object_provider(),
         refinement_llm=_object_provider(),
         model_selector=providers.Object(None),
@@ -179,7 +179,7 @@ def test_semantic_cache_continuation_container_declares_cache_hit_dependencies()
         "prompt_builder",
         "context_plan_refiner",
         "context_needs_detector",
-        "active_focus_resolver",
+        "scope_continuity_resolver",
         "kb_refinement_executor",
     }.isdisjoint(ConversationalSemanticCacheContinuationContainer.providers)
 

@@ -25,6 +25,8 @@ class PipelineContext:
     context_load_errors: list[str] = field(default_factory=list)
     business_resources: Any = None
     active_focus: Any = None
+    scope_decision: Any = None
+    scope_ledger: Any = None
     mcp_context: Any = None
     tool_result: Any = None
     final_messages: Any = None

@@ -4,11 +4,11 @@ from typing import Optional
 
 from context_engine.adapters.mcp_server.protocols import ToolExecutorProtocol
 from context_engine.fusion.protocols import (
-    ActiveFocusResolverProtocol,
     ContextNeedsDetectorProtocol,
     ContextPlanRefinerProtocol,
     MCPContextAssemblerProtocol,
     PromptBuilderProtocol,
+    ScopeContinuityResolverProtocol,
 )
 from context_engine.memory.context_loading.protocols import (
     ContextLoaderProtocol,
@@ -23,6 +23,7 @@ from context_engine.pipeline.steps.pre_llm import (
     KnowledgeBaseLoadingStep,
     MCPContextAssemblyStep,
     PromptBuildStep,
+    ScopeContinuityStep,
     ScopeValidationStep,
     SessionMemoryLoadingStep,
     ToolExecutionStep,
@@ -39,7 +40,7 @@ def build_conversational_query_pre_llm_runner(
     prompt_builder: PromptBuilderProtocol,
     context_plan_refiner: Optional[ContextPlanRefinerProtocol],
     context_needs_detector: Optional[ContextNeedsDetectorProtocol],
-    active_focus_resolver: Optional[ActiveFocusResolverProtocol],
+    scope_continuity_resolver: Optional[ScopeContinuityResolverProtocol],
     scope_validator: object | None = None,
 ) -> PipelineRunner:
     """Build the canonical conversational-query Pre-LLM profile."""
@@ -59,7 +60,8 @@ def build_conversational_query_pre_llm_runner(
                 metadata_builder=context_loading_metadata,
             ),
             ScopeValidationStep(scope_validator),
-            ContextPlanRefinementStep(context_plan_refiner, active_focus_resolver),
+            ScopeContinuityStep(scope_continuity_resolver),
+            ContextPlanRefinementStep(context_plan_refiner),
             MCPContextAssemblyStep(mcp_assembler),
             ToolExecutionStep(tool_executor),
             PromptBuildStep(prompt_builder),

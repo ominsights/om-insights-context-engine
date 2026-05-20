@@ -42,6 +42,28 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
         if context.active_focus:
             mcp_context.memory["active_focus"] = context.active_focus.model_dump()
             mcp_context.context_strategy.set_active_focus(context.active_focus)
+        if context.scope_decision:
+            trace = context.scope_decision.to_trace() if hasattr(context.scope_decision, "to_trace") else {}
+            mcp_context.memory["scope_decision"] = trace
+            mcp_context.context_strategy.mark_actual(
+                scope_decision=trace.get("decision"),
+                scope_decision_source=(
+                    (trace.get("frame") or {}).get("source")
+                    if isinstance(trace.get("frame"), dict)
+                    else None
+                ),
+                scope_decision_reason=trace.get("reason"),
+                scope_decision_confidence=trace.get("confidence"),
+                scope_age_turns=trace.get("scope_age_turns"),
+                scope_ledger_size=trace.get("ledger_size"),
+                scope_candidates=trace.get("candidates"),
+            )
+        if context.scope_ledger:
+            mcp_context.memory["scope_ledger"] = (
+                context.scope_ledger.to_meta()
+                if hasattr(context.scope_ledger, "to_meta")
+                else context.scope_ledger
+            )
         mcp_context.context_strategy.mark_actual(
             cross_session_loaded=bool(
                 mcp_context.memory.get("previous_session_context")

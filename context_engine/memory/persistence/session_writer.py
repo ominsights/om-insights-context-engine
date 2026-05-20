@@ -11,6 +11,7 @@ from context_engine.memory.compression.protocols import MemoryCompressionProtoco
 from context_engine.memory.persistence.message_conversion import to_context_engine_message, to_langchain_message
 from context_engine.memory.session_memory.base_store import BaseSessionMemoryStore
 from context_engine.models.session import ChatMessage as CEChatMessage, SessionContext
+from context_engine.scope import ScopeLedger, scope_frame_from_turn_meta
 
 
 class SessionMemoryWriter:
@@ -71,6 +72,10 @@ class SessionMemoryWriter:
 		turn_count=int(latest_context.meta.get("turn_count", 0)) + 1
 		total_turns=int(latest_context.meta.get("total_turns", 0)) + 1
 		prior_summary=latest_context.meta.get("rolling_summary", "") or ""
+		scope_ledger=ScopeLedger.from_session_meta(latest_context.meta)
+		scope_frame=scope_frame_from_turn_meta(turn_meta or {})
+		if scope_frame and scope_frame.has_executable_scope():
+			scope_ledger.remember(scope_frame, turn_index=total_turns)
 
 		compression_applied=False
 		rollup_applied=False
@@ -147,6 +152,8 @@ class SessionMemoryWriter:
 			"rolling_summary": str(updated_summary),
 			"rolling_summary_turn": total_turns,
 		}
+		if scope_ledger.frames:
+			meta_patch["scope_ledger"]=scope_ledger.to_meta()
 		self.session_memory_store.update_meta(business_id, session_id, meta_patch, user_id)
 		timings["redis_meta_update_ms"]=(time.time() - meta_update_start) * 1000
 
@@ -158,4 +165,4 @@ class SessionMemoryWriter:
 		return {"compression_applied": compression_applied, "rollup_applied": rollup_applied,
 				"summary_updated": summary_updated, "turn_count": turn_count, "total_turns": total_turns,
 				"actual_turn_for_mongo": total_turns, "rolling_summary": updated_summary, "timings": timings,
-				"degraded_mode": mode=="essential"}
+				"scope_ledger": scope_ledger.to_meta(), "degraded_mode": mode=="essential"}

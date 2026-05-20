@@ -10,12 +10,12 @@ from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 from langchain_core.messages import BaseMessage
 
 __all__ = [
-	"ActiveFocusResolverProtocol",
 	"ContextNeedsDetectorProtocol",
 	"ContextPlanRefinerProtocol",
 	"MCPContextAssemblerProtocol",
 	"MessageBuilderProtocol",
 	"PromptBuilderProtocol",
+	"ScopeContinuityResolverProtocol",
 ]
 
 
@@ -25,21 +25,6 @@ class ContextNeedsDetectorProtocol(Protocol):
 
 	def detect(self, request: Any) -> Any:
 		"""Return per-request context loading signals."""
-		...
-
-
-@runtime_checkable
-class ActiveFocusResolverProtocol(Protocol):
-	"""Derives the current working-memory focus from already-loaded request context."""
-
-	def resolve(
-		self,
-		*,
-		request: Any,
-		conversation_summary: str = "",
-		recent_messages: Optional[List[BaseMessage]] = None,
-	) -> Any:
-		"""Return a response-safe active focus object when one can be resolved."""
 		...
 
 
@@ -58,6 +43,22 @@ class ContextPlanRefinerProtocol(Protocol):
 		active_focus: Optional[Any] = None,
 	) -> Any:
 		"""Return a refined ContextPlan with effective query metadata."""
+		...
+
+
+@runtime_checkable
+class ScopeContinuityResolverProtocol(Protocol):
+	"""Derives safe executable working scope from validated filters and session metadata."""
+
+	def resolve(
+		self,
+		*,
+		request: Any,
+		conversation_summary: str = "",
+		recent_messages: Optional[List[BaseMessage]] = None,
+		session_meta: Optional[Dict[str, Any]] = None,
+	) -> Any:
+		"""Return a scope decision with optional active focus and scope ledger."""
 		...
 
 

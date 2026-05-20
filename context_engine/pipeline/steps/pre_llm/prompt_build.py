@@ -71,9 +71,15 @@ class PromptBuildStep(PipelineStepProtocol):
                 f"confidence={getattr(context.context_needs, 'refinement_confidence', 0.0) or 0.0:.2f})"
             )
         if context.active_focus and context.request.debug:
+            focus_label = (
+                context.active_focus.document_filename
+                or context.active_focus.document_id
+                or context.active_focus.project_id
+                or "n/a"
+            )
             debug_logs.append(
                 f"Active focus: source={context.active_focus.source}, type={context.active_focus.focus_type}, "
-                f"document={context.active_focus.document_filename or context.active_focus.document_id or 'n/a'}, "
+                f"scope={focus_label}, "
                 f"confidence={context.active_focus.confidence:.2f}"
             )
 

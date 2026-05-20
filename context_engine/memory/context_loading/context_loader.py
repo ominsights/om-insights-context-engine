@@ -218,19 +218,24 @@ class ContextLoader(ContextLoaderProtocol):
 			if raw_messages:
 				from context_engine.models.session import ChatMessage
 				for msg_dict in raw_messages:
+					message_meta=dict(msg_dict.get("meta") or {})
+					message_meta["restored_from_mongodb"]=True
 					restored_messages.append(
 						ChatMessage(role=msg_dict.get("role", "ai"), content=msg_dict.get("content", ""),
-									meta={"restored_from_mongodb": True}))
+									meta=message_meta))
 				logger.info(f"Restored {len(restored_messages)} recent messages from MongoDB",
 							extra={"business_id": business_id, "session_id": session_id})
 
 			# Create restored context
+			restored_meta={"turn_count": "0", "total_turns": str(restored_turn_count),
+						   "rolling_summary": session_summary, "restored_from_mongodb": "True",
+						   "restored_at": datetime.now(timezone.utc).isoformat(),
+						   "restored_from_turn": str(restored_turn_count)}
+			if isinstance(session_checkpoint.get("scope_ledger"), list):
+				restored_meta["scope_ledger"]=session_checkpoint.get("scope_ledger")
 			restored_context=SessionContext(business_id=business_id, session_id=session_id, user_id=user_id,
 											history=restored_messages,
-											meta={"turn_count": "0", "total_turns": str(restored_turn_count),
-												  "rolling_summary": session_summary, "restored_from_mongodb": "True",
-												  "restored_at": datetime.now(timezone.utc).isoformat(),
-												  "restored_from_turn": str(restored_turn_count)})
+											meta=restored_meta)
 
 			# Hydrate Redis so subsequent calls don't hit MongoDB again
 			await asyncio.to_thread(self.store.save_context, restored_context)

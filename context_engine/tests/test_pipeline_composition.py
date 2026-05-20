@@ -66,7 +66,7 @@ def _conversational_pre_llm_runner() -> PipelineRunner:
         prompt_builder=object(),
         context_plan_refiner=None,
         context_needs_detector=None,
-        active_focus_resolver=None,
+        scope_continuity_resolver=None,
     )
 
 
@@ -276,7 +276,7 @@ def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
         prompt_builder=object(),
         context_plan_refiner=None,
         context_needs_detector=None,
-        active_focus_resolver=None,
+        scope_continuity_resolver=None,
     )
 
     assert runner.name == "conversational_query_pre_llm"
@@ -284,6 +284,7 @@ def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
         "context_needs",
         "context_loading",
         "scope_validation",
+        "scope_continuity",
         "context_plan_refinement",
         "mcp_context_assembly",
         "tool_execution",
