@@ -125,6 +125,42 @@ def test_last_document_reference_can_continue_prior_document_scope():
 	assert decision.active_focus.document_id == "doc-a"
 
 
+def test_latest_document_reference_can_continue_prior_document_scope():
+	resolver = ScopeContinuityResolver()
+	frame = ScopeFrame(
+		scope_type="document",
+		document_id="doc-a",
+		document_filename="Promissory Note.pdf",
+		last_used_turn=4,
+	)
+
+	decision = resolver.resolve(
+		request=_request("Can you review the latest document again?"),
+		session_meta=_ledger_meta(frame, total_turns=4),
+	)
+
+	assert decision.decision == "continued"
+	assert decision.active_focus.document_id == "doc-a"
+
+
+def test_latest_general_legal_query_does_not_continue_prior_document_scope():
+	resolver = ScopeContinuityResolver()
+	frame = ScopeFrame(
+		scope_type="document",
+		document_id="doc-a",
+		document_filename="Promissory Note.pdf",
+		last_used_turn=4,
+	)
+
+	decision = resolver.resolve(
+		request=_request("What is the latest position on written statement timelines?"),
+		session_meta=_ledger_meta(frame, total_turns=4),
+	)
+
+	assert decision.decision == "none"
+	assert decision.active_focus is None
+
+
 def test_switch_back_to_first_scope_selects_oldest_retrievable_frame():
 	resolver = ScopeContinuityResolver()
 	first = ScopeFrame(scope_type="document", document_id="doc-a", labels=["First Agreement"], last_used_turn=1)

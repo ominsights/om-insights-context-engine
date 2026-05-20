@@ -370,8 +370,8 @@ class ScopeContinuityResolver:
 		}
 		if words & referential_words:
 			return True
-		scope_noun = r"(agreement|contract|document|doc|file|pdf|project|matter|order|one)"
-		if re.search(rf"\b(last)\s+{scope_noun}s?\b", text):
+		scope_noun = r"(agreement|contract|document|doc|file|pdf|project|matter|order|record|one)"
+		if re.search(rf"\b(last|latest|recent|current)\s+{scope_noun}s?\b", text):
 			return True
 		return any(phrase in text for phrase in (
 			"tell me more", "explain more", "continue", "go deeper", "summarize again",
