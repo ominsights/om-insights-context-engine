@@ -3,8 +3,8 @@
 This directory contains the end-to-end CE/MCP integration suite artifacts.
 
 Checkpoint 2 defines the approved corpus and query matrix only. Runner code,
-File Processing upload orchestration, live endpoint execution, log analysis, and
-report generation are later checkpoints.
+File Processing upload orchestration, live endpoint execution, runtime log
+analysis, and report generation are covered by the checkpoint runners below.
 
 Primary files:
 
@@ -36,8 +36,8 @@ python3 -m tests.integration.run --execute-live --run-id qa-full-local
 
 The default `all` phase requires `--execute-live`; it runs the CP5 clean/seed/FP
 ingestion/vector-readiness gate and then the CP6 live CE query matrix. Use
-`--phase cp5` or `--phase cp6` only when you intentionally want to resume a
-specific checkpoint.
+`--phase cp5`, `--phase cp6`, or `--phase cp7` only when you intentionally want
+to resume a specific checkpoint.
 
 CP5 live setup gate:
 
@@ -59,3 +59,13 @@ CP6 assumes CP5 has already produced a healthy fixture corpus. It runs the full
 query matrix sequentially, captures response JSON and per-request logs, and
 writes `responses.jsonl`, `log_findings.json`, and `observations.md` under the
 run report directory.
+
+CP7 runtime log analysis:
+
+```bash
+python3 -m tests.integration.run --phase cp7 --source-run-id qa-cp6-local --run-id qa-cp7-local
+```
+
+CP7 is non-mutating. It reads a completed CP6 report directory, groups runtime
+findings by pipeline step, checks contamination and cache-boundary signals, and
+writes `cp7_runtime_findings.json` plus `CP7_RUNTIME_ANALYSIS.md`.

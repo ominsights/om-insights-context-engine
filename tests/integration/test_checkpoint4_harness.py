@@ -3,6 +3,7 @@ from pathlib import Path
 
 from tests.integration.ce_smoke import build_ce_smoke_request
 from tests.integration.config import IntegrationConfig
+from tests.integration.cp7_runtime_analysis import run_cp7_runtime_analysis
 from tests.integration.fixture_generation import generate_fixture_documents
 from tests.integration.log_analysis import _issues_from_text
 from tests.integration.manifest_io import load_json_file
@@ -199,3 +200,111 @@ def test_log_analysis_ignores_info_fields_that_contain_failed_or_timeout_words()
     issues = _issues_from_text("context_engine", text)
 
     assert [issue.severity for issue in issues] == ["warning", "notice"]
+
+
+def test_cp7_runtime_analysis_counts_only_real_provider_429s(tmp_path: Path):
+    source_dir = tmp_path / "reports" / "qa-cp6-source"
+    source_dir.mkdir(parents=True)
+    q001_log = source_dir / "Q001.log"
+    q036_log = source_dir / "Q036.log"
+    q001_log.write_text('{"query_hash":"hash-with-429-but-not-rate-limit"}\n', encoding="utf-8")
+    q036_log.write_text(
+        "\n".join(
+            [
+                '{"query_hash":"another-429-looking-hash"}',
+                'HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 429 Too Many Requests"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    records = [
+        _cp7_record("Q001", "PASS", q001_log),
+        _cp7_record(
+            "Q036",
+            "FAIL",
+            q036_log,
+            log_issues=[
+                {
+                    "category": "tool_execution",
+                    "line": "Tool execution timed out for precedent_research after 18.0s",
+                    "service": "context_engine",
+                    "severity": "error",
+                }
+            ],
+        ),
+    ]
+    (source_dir / "responses.jsonl").write_text(
+        "\n".join(json.dumps(record) for record in records),
+        encoding="utf-8",
+    )
+
+    config = IntegrationConfig(
+        repo_root=tmp_path,
+        run_id="qa-cp7-out",
+        corpus_manifest_path=tmp_path / "corpus.json",
+        query_matrix_path=tmp_path / "queries.json",
+        generated_root=tmp_path / "generated",
+        reports_root=tmp_path / "reports",
+    )
+    payload = run_cp7_runtime_analysis(
+        config=config,
+        corpus={"businesses": [{"business_id": "qa-lawfirm-a", "documents": [{"document_id": "A-DOC-001"}]}]},
+        query_matrix={
+            "main_quality_queries": [
+                {
+                    "id": "Q001",
+                    "request_scope": {"business_id": "qa-lawfirm-a"},
+                    "expected": {"sources": {"citations_required": True}},
+                },
+                {
+                    "id": "Q036",
+                    "request_scope": {"business_id": "qa-lawfirm-a"},
+                    "expected": {},
+                },
+            ],
+            "cache_semantics_branch": [],
+        },
+        source_run_id="qa-cp6-source",
+    )
+
+    findings = json.loads(Path(payload["reports"]["json"]).read_text(encoding="utf-8"))
+
+    assert findings["metrics"]["provider_429_retry_count"] == 1
+    assert findings["metrics"]["query_windows_with_429"] == 1
+    assert findings["pipeline_findings"]["mcp_tool_selection_execution"]["query_ids"] == ["Q036"]
+    assert findings["cp8_readiness"]["p1_followup_query_ids"] == ["Q036"]
+
+
+def _cp7_record(query_id: str, verdict: str, log_path: Path, *, log_issues=None) -> dict:
+    return {
+        "query_id": query_id,
+        "branch": "main",
+        "assertion_profile": "known_doc_fact",
+        "http_status_code": 200,
+        "query_log_path": str(log_path),
+        "timing": {"duration_ms": 1000},
+        "verdict": verdict,
+        "response_analysis": {
+            "cache": {"hit": False, "tier": None},
+            "checks": [],
+            "context_strategy": {
+                "actual": {
+                    "blocked_tools": [],
+                    "cross_session_loaded": False,
+                    "evidence_plan": {"nodes": [], "status": "not_applicable"},
+                },
+                "recipe_name": "conversational_query",
+            },
+            "evidence_status": "not_applicable",
+            "execution_warnings": [],
+            "recipe_name": "conversational_query",
+            "source_document_ids": ["A-DOC-001"],
+            "evidence_plan_document_ids": ["A-DOC-001"],
+        },
+        "log_analysis": {
+            "cached_tool_line_count": 0,
+            "checks": [],
+            "issues": log_issues or [],
+            "matched_line_count": 1,
+        },
+    }
