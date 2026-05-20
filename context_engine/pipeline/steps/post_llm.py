@@ -1,6 +1,7 @@
 """Post-LLM dispatch step for conversational query recipes."""
 
 from context_engine.pipeline.context import PipelineContext
+from context_engine.pipeline.completion_metadata import build_completion_metadata
 from context_engine.pipeline.executors.protocols import PostLLMExecutorProtocol
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 
@@ -29,9 +30,10 @@ class PostLLMStep(PipelineStepProtocol):
             context.pre_llm_result,
             context.tracker,
         )
-        completion_metadata = dict(
-            context.tracker_completion_metadata
-            or {"response_mode": context.response_mode}
+        completion_metadata = build_completion_metadata(
+            context,
+            extra=context.tracker_completion_metadata
+            or {"response_mode": context.response_mode},
         )
         context.tracker.complete(
             response=context.llm_result.response_text,

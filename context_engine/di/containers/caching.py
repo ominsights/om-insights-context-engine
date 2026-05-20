@@ -66,4 +66,5 @@ class CachingContainer(containers.DeclarativeContainer):
         stats=cache_stats,
         enabled=config.caching.semantic_cache.enabled,
         tier2_enabled=config.caching.session_cache.enabled,
+        tier2_requires_policy_opt_in=config.caching.session_cache.require_policy_opt_in,
     )

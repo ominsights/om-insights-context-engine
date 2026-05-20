@@ -189,6 +189,9 @@ class MCPToolCache:
 		never raw JSON strings. Contract: return type matches what was passed
 		to set_tool_result().
 		"""
+		if not self._has_concrete_cache_identity(tool_name, business_id, user_id):
+			await self._record_miss()
+			return None
 		try:
 			if self._is_semantic_tool(tool_name):
 				return await self._get_semantic(tool_name, tool_args, business_id, user_id)
@@ -204,6 +207,8 @@ class MCPToolCache:
 							  business_id: Optional[str] = None,
 							  user_id: Optional[str] = None) -> bool:
 		"""Cache tool result. Preserves Python type through JSON round-trip."""
+		if not self._has_concrete_cache_identity(tool_name, business_id, user_id):
+			return False
 		try:
 			if ttl is None:
 				ttl = self._get_ttl_for_tool(tool_name)
@@ -214,6 +219,24 @@ class MCPToolCache:
 			logger.warning(f"Tool cache set failed for {tool_name}: {e}",
 						   extra={"business_id": business_id})
 			return False
+
+	@staticmethod
+	def _has_concrete_cache_identity(
+		tool_name: str,
+		business_id: Optional[str],
+		user_id: Optional[str],
+	) -> bool:
+		if str(business_id or "").strip() and str(user_id or "").strip():
+			return True
+		logger.warning(
+			"Tool cache skipped because tenant/user identity was incomplete",
+			event="tool_cache_identity_incomplete",
+			tool_name=tool_name,
+			business_id_present=bool(business_id),
+			user_id_present=bool(user_id),
+			security_warning=True,
+		)
+		return False
 
 	# ═══════════════════════════════════════════════════════════════════
 	# EXACT-MATCH PATH (non-search tools)

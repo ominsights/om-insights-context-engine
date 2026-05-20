@@ -5,6 +5,7 @@ import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from context_engine.config.cors import (
     ALLOW_CREDENTIALS,
@@ -13,6 +14,10 @@ from context_engine.config.cors import (
     ALLOWED_ORIGINS,
     EXPOSE_HEADERS,
     MAX_AGE_SECONDS,
+)
+from context_engine.security.admission_control import (
+    AdmissionRejected,
+    admission_controller,
 )
 from shared_layer.logging import DevLoggingMiddleware, LoggingMiddleware
 from shared_layer.utils import is_local_environment
@@ -40,6 +45,20 @@ def _register_trace_id_middleware(app: FastAPI) -> None:
     @app.middleware("http")
     async def add_trace_id(request: Request, call_next):
         request.state.trace_id = str(uuid.uuid4())
-        response = await call_next(request)
+        try:
+            async with admission_controller.admit(request.url.path, method=request.method):
+                response = await call_next(request)
+        except AdmissionRejected:
+            response = JSONResponse(
+                status_code=503,
+                content={
+                    "success": False,
+                    "error": {
+                        "code": "CE_ADMISSION_LIMIT_REACHED",
+                        "message": "Context Engine is at its configured concurrent request limit. Retry shortly.",
+                    },
+                },
+                headers={"Retry-After": str(admission_controller.retry_after_seconds)},
+            )
         response.headers["X-Trace-Id"] = request.state.trace_id
         return response

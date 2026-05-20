@@ -53,10 +53,27 @@ def health_check():
 		from context_engine.di.container_manager import ContainerManager
 		container=ContainerManager.get_container()
 		cache_enabled=container.config.caching.semantic_cache.enabled()
-		tier2_enabled=container.config.caching.semantic_cache.tier2_enabled()
-		checks["cache"]={"tier1_enabled": bool(cache_enabled), "tier2_enabled": bool(tier2_enabled), }
+		tier2_enabled=container.config.caching.session_cache.enabled()
+		tier2_requires_opt_in=container.config.caching.session_cache.require_policy_opt_in()
+		checks["cache"]={
+			"tier1_exact_enabled": bool(cache_enabled),
+			"tier2_session_semantic_enabled": bool(tier2_enabled),
+			"tier2_requires_policy_opt_in": bool(tier2_requires_opt_in),
+			"tool_semantic_cache_enabled": bool(container.config.caching.tool_cache.semantic_enabled()),
+		}
 	except Exception:
-		checks["cache"]={"tier1_enabled": False, "tier2_enabled": False}
+		checks["cache"]={"tier1_exact_enabled": False, "tier2_session_semantic_enabled": False}
+
+	# Check launch admission-control config
+	try:
+		from context_engine.security.admission_control import admission_controller
+		checks["admission_control"]={
+			"enabled": bool(admission_controller.enabled),
+			"max_concurrent_requests": int(admission_controller.max_concurrent_requests),
+			"retry_after_seconds": int(admission_controller.retry_after_seconds),
+		}
+	except Exception:
+		checks["admission_control"]={"enabled": False}
 	
 	if checks["status"]=="unhealthy":
 		from fastapi.responses import JSONResponse

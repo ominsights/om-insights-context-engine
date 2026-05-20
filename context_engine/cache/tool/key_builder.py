@@ -9,10 +9,13 @@ from context_engine.observability.safe_payloads import text_log_meta
 
 def tenant_cache_scope(business_id: Optional[str], user_id: Optional[str] = None) -> str:
 	"""Return tenant/user-isolated cache scope without storing raw user IDs."""
-	biz=business_id or "_global_"
-	if not user_id:
-		return biz
-	user_hash=hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:16]
+	biz=str(business_id or "").strip()
+	user=str(user_id or "").strip()
+	if not biz:
+		raise ValueError("Tool cache scope requires a concrete business_id")
+	if not user:
+		raise ValueError("Tool cache scope requires a concrete user_id")
+	user_hash=hashlib.sha256(user.encode("utf-8")).hexdigest()[:16]
 	return f"{biz}:user_{user_hash}"
 
 

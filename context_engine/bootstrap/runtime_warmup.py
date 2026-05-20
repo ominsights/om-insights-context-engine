@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from context_engine.di.container_manager import ContainerManager
+from context_engine.security.admission_control import admission_controller
 from context_engine.security.startup_guards import enforce_startup_security
 from shared_layer.logging import StructuredLogger
 
@@ -21,6 +22,7 @@ async def startup_runtime() -> None:
     ContainerManager.initialize()
     container = ContainerManager.get_container()
 
+    _configure_admission_control(container)
     _warm_infrastructure_connections(container)
     await _connect_mcp_transport(container)
     _warm_cache_components(container)
@@ -69,6 +71,20 @@ def _warm_infrastructure_connections(container: Any) -> None:
         logger.warning(f"Infrastructure warm-up failed (non-fatal, will retry on first request): {exc}")
 
 
+def _configure_admission_control(container: Any) -> None:
+    try:
+        config = container.config.admission_control()
+        admission_controller.configure(
+            enabled=bool(config.get("enabled", False)),
+            max_concurrent_requests=int(config.get("max_concurrent_requests", 50)),
+            retry_after_seconds=int(config.get("retry_after_seconds", 2)),
+            protected_path_prefixes=config.get("protected_path_prefixes") or ["/v1/context-engine"],
+        )
+    except Exception as exc:
+        logger.critical(f"Admission control configuration failed: {exc}")
+        raise
+
+
 async def _connect_mcp_transport(container: Any) -> None:
     try:
         transport = container.mcp.transport()
@@ -81,13 +97,17 @@ async def _connect_mcp_transport(container: Any) -> None:
 def _warm_cache_components(container: Any) -> None:
     try:
         cache_enabled = container.config.caching.semantic_cache.enabled()
-        tier2_enabled = container.config.caching.semantic_cache.tier2_enabled()
+        tier2_enabled = container.config.caching.session_cache.enabled()
+        tier2_requires_opt_in = container.config.caching.session_cache.require_policy_opt_in()
 
         if cache_enabled:
             logger.info("Tiered cache enabled (Tier 1: exact match)")
             if tier2_enabled:
                 container.session_semantic_cache()
-                logger.info("Tier 2 (session semantic) cache ready")
+                logger.info(
+                    "Tier 2 (session semantic) cache ready",
+                    requires_policy_opt_in=bool(tier2_requires_opt_in),
+                )
             else:
                 logger.info("Tier 2 (session semantic) disabled by feature flag; Tier 1 only")
         else:

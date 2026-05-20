@@ -50,10 +50,19 @@ class CacheScope:
 		Returns:
 			Frozen CacheScope instance
 		"""
+		business_id = str(request.business_id or "").strip()
+		user_id = str(request.user_id or "").strip()
+		session_id = str(request.session_id or "").strip()
+		if not business_id:
+			raise ValueError("CacheScope requires a concrete business_id")
+		if not user_id:
+			raise ValueError("CacheScope requires a concrete user_id")
+		if not session_id:
+			raise ValueError("CacheScope requires a concrete session_id")
 		return cls(
-			business_id=request.business_id,
-			user_id=request.user_id or "anonymous_user",
-			session_id=request.session_id or "anonymous",
+			business_id=business_id,
+			user_id=user_id,
+			session_id=session_id,
 			response_signature=RequestExecutionSignature.for_response_cache(request),
 		)
 
