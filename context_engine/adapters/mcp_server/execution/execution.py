@@ -33,10 +33,10 @@ class ToolExecution(ToolStageDelegate):
                 latency_ms = int(latency_ms)
             except (TypeError, ValueError):
                 continue
-            if latency_ms < 8000:
+            if latency_ms < 25000:
                 continue
             tool_name = getattr(message, "name", None) or payload.get("tool") or "tool"
-            severity = "degraded" if latency_ms >= 25000 else "warning"
+            severity = "degraded" if latency_ms >= 30000 else "warning"
             warnings.append({
                 "code": "TOOL_EXECUTION_SLOW",
                 "message": f"{tool_name} took {latency_ms / 1000:.1f}s to complete",

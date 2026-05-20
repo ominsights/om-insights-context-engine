@@ -283,6 +283,7 @@ def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
     assert [step.name for step in runner.steps] == [
         "context_needs",
         "context_loading",
+        "scope_validation",
         "context_plan_refinement",
         "mcp_context_assembly",
         "tool_execution",
@@ -301,6 +302,7 @@ def test_structured_extraction_pre_llm_profile_is_lean_tool_only_path():
     assert runner.name == "structured_extraction_pre_llm"
     assert [step.name for step in runner.steps] == [
         "context_needs",
+        "scope_validation",
         "mcp_context_assembly",
         "tool_execution",
         "tool_result_pre_llm_result",

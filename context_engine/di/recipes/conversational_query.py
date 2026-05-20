@@ -34,6 +34,7 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
     mcp_context_assembler = providers.Dependency()
     tool_executor = providers.Dependency()
     prompt_builder = providers.Dependency()
+    scope_validator = providers.Dependency()
     context_plan_refiner = providers.Dependency()
     context_needs_detector = providers.Dependency()
     active_focus_resolver = providers.Dependency()
@@ -57,6 +58,7 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
         mcp_assembler=mcp_context_assembler,
         tool_executor=tool_executor,
         prompt_builder=prompt_builder,
+        scope_validator=scope_validator,
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
         active_focus_resolver=active_focus_resolver,

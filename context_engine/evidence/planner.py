@@ -17,6 +17,8 @@ from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("evidence-planner")
 
+_INTRINSIC_CONTEXT_ARTIFACTS = {"request_context"}
+
 
 class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 	"""Plan provider artifacts from selected tools, then validate every LLM decision."""
@@ -111,6 +113,28 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 			)
 
 		if not self.enabled or not self.optional_llm_enabled or not self.language_model_client:
+			scoped_optional_plan = self._plan_scoped_optional_contracts(
+				optional_contracts,
+				providers_by_artifact,
+				query=query,
+				scope=scope,
+			)
+			planned_nodes = self._dedupe_nodes([*required_plan.nodes, *scoped_optional_plan.nodes])
+			insertions_needed = self._provider_insertions_needed(planned_nodes, tool_calls)
+			if planned_nodes and not self._policy_allows_provider_count(mcp_context, len(tool_calls), insertions_needed):
+				return self._policy_blocked_plan("Evidence provider call would exceed max_tool_calls policy")
+			if planned_nodes:
+				return EvidencePlan(
+					status="planned",
+					planning_mode="deterministic_contract",
+					nodes=planned_nodes,
+					warnings=[*required_plan.warnings, *scoped_optional_plan.warnings],
+					reasons=[
+						*required_plan.reasons,
+						*scoped_optional_plan.reasons,
+						"Scoped optional evidence contracts planned deterministically",
+					],
+				)
 			reason = (
 				"Optional evidence LLM planner is disabled"
 				if not self.optional_llm_enabled
@@ -227,6 +251,38 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 			planning_mode="deterministic_contract",
 			nodes=nodes,
 			reasons=["Required evidence contracts planned deterministically"] if nodes else [],
+		)
+
+	def _plan_scoped_optional_contracts(
+		self,
+		contracts: list[dict[str, Any]],
+		providers_by_artifact: dict[str, list[dict[str, Any]]],
+		*,
+		query: str,
+		scope: EvidenceScope,
+	) -> EvidencePlan:
+		"""Deterministically materialize optional evidence for already-trusted scope."""
+		nodes: list[EvidencePlanNode] = []
+		for contract in contracts:
+			contract_payload = contract.get("contract") or {}
+			if str(contract_payload.get("mode") or "").lower() != "optional_when_scoped":
+				continue
+			if contract["artifact_type"] == "evidence_chunks" and not scope.has_scope():
+				continue
+			provider = self._select_provider(contract["artifact_type"], providers_by_artifact, scope=scope)
+			if not provider:
+				continue
+			existing = self._matching_node(nodes, contract["artifact_type"], provider["name"])
+			if existing:
+				if contract["target_tool"] not in existing.target_tools:
+					existing.target_tools.append(contract["target_tool"])
+				continue
+			nodes.append(self._node_from_contract(contract, provider, query=query, scope=scope, required=False))
+		return EvidencePlan(
+			status="planned" if nodes else "no_evidence_needed",
+			planning_mode="deterministic_contract",
+			nodes=nodes,
+			reasons=["Scoped optional evidence contracts planned deterministically"] if nodes else [],
 		)
 
 	async def _plan_optional_with_llm(
@@ -457,8 +513,16 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 		for call in tool_calls:
 			name = str(call.get("name") or "").strip()
 			metadata = metadata_by_name.get(name) or {}
-			required = set(self._as_list(metadata.get("requires")))
-			accepted = self._accepted_context(metadata)
+			required = {
+				artifact
+				for artifact in self._as_list(metadata.get("requires"))
+				if artifact not in _INTRINSIC_CONTEXT_ARTIFACTS
+			}
+			accepted = {
+				artifact: contract
+				for artifact, contract in self._accepted_context(metadata).items()
+				if artifact not in _INTRINSIC_CONTEXT_ARTIFACTS
+			}
 			for artifact_type in sorted(required | set(accepted.keys())):
 				contracts.append({
 					"target_tool": name,

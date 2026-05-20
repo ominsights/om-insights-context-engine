@@ -7,6 +7,7 @@ import pytest
 from langchain_core.messages import ToolMessage
 
 from context_engine.adapters.mcp_server.adapter import MCPServerToolStageAdapter
+from context_engine.adapters.mcp_server.execution.execution import ToolExecution
 from context_engine.adapters.mcp_server.selection.selection import ToolSelection
 from context_engine.evidence.models import EvidenceBudget, EvidencePlan, EvidencePlanNode, EvidenceScope
 from context_engine.models.context_strategy import ContextStrategyTrace
@@ -86,6 +87,14 @@ class _SlowToolSelector:
 	async def select_tool(self, *args, **kwargs):
 		await asyncio.sleep(1)
 		return {"selection_message": None, "tool_calls": []}
+
+
+class _ReturningToolSelector:
+	def __init__(self, tool_calls):
+		self.tool_calls = tool_calls
+
+	async def select_tool(self, *args, **kwargs):
+		return {"selection_message": None, "tool_calls": list(self.tool_calls)}
 
 
 class _FailingToolSelector:
@@ -294,6 +303,401 @@ def test_prepare_tool_calls_caps_before_injecting_document_and_project_filters()
 	assert prepared[0]["args"]["project_id"] == "project-456"
 
 
+def test_prepare_tool_calls_inserts_retrieval_for_empty_selection_with_project_scope():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "project_id": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=ContextStrategyTrace(query_type="analytical"),
+		request=SimpleNamespace(filters={"project_id": "project-456"}),
+		memory={},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="Which matters have due dates in June?",
+		tool_calls=[],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={"project_id": "project-456"},
+		policy=None,
+		context_strategy=mcp_context.context_strategy,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert [call["name"] for call in prepared] == ["document_search"]
+	assert prepared[0]["args"]["project_id"] == "project-456"
+	assert warnings[0]["code"] == "TOOL_SELECTION_FALLBACK"
+
+
+def test_prepare_tool_calls_inserts_retrieval_for_empty_selection_with_document_scope():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=ContextStrategyTrace(query_type="factual"),
+		request=SimpleNamespace(filters={"document_ids": ["doc-1"]}),
+		memory={},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="What are the filing dates for the selected record?",
+		tool_calls=[],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={"document_ids": ["doc-1"]},
+		policy=None,
+		context_strategy=mcp_context.context_strategy,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert [call["name"] for call in prepared] == ["document_search"]
+	assert prepared[0]["args"]["document_ids"] == ["doc-1"]
+	assert warnings[0]["code"] == "TOOL_SELECTION_FALLBACK"
+
+
+def test_prepare_tool_calls_keeps_generic_retrieval_fallback_for_explicit_document_intent():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "project_id": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=ContextStrategyTrace(query_type="analytical"),
+		request=SimpleNamespace(filters={"project_id": "project-456"}),
+		memory={},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="Compare the due dates across my uploaded documents",
+		tool_calls=[],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={"project_id": "project-456"},
+		policy=None,
+		context_strategy=mcp_context.context_strategy,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert [call["name"] for call in prepared] == ["document_search"]
+	assert prepared[0]["args"]["project_id"] == "project-456"
+	assert warnings[0]["code"] == "TOOL_SELECTION_FALLBACK"
+
+
+def test_tool_selection_hint_includes_trusted_scope_without_raw_ids():
+	hint=ToolSelection._tool_selection_hint(
+		ContextStrategyTrace(query_type="factual"),
+		["retrieval"],
+		evidence_scope_hint=ToolSelection._evidence_scope_hint(
+			SimpleNamespace(filters={"document_ids": ["doc-1", "doc-2"], "project_id": "project-1"})
+		),
+	)
+
+	assert hint["evidence_scope"] == {
+		"has_scope": True,
+		"scope_fields": ["document_ids", "project_id"],
+		"document_count": 2,
+		"has_project_scope": True,
+	}
+	assert hint["needs_cross_session"] is False
+	assert "doc-1" not in json.dumps(hint)
+
+
+def test_prepare_tool_calls_does_not_compose_vertical_tools_from_query_keywords():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tools=[
+		SimpleNamespace(
+			name="document_search",
+			metadata={"mcp_tool": {
+				"category": "search",
+				"side_effect": "read",
+				"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+			}},
+		),
+		SimpleNamespace(
+			name="legal_order_obligation_extraction",
+			metadata={"mcp_tool": {
+				"category": "extraction",
+				"side_effect": "read",
+				"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+			}},
+		),
+	]
+	mcp_context=SimpleNamespace(
+		context_strategy=ContextStrategyTrace(query_type="factual"),
+		request=SimpleNamespace(filters={"document_ids": ["order-1"]}),
+		memory={},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="What conditions from the CrPC bail order must the client comply with?",
+		tool_calls=[{"name": "document_search", "args": {"query": "bail conditions"}, "id": "call-1"}],
+		tools=tools,
+		tool_by_name={tool.name: tool for tool in tools},
+		active_tools=None,
+		request_filters={"document_ids": ["order-1"]},
+		policy=None,
+		context_strategy=mcp_context.context_strategy,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert [call["name"] for call in prepared] == ["document_search"]
+	assert prepared[0]["args"]["document_ids"] == ["order-1"]
+	assert warnings == []
+
+
+def test_tool_latency_warnings_align_with_gateway_budget():
+	assert ToolExecution._tool_latency_warnings([
+		ToolMessage(content=json.dumps({"latency_ms": 24999}), tool_call_id="call-1", name="document_search")
+	]) == []
+
+	warning = ToolExecution._tool_latency_warnings([
+		ToolMessage(content=json.dumps({"latency_ms": 25000}), tool_call_id="call-1", name="document_search")
+	])
+	assert warning[0]["severity"] == "warning"
+
+	degraded = ToolExecution._tool_latency_warnings([
+		ToolMessage(content=json.dumps({"latency_ms": 30000}), tool_call_id="call-1", name="document_search")
+	])
+	assert degraded[0]["severity"] == "degraded"
+
+
+@pytest.mark.asyncio
+async def test_select_tools_uses_llm_selector_for_scoped_fact_lookup():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	client.tool_selector=_ReturningToolSelector([
+		{"name": "document_search", "args": {"query": "payment terms"}, "id": "selector-1"}
+	])
+	client.tool_selection_timeout_seconds=1.0
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		history=[],
+		summary_memory="",
+		langchain_config=None,
+		session_id="session-1",
+		conversation_id="conversation-1",
+		request=SimpleNamespace(filters={"document_ids": ["doc-1"]}),
+		memory={},
+	)
+
+	_, tool_calls, warnings=await client.selection._select_tools_with_llm(
+		query="What are the payment terms in the vendor agreement?",
+		tools=[tool],
+		mcp_context=mcp_context,
+		request=mcp_context.request,
+		business_id="biz-123",
+		domain="legal",
+		deadline=time.monotonic() + 10,
+		context_strategy=ContextStrategyTrace(query_type="factual"),
+	)
+
+	assert warnings == []
+	assert [call["name"] for call in tool_calls] == ["document_search"]
+	assert tool_calls[0]["id"] == "selector-1"
+	assert tool_calls[0]["args"]["query"] == "payment terms"
+
+
+@pytest.mark.asyncio
+async def test_select_tools_timeout_does_not_bypass_selector_with_keyword_routing():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	client.tool_selector=_SlowToolSelector()
+	client.tool_selection_timeout_seconds=0.01
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		history=[],
+		summary_memory="",
+		langchain_config=None,
+		session_id="session-1",
+		conversation_id="conversation-1",
+		request=SimpleNamespace(filters={"document_ids": ["doc-1"]}),
+		memory={},
+	)
+
+	_, tool_calls, warnings=await client.selection._select_tools_with_llm(
+		query="What are the payment terms in the vendor agreement?",
+		tools=[tool],
+		mcp_context=mcp_context,
+		request=mcp_context.request,
+		business_id="biz-123",
+		domain="legal",
+		deadline=time.monotonic() + 10,
+		context_strategy=ContextStrategyTrace(query_type="factual"),
+	)
+
+	assert tool_calls == []
+	assert [warning["code"] for warning in warnings] == ["TOOL_SELECTION_TIMEOUT"]
+
+
+def test_prepare_tool_calls_hydrates_and_coerces_template_enum_args():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_analyzer",
+		metadata={"mcp_tool": {
+			"category": "analysis",
+			"side_effect": "read",
+			"input_schema": {
+				"properties": {
+					"analysis_type": {
+						"type": "string",
+						"enum": ["summary", "qa", "brief", "key_points"],
+						"default": "qa",
+					},
+					"query": {"type": "string"},
+					"max_length": {
+						"type": "string",
+						"enum": ["brief", "standard", "detailed"],
+						"default": "standard",
+					},
+				},
+				"required": ["analysis_type", "query"],
+			},
+		}},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="What do we need before the next hearing?",
+		tool_calls=[{
+			"name": "document_analyzer",
+			"args": {"analysis_type": "readiness", "max_length": "extended"},
+			"id": "call-1",
+		}],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=None,
+		mcp_context=SimpleNamespace(context_strategy=None),
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert prepared[0]["args"] == {
+		"analysis_type": "qa",
+		"query": "What do we need before the next hearing?",
+		"max_length": "detailed",
+	}
+
+
+def test_prepare_tool_calls_fills_missing_args_from_schema_defaults_not_query_keywords():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_analyzer",
+		metadata={"mcp_tool": {
+			"category": "analysis",
+			"side_effect": "read",
+			"input_schema": {
+				"properties": {
+					"analysis_type": {
+						"type": "string",
+						"enum": ["summary", "qa", "brief", "key_points"],
+						"default": "qa",
+					},
+					"query": {"type": "string"},
+				},
+				"required": ["analysis_type", "query"],
+			},
+		}},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="Extract the key obligations from the order.",
+		tool_calls=[{"name": "document_analyzer", "args": {}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=None,
+		mcp_context=SimpleNamespace(context_strategy=None),
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert prepared[0]["args"]["analysis_type"] == "qa"
+	assert prepared[0]["args"]["query"] == "Extract the key obligations from the order."
+
+
+def test_preferred_categories_include_extraction_for_legal_workflows():
+	client=_client_for_preparation_tests()
+
+	assert client.selection._preferred_categories_for_strategy(
+		ContextStrategyTrace(query_type="factual")
+	) == ["retrieval", "search", "analysis", "extraction", "lookup"]
+	assert client.selection._preferred_categories_for_strategy(
+		ContextStrategyTrace(query_type="analytical")
+	) == ["analysis", "extraction", "retrieval", "search", "lookup"]
+
+
+def test_result_budget_hints_respect_tool_schema_maximum():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tool=SimpleNamespace(
+		name="retrieval_tool",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {
+				"properties": {
+					"query": {"type": "string"},
+					"limit": {"type": "integer", "minimum": 1, "maximum": 25},
+				}
+			},
+		}},
+	)
+	tool_calls=[{"name": "retrieval_tool", "args": {"query": "find evidence"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(
+		context_strategy=ContextStrategyTrace(planned={"evidence_budget_pct": 0.95}),
+		request=SimpleNamespace(metadata={"effective_token_budget": 100000}),
+	)
+
+	client.preparation._apply_result_budget_hints(tool_calls, [tool], mcp_context)
+
+	assert tool_calls[0]["args"]["limit"] == 25
+
+
 def test_prepare_tool_calls_does_not_inject_request_filters_into_undeclared_schema():
 	client=_client_for_preparation_tests()
 	tool=SimpleNamespace(
@@ -391,7 +795,7 @@ def test_prepare_tool_calls_does_not_inject_passive_uploaded_document_inventory(
 	assert "document_ids" not in prepared[0]["args"]
 
 
-def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_document_overview():
+def test_prepare_tool_calls_preserves_metadata_artifact_consumer_for_multi_document_overview():
 	client=_client_for_preparation_tests()
 	client.retrieval_tool_categories={"search"}
 	tools=[
@@ -430,6 +834,59 @@ def test_prepare_tool_calls_prefers_metadata_scoped_evidence_provider_for_multi_
 		tool_calls=[
 			{"name": "document_analyzer", "args": {"query": "summarize General A.pdf"}, "id": "call-1"},
 			{"name": "document_analyzer", "args": {"query": "summarize General B.pdf"}, "id": "call-2"},
+		],
+		tools=tools,
+		tool_by_name={tool.name: tool for tool in tools},
+		active_tools=None,
+		request_filters={"document_ids": ["doc-a", "doc-b", "doc-c"]},
+		policy=None,
+		context_strategy=None,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert [call["name"] for call in prepared] == ["document_analyzer"]
+	assert prepared[0]["args"]["query"] == "summarize General A.pdf"
+
+
+def test_prepare_tool_calls_prefers_provider_only_for_uncontracted_multi_document_overview():
+	client=_client_for_preparation_tests()
+	client.retrieval_tool_categories={"search"}
+	tools=[
+		SimpleNamespace(
+			name="evidence_finder",
+			metadata={"mcp_tool": {
+				"category": "search",
+				"side_effect": "read",
+				"provides": ["evidence_chunks"],
+				"contract_role": "evidence_provider",
+				"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+			}},
+		),
+		SimpleNamespace(
+			name="general_summarizer",
+			metadata={"mcp_tool": {
+				"category": "analysis",
+				"side_effect": "read",
+				"input_schema": {"properties": {"query": {}}},
+			}},
+		),
+	]
+	mcp_context=SimpleNamespace(
+		context_strategy=None,
+		request=SimpleNamespace(
+			filters={"document_ids": ["doc-a", "doc-b", "doc-c"]},
+			document_filenames=["General A.pdf", "General B.pdf", "Project Scope.txt"],
+			metadata={"document_scope_origin": "explicit_user_selection"},
+		),
+		memory={},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="I also have other docs can you summarize them as well",
+		tool_calls=[
+			{"name": "general_summarizer", "args": {"query": "summarize all selected docs"}, "id": "call-1"},
 		],
 		tools=tools,
 		tool_by_name={tool.name: tool for tool in tools},
@@ -520,6 +977,39 @@ def test_prepare_tool_calls_injects_single_document_id_only_when_declared():
 
 	assert warnings == []
 	assert prepared[0]["args"]["document_id"] == "doc-only"
+
+
+def test_prepare_tool_calls_trusted_document_ids_remove_selector_document_id():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"input_schema": {"properties": {"query": {}, "document_id": {}, "document_ids": {}}},
+		}},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="Compare clauses across selected agreements",
+		tool_calls=[{
+			"name": "document_search",
+			"args": {"query": "Compare clauses", "document_id": "selector-guessed-doc"},
+			"id": "call-1",
+		}],
+		tools=[tool],
+		tool_by_name={tool.name: tool},
+		active_tools=None,
+		request_filters={"document_ids": ["doc-1", "doc-2"]},
+		policy=None,
+		context_strategy=None,
+		mcp_context=SimpleNamespace(context_strategy=None),
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert prepared[0]["args"]["document_ids"] == ["doc-1", "doc-2"]
+	assert "document_id" not in prepared[0]["args"]
 
 
 @pytest.mark.asyncio
@@ -1593,8 +2083,3 @@ def test_retrieval_fallback_does_not_treat_legal_procedure_words_as_document_sco
 	query="written statement not filed and ex parte evidence marked before judgment"
 
 	assert not ToolSelection._looks_document_grounded_query(query, "analytical")
-
-
-def test_draft_arg_inference_stays_domain_neutral():
-	assert ToolSelection._infer_draft_tool_args("draft a notice")["document_type"] == "notice"
-	assert ToolSelection._infer_draft_tool_args("prepare a reply")["document_type"] == "reply"

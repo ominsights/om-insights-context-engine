@@ -101,6 +101,9 @@ class ContextStrategyActual(BaseModel):
 	evidence_planning_mode: Optional[str]=None
 	evidence_plan_node_count: int=0
 	evidence_plan: Optional[Dict[str, Any]]=None
+	scope_validation_status: Optional[str]=None
+	scope_rejected_document_count: int=0
+	scope_project_owned: Optional[bool]=None
 	llm_tier: Optional[str]=None
 	llm_model_label: Optional[str]=None
 	llm_timeout_seconds: Optional[float]=None

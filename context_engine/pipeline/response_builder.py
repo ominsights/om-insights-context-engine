@@ -113,6 +113,11 @@ def build_public_response(
     pass2_usage = kb_stage_metadata.get("pass2_token_usage")
     trace_id = getattr(getattr(tracker, "context", None), "trace_id", None)
     tools_used = extract_tools_used(tool_results, preferred_tools=preferred_tools)
+    blocked_tools = set(
+        (context_strategy or {}).get("actual", {}).get("blocked_tools") or []
+    )
+    if blocked_tools:
+        tools_used = [tool for tool in tools_used if tool not in blocked_tools]
     sources = extract_source_refs(tool_results)
     filters = getattr(request, "filters", None) or {}
     document_scoped = has_trusted_document_scope(request) or bool(

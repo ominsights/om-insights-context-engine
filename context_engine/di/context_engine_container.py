@@ -8,6 +8,9 @@ own their profiles, executors, and processors in `context_engine.di.recipes.*`.
 
 from dependency_injector import containers, providers
 
+from context_engine.adapters.business_service.document_scope_client import (
+    BusinessServiceDocumentScopeClient,
+)
 from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.config.validator import ConfigValidator
 from context_engine.di.containers import (
@@ -89,6 +92,13 @@ class ContextEngineContainer(CoreInfraContainer):
     session_semantic_cache = caching.session_semantic_cache
     cache_stats = caching.cache_stats
     tiered_cache = caching.tiered_cache
+
+    document_scope_validator = providers.Singleton(
+        BusinessServiceDocumentScopeClient,
+        business_service_url=CoreInfraContainer.config.kb.business_service_url,
+        internal_service_api_key=CoreInfraContainer.config.kb.internal_service_api_key,
+        timeout=CoreInfraContainer.config.kb.scope_validation_timeout,
+    )
 
     # Step 1: Tool discovery, selection, preparation, execution, and recovery.
     mcp = providers.Container(
@@ -178,6 +188,7 @@ class ContextEngineContainer(CoreInfraContainer):
         mcp_context_assembler=mcp_context_assembler,
         tool_executor=mcp.tool_stage_adapter,
         prompt_builder=prompt_builder,
+        scope_validator=document_scope_validator,
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
         active_focus_resolver=active_focus_resolver,
@@ -214,6 +225,7 @@ class ContextEngineContainer(CoreInfraContainer):
         telemetry=CoreInfraContainer.telemetry_coordinator,
         mcp_context_assembler=mcp_context_assembler,
         tool_executor=mcp.tool_stage_adapter,
+        scope_validator=document_scope_validator,
         context_needs_detector=context_needs_detector,
     )
 

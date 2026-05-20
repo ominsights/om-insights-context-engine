@@ -38,6 +38,7 @@ DOMAIN_PROTOCOLS = {
         "GroundingModeDeriverProtocol",
     ],
     "context_engine.adapters.business_service.protocols": [
+        "DocumentScopeValidationClientProtocol",
         "KnowledgeBaseClientProtocol",
         "KnowledgeBaseContextClientProtocol",
         "KnowledgeBaseUsageTrackerProtocol",

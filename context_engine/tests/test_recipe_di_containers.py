@@ -21,6 +21,7 @@ def test_structured_extraction_container_declares_only_tool_path_dependencies():
         "telemetry",
         "mcp_context_assembler",
         "tool_executor",
+        "scope_validator",
         "context_needs_detector",
         "pre_llm_runner",
         "recipe",
@@ -42,6 +43,7 @@ def test_structured_extraction_container_resolves_without_full_query_stack():
         telemetry=_object_provider(),
         mcp_context_assembler=_object_provider(),
         tool_executor=_object_provider(),
+        scope_validator=providers.Object(None),
         context_needs_detector=providers.Object(None),
     )
 
@@ -65,6 +67,7 @@ def test_conversational_query_container_declares_full_query_dependencies():
         "mcp_context_assembler",
         "tool_executor",
         "prompt_builder",
+        "scope_validator",
         "context_plan_refiner",
         "context_needs_detector",
         "active_focus_resolver",
@@ -116,6 +119,7 @@ def test_conversational_query_container_resolves_with_mocked_shared_capabilities
         mcp_context_assembler=_object_provider(),
         tool_executor=_object_provider(),
         prompt_builder=_object_provider(),
+        scope_validator=providers.Object(None),
         context_plan_refiner=providers.Object(None),
         context_needs_detector=providers.Object(None),
         active_focus_resolver=providers.Object(None),

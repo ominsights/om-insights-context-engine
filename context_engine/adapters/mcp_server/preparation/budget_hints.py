@@ -24,18 +24,18 @@ def apply_result_budget_hints(client, tool_calls: list[dict], tools: list, mcp_c
 		input_properties = (metadata.get("input_schema") or {}).get("properties", {})
 		if "limit" in input_properties and args.get("limit"):
 			try:
-				args["limit"] = min(int(args["limit"]), estimated_items)
+				args["limit"] = _clamp_to_schema(int(args["limit"]), input_properties["limit"], estimated_items)
 			except (TypeError, ValueError):
 				pass
 		elif "max_results" in input_properties and args.get("max_results"):
 			try:
-				args["max_results"] = min(int(args["max_results"]), estimated_items)
+				args["max_results"] = _clamp_to_schema(int(args["max_results"]), input_properties["max_results"], estimated_items)
 			except (TypeError, ValueError):
 				pass
 		elif "limit" in input_properties:
-			args["limit"] = estimated_items
+			args["limit"] = _clamp_to_schema(estimated_items, input_properties["limit"], estimated_items)
 		elif "max_results" in input_properties:
-			args["max_results"] = estimated_items
+			args["max_results"] = _clamp_to_schema(estimated_items, input_properties["max_results"], estimated_items)
 
 
 def request_token_budget(mcp_context) -> int | None:
@@ -47,4 +47,22 @@ def request_token_budget(mcp_context) -> int | None:
 		return None
 	if parsed <= 0:
 		return None
+	return parsed
+
+
+def _clamp_to_schema(value: int, schema: object, estimated_items: int) -> int:
+	"""Clamp item-count hints to the tool's declared JSON Schema bounds."""
+	bounds=schema if isinstance(schema, dict) else {}
+	minimum=_integer_bound(bounds.get("minimum"), default=1)
+	maximum=_integer_bound(bounds.get("maximum"), default=estimated_items)
+	if maximum < minimum:
+		maximum=minimum
+	return max(minimum, min(int(value), maximum, estimated_items))
+
+
+def _integer_bound(value: object, *, default: int) -> int:
+	try:
+		parsed=int(value)
+	except (TypeError, ValueError):
+		return default
 	return parsed

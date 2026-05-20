@@ -1,6 +1,6 @@
 from langchain_core.messages import ToolMessage
 
-from context_engine.models.mcp_response import extract_source_refs
+from context_engine.models.mcp_response import extract_source_refs, extract_tools_used
 
 
 def test_extract_source_refs_from_document_search_results():
@@ -66,3 +66,37 @@ def test_extract_source_refs_does_not_treat_bare_tool_text_as_source():
 	sources=extract_source_refs([message])
 
 	assert sources == []
+
+
+def test_extract_tools_used_skips_precondition_blocked_tool_results():
+	blocked=ToolMessage(
+		name="document_search",
+		tool_call_id="call-4",
+		content='{"success": false, "error_code": "EVIDENCE_SCOPE_REQUIRED"}',
+	)
+	executed=ToolMessage(
+		name="precedent_research",
+		tool_call_id="call-5",
+		content='{"success": true, "data": {"response": "ok"}}',
+	)
+
+	tools=extract_tools_used([blocked, executed])
+
+	assert tools == ["precedent_research"]
+
+
+def test_extract_tools_used_skips_status_error_precondition_results():
+	blocked=ToolMessage(
+		name="document_search",
+		tool_call_id="call-6",
+		content='{"status": "error", "error_code": "EVIDENCE_SCOPE_REQUIRED"}',
+	)
+	executed=ToolMessage(
+		name="precedent_research",
+		tool_call_id="call-7",
+		content='{"status": "success", "data": {"response": "ok"}}',
+	)
+
+	tools=extract_tools_used([blocked, executed])
+
+	assert tools == ["precedent_research"]

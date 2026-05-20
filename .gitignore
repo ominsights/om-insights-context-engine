@@ -26,6 +26,8 @@ htmlcov/
 .ruff_cache/
 .hypothesis/
 .tox/
+tests/integration/generated/
+tests/integration/reports/
 
 # AWS CDK
 cdk.out/

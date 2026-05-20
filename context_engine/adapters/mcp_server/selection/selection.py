@@ -7,7 +7,12 @@ from typing import Optional
 
 from context_engine.observability.safe_payloads import query_log_meta
 from context_engine.adapters.mcp_server.delegates import ToolStageDelegate
-from context_engine.scope import has_explicit_document_intent, trusted_document_filenames
+from context_engine.scope import (
+	has_explicit_document_intent,
+	has_trusted_document_scope,
+	request_filters,
+	trusted_document_filenames,
+)
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-client")
@@ -132,7 +137,11 @@ class ToolSelection(ToolStageDelegate):
 					conversation_id=mcp_context.conversation_id,
 					domain=domain,
 					document_filenames=trusted_document_filenames(request),
-					tool_selection_hint=self._tool_selection_hint(context_strategy, preferred_categories),
+					tool_selection_hint=self._tool_selection_hint(
+						context_strategy,
+						preferred_categories,
+						evidence_scope_hint=self._evidence_scope_hint(request),
+					),
 				),
 				timeout=selection_timeout,
 			)
@@ -151,11 +160,11 @@ class ToolSelection(ToolStageDelegate):
 		if query_type == "conversational":
 			return []
 		if query_type in {"factual", "follow_up"}:
-			return ["search", "lookup"]
+			return ["retrieval", "search", "analysis", "extraction", "lookup"]
 		if query_type in {"analytical", "comparative"}:
-			return ["analysis", "search", "lookup"]
+			return ["analysis", "extraction", "retrieval", "search", "lookup"]
 		if query_type == "generative":
-			return ["generation", "search", "analysis"]
+			return ["generation", "retrieval", "search", "analysis", "extraction"]
 		return []
 
 	def _rank_tools_for_strategy(self, tools: list, preferred_categories: list[str]) -> list:
@@ -171,13 +180,44 @@ class ToolSelection(ToolStageDelegate):
 		return [tool for _, tool in sorted(enumerate(tools), key=_score)]
 
 	@staticmethod
-	def _tool_selection_hint(context_strategy, preferred_categories: list[str]) -> Optional[dict]:
-		if not context_strategy and not preferred_categories:
+	def _tool_selection_hint(
+		context_strategy,
+		preferred_categories: list[str],
+		*,
+		evidence_scope_hint: Optional[dict] = None,
+	) -> Optional[dict]:
+		if not context_strategy and not preferred_categories and not evidence_scope_hint:
 			return None
 		return {
 			"query_type": getattr(context_strategy, "query_type", None) if context_strategy else None,
 			"layout_hint": getattr(context_strategy, "layout_hint", None) if context_strategy else None,
+			"needs_cross_session": bool(getattr(context_strategy, "needs_cross_session", False))
+			if context_strategy
+			else False,
 			"preferred_categories": preferred_categories,
+			"evidence_scope": evidence_scope_hint or {},
+		}
+
+	@staticmethod
+	def _evidence_scope_hint(request) -> dict:
+		"""Build a non-sensitive trusted-scope hint for the LLM selector."""
+		filters = request_filters(request)
+		document_ids = filters.get("document_ids")
+		if isinstance(document_ids, (list, tuple, set)):
+			document_count = len([value for value in document_ids if str(value or "").strip()])
+		elif document_ids:
+			document_count = 1
+		else:
+			document_count = 1 if filters.get("document_id") else 0
+		scope_fields = [
+			field for field in ("document_id", "document_ids", "project_id")
+			if field in filters and filters.get(field) not in (None, "", [])
+		]
+		return {
+			"has_scope": bool(scope_fields),
+			"scope_fields": scope_fields,
+			"document_count": document_count,
+			"has_project_scope": bool(filters.get("project_id")),
 		}
 
 	def _resolve_retrieval_tool_name(self, tools: list) -> Optional[str]:
@@ -204,6 +244,7 @@ class ToolSelection(ToolStageDelegate):
 		tool_by_name: dict,
 		active_tools: list,
 		context_strategy,
+		mcp_context=None,
 	) -> tuple[list[dict], list[dict]]:
 		"""
 		Add conservative deterministic fallbacks when the LLM selector misses an
@@ -215,10 +256,10 @@ class ToolSelection(ToolStageDelegate):
 		warnings: list[dict] = []
 		query_type = getattr(context_strategy, "query_type", "unknown") if context_strategy else "unknown"
 		query_lower = (query or "").lower()
-		selected_names = {call.get("name") for call in tool_calls if call.get("name")}
 
 		retrieval_name = self._resolve_retrieval_tool_name(tools)
-		if not tool_calls and retrieval_name and self._looks_document_grounded_query(query_lower, query_type):
+		request = getattr(mcp_context, "request", None) if mcp_context is not None else None
+		if not tool_calls and retrieval_name and self._looks_document_grounded_query(query_lower, query_type, request):
 			tool_calls = [{
 				"id": f"fallback_{uuid.uuid4().hex[:10]}",
 				"name": retrieval_name,
@@ -226,32 +267,7 @@ class ToolSelection(ToolStageDelegate):
 			}]
 			warnings.append({
 				"code": "TOOL_SELECTION_FALLBACK",
-				"message": f"Inserted {retrieval_name} after empty tool selection for a document-grounded query",
-				"stage": "tool_selection",
-				"severity": "info",
-			})
-			selected_names = {retrieval_name}
-
-		draft_tool_name = "draft_generator" if "draft_generator" in tool_by_name else None
-		has_generation_tool = any(
-			self._tool_category(tool_by_name.get(name)) == "generation"
-			for name in selected_names
-			if name in tool_by_name
-		)
-		if (
-			draft_tool_name
-			and query_type == "generative"
-			and not has_generation_tool
-			and self._looks_draft_request(query_lower)
-		):
-			tool_calls.append({
-				"id": f"fallback_{uuid.uuid4().hex[:10]}",
-				"name": draft_tool_name,
-				"args": self._infer_draft_tool_args(query),
-			})
-			warnings.append({
-				"code": "TOOL_SELECTION_FALLBACK",
-				"message": f"Inserted {draft_tool_name} for a clear drafting request",
+				"message": f"Inserted {retrieval_name} after empty tool selection for a scoped document-grounded query",
 				"stage": "tool_selection",
 				"severity": "info",
 			})
@@ -272,32 +288,73 @@ class ToolSelection(ToolStageDelegate):
 				continue
 			tool = tool_by_name.get(name)
 			properties = self._tool_input_properties(tool)
+			schema_properties = self._tool_input_schema_properties(tool)
 			if not properties:
 				continue
 			args = dict(call.get("args") or {})
 			if "query" in properties and not args.get("query"):
 				args["query"] = query
-			if name == "draft_generator":
-				inferred = self._infer_draft_tool_args(query)
-				for key, value in inferred.items():
-					if key in properties and not args.get(key):
-						args[key] = value
-				if "context" in properties and not args.get("context"):
-					args["context"] = query
+			self._apply_schema_default_args(args, schema_properties)
+			self._coerce_enum_args(args=args, schema_properties=schema_properties)
 			call["args"] = args
 
+	def _tool_input_schema_properties(self, tool) -> dict:
+		metadata = self._tool_metadata(tool)
+		schema = metadata.get("input_schema") or {}
+		properties = schema.get("properties") or {}
+		return properties if isinstance(properties, dict) else {}
+
 	@staticmethod
-	def _looks_document_grounded_query(query_lower: str, query_type: str) -> bool:
+	def _apply_schema_default_args(args: dict, schema_properties: dict) -> None:
+		"""Apply declared JSON-schema defaults without inferring domain intent."""
+		for key, definition in (schema_properties or {}).items():
+			if key in args and args.get(key) is not None:
+				continue
+			if isinstance(definition, dict) and "default" in definition:
+				args[key] = definition["default"]
+
+	def _coerce_enum_args(self, *, args: dict, schema_properties: dict) -> None:
+		"""Normalize selector-proposed args to the tool's declared enum contract."""
+		for key, definition in (schema_properties or {}).items():
+			if key not in args or not isinstance(definition, dict):
+				continue
+			allowed = definition.get("enum")
+			if not allowed or args.get(key) in allowed:
+				continue
+			normalized = self._coerced_enum_value(
+				key=key,
+				value=str(args.get(key) or ""),
+				allowed=[str(item) for item in allowed],
+				default=str(definition.get("default") or ""),
+			)
+			if normalized in allowed:
+				args[key] = normalized
+
+	def _coerced_enum_value(
+		self,
+		*,
+		key: str,
+		value: str,
+		allowed: list[str],
+		default: str,
+	) -> str:
+		value_lower = value.lower()
+		allowed_set = set(allowed)
+		if key == "max_length":
+			if any(marker in value_lower for marker in ("detail", "extended", "comprehensive", "full", "long")):
+				return "detailed" if "detailed" in allowed_set else (default or allowed[0])
+			if any(marker in value_lower for marker in ("brief", "short", "quick")):
+				return "brief" if "brief" in allowed_set else (default or allowed[0])
+			return default if default in allowed_set else allowed[0]
+		return default if default in allowed_set else allowed[0]
+
+	@staticmethod
+	def _looks_document_grounded_query(query_lower: str, query_type: str, request=None) -> bool:
 		if ToolSelection._is_capability_help_query(query_lower):
 			return False
 		if query_type == "conversational":
 			return False
-		return has_explicit_document_intent(query_lower)
-
-	@staticmethod
-	def _looks_draft_request(query_lower: str) -> bool:
-		draft_markers = ("draft", "write", "generate", "prepare", "create", "notice", "letter", "reply", "memo")
-		return any(marker in query_lower for marker in draft_markers)
+		return has_explicit_document_intent(query_lower) or has_trusted_document_scope(request)
 
 	@staticmethod
 	def _is_capability_help_query(query_lower: str) -> bool:
@@ -317,26 +374,6 @@ class ToolSelection(ToolStageDelegate):
 			"show me what you can do",
 		}
 		return query_normalized in generic_queries
-
-	@staticmethod
-	def _infer_draft_tool_args(query: str) -> dict:
-		query_lower = (query or "").lower()
-		document_type = "draft"
-		if "notice" in query_lower:
-			document_type = "notice"
-		elif "letter" in query_lower:
-			document_type = "letter"
-		elif "reply" in query_lower:
-			document_type = "reply"
-		elif "memo" in query_lower:
-			document_type = "memo"
-		elif "agreement" in query_lower:
-			document_type = "agreement"
-		return {
-			"document_type": document_type,
-			"context": query,
-			"tone": "formal",
-		}
 
 	@staticmethod
 	def _ensure_tool_call_ids(tool_calls: list[dict]) -> None:

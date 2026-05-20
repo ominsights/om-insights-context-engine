@@ -80,13 +80,34 @@ async def test_llm_executor_routes_by_policy_and_records_selection():
 @pytest.mark.asyncio
 async def test_local_deterministic_model_selects_document_search_without_vendor_key():
     model = LocalDeterministicChatModel()
-    tool = SimpleNamespace(name="document_search")
+    tool = SimpleNamespace(
+        name="document_search",
+        metadata={"mcp_tool": {"category": "search", "provides": ["evidence_chunks"]}},
+    )
 
     result = await model.bind_tools([tool]).ainvoke(
-        [HumanMessage(content="Find the payment clause in my contract")]
+        [HumanMessage(content="Find the payment clause in my uploaded document")]
     )
 
     assert result.tool_calls[0]["name"] == "document_search"
+
+
+@pytest.mark.asyncio
+async def test_local_deterministic_model_uses_scope_hint_and_tool_metadata():
+    model = LocalDeterministicChatModel()
+    tool = SimpleNamespace(
+        name="workspace_retriever",
+        metadata={"mcp_tool": {"category": "retrieval", "provides": ["evidence_chunks"]}},
+    )
+
+    result = await model.bind_tools([tool]).ainvoke(
+        [
+            SystemMessage(content="Trusted evidence scope present: fields=document_ids; document_count=1"),
+            HumanMessage(content="What are the key dates?"),
+        ]
+    )
+
+    assert result.tool_calls[0]["name"] == "workspace_retriever"
 
 
 @pytest.mark.asyncio

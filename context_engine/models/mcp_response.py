@@ -129,6 +129,9 @@ def extract_tools_used(tool_results: Sequence[Any], preferred_tools: Optional[It
 	if preferred_tools:
 		names.extend(_normalized_names(preferred_tools))
 	for item in tool_results or []:
+		payload=_extract_payload(item)
+		if _is_precondition_blocked_tool_result(payload):
+			continue
 		tool_name=_extract_tool_name(item)
 		if tool_name:
 			names.append(tool_name)
@@ -199,6 +202,35 @@ def _parse_json_or_keep(value: Any) -> Any:
 		except (TypeError, json.JSONDecodeError):
 			return value
 	return value
+
+
+_PRECONDITION_BLOCKED_ERROR_CODES={
+	"EVIDENCE_SCOPE_REQUIRED",
+	"TOOL_REQUIRED_ARTIFACT_MISSING",
+	"SCOPE_REQUIRED",
+	"CLARIFICATION_REQUIRED",
+	"EVIDENCE_UNAVAILABLE",
+	"PROVIDER_UNAVAILABLE",
+	"PLANNER_INVALID",
+	"POLICY_BLOCKED",
+	"BUDGET_EXCEEDED",
+}
+
+
+def _is_precondition_blocked_tool_result(payload: Any) -> bool:
+	"""Return true for tool-result envelopes that were blocked before execution."""
+	if not isinstance(payload, dict):
+		return False
+	error_code=_first_str(payload, "error_code", "code")
+	error_payload=payload.get("error")
+	if not error_code and isinstance(error_payload, dict):
+		error_code=_first_str(error_payload, "error_code", "code")
+	status=str(payload.get("status") or "").strip().upper()
+	if payload.get("success") is not False and status not in {"ERROR", "BLOCKED"}:
+		return False
+	if error_code and error_code.upper() in _PRECONDITION_BLOCKED_ERROR_CODES:
+		return True
+	return status in _PRECONDITION_BLOCKED_ERROR_CODES
 
 
 def _extract_source_refs_from_payload(payload: Any, tool_name: str) -> List[SourceRef]:
