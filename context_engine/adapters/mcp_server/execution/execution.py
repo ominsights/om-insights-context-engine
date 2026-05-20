@@ -16,6 +16,19 @@ from ..materialization.artifact_contracts import (
     required_artifacts,
 )
 
+_PRECONDITION_BLOCKED_ERROR_CODES = {
+    "BUDGET_EXCEEDED",
+    "CLARIFICATION_REQUIRED",
+    "EVIDENCE_INSUFFICIENT",
+    "EVIDENCE_SCOPE_REQUIRED",
+    "EVIDENCE_UNAVAILABLE",
+    "PLANNER_INVALID",
+    "POLICY_BLOCKED",
+    "PROVIDER_UNAVAILABLE",
+    "SCOPE_REQUIRED",
+    "TOOL_REQUIRED_ARTIFACT_MISSING",
+}
+
 
 class ToolExecution(ToolStageDelegate):
     async def execute_selected_tools(self, **kwargs) -> tuple[list, list[dict], list[dict]]:
@@ -46,6 +59,46 @@ class ToolExecution(ToolStageDelegate):
         return warnings
 
     @staticmethod
+    def _tool_status_warnings(tool_result_messages: list) -> list[dict]:
+        warnings = []
+        for message in tool_result_messages or []:
+            payload = ToolExecution._parse_tool_result_payload(getattr(message, "content", None))
+            if not isinstance(payload, dict):
+                continue
+            error_code = str(payload.get("error_code") or "").upper()
+            if error_code in _PRECONDITION_BLOCKED_ERROR_CODES:
+                continue
+            status = str(payload.get("status") or "").lower()
+            success = payload.get("success")
+            if error_code == "TOOL_EXECUTION_TIMEOUT" or status == "timeout":
+                tool_name = ToolExecution._tool_name_for_warning(message, payload)
+                timeout_seconds = payload.get("timeout_seconds")
+                message_text = payload.get("message") or f"{tool_name} timed out during execution"
+                warnings.append({
+                    "code": "TOOL_EXECUTION_TIMEOUT",
+                    "message": str(message_text),
+                    "stage": "tool_execution",
+                    "severity": "degraded",
+                    "tool_name": tool_name,
+                    "timeout_seconds": timeout_seconds,
+                })
+                continue
+            if success is False or status in {"error", "failed"}:
+                tool_name = ToolExecution._tool_name_for_warning(message, payload)
+                warnings.append({
+                    "code": error_code or "TOOL_EXECUTION_FAILED",
+                    "message": str(payload.get("message") or f"{tool_name} failed during execution"),
+                    "stage": "tool_execution",
+                    "severity": "degraded",
+                    "tool_name": tool_name,
+                })
+        return warnings
+
+    @staticmethod
+    def _tool_name_for_warning(message, payload: dict) -> str:
+        return str(getattr(message, "name", None) or payload.get("tool_name") or payload.get("tool") or "tool")
+
+    @staticmethod
     def _parse_tool_result_payload(content) -> Optional[dict]:
         if isinstance(content, dict):
             return content
@@ -67,8 +120,9 @@ class ToolExecution(ToolStageDelegate):
         tool_result_messages, artifact_warnings, executed_tool_calls = await self._execute_with_artifact_board(
             tool_calls=tool_calls, tools=tools, mcp_context=mcp_context,
             business_id=business_id, deadline=deadline, timeout_override=execution_timeout)
+        status_warnings = self._tool_status_warnings(tool_result_messages)
         latency_warnings = self._tool_latency_warnings(tool_result_messages)
-        return tool_result_messages, executed_tool_calls, [*artifact_warnings, *latency_warnings]
+        return tool_result_messages, executed_tool_calls, [*artifact_warnings, *status_warnings, *latency_warnings]
 
     async def _execute_with_artifact_board(self, *, tool_calls: list[dict], tools: list, mcp_context,
                                            business_id: str, deadline: float,

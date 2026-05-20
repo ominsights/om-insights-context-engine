@@ -8,6 +8,7 @@ from langchain_core.messages import ToolMessage
 
 from context_engine.adapters.mcp_server.adapter import MCPServerToolStageAdapter
 from context_engine.adapters.mcp_server.execution.execution import ToolExecution
+from context_engine.adapters.mcp_server.execution.invoker import ToolInvoker
 from context_engine.adapters.mcp_server.selection.selection import ToolSelection
 from context_engine.evidence.models import EvidenceBudget, EvidencePlan, EvidencePlanNode, EvidenceScope
 from context_engine.models.context_strategy import ContextStrategyTrace
@@ -486,6 +487,59 @@ def test_tool_latency_warnings_align_with_gateway_budget():
 		ToolMessage(content=json.dumps({"latency_ms": 30000}), tool_call_id="call-1", name="document_search")
 	])
 	assert degraded[0]["severity"] == "degraded"
+
+
+def test_tool_status_warnings_surface_timeout_and_skip_precondition_blocks():
+	warnings = ToolExecution._tool_status_warnings([
+		ToolMessage(
+			content=json.dumps({
+				"success": False,
+				"status": "timeout",
+				"error_code": "TOOL_EXECUTION_TIMEOUT",
+				"message": "Tool 'precedent_research' timed out after 18s",
+				"timeout_seconds": 18,
+			}),
+			tool_call_id="call-1",
+			name="precedent_research",
+		),
+		ToolMessage(
+			content=json.dumps({
+				"success": False,
+				"status": "failed",
+				"error_code": "EVIDENCE_SCOPE_REQUIRED",
+			}),
+			tool_call_id="call-2",
+			name="document_search",
+		),
+	])
+
+	assert warnings == [{
+		"code": "TOOL_EXECUTION_TIMEOUT",
+		"message": "Tool 'precedent_research' timed out after 18s",
+		"stage": "tool_execution",
+		"severity": "degraded",
+		"tool_name": "precedent_research",
+		"timeout_seconds": 18,
+	}]
+
+
+def test_tool_invoker_failure_content_is_structured():
+	payload = json.loads(ToolInvoker._tool_failure_content(
+		tool_name="precedent_research",
+		status="timeout",
+		error_code="TOOL_EXECUTION_TIMEOUT",
+		message="timed out",
+		timeout_seconds=18.0,
+	))
+
+	assert payload == {
+		"success": False,
+		"status": "timeout",
+		"error_code": "TOOL_EXECUTION_TIMEOUT",
+		"message": "timed out",
+		"tool_name": "precedent_research",
+		"timeout_seconds": 18.0,
+	}
 
 
 @pytest.mark.asyncio
