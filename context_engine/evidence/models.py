@@ -64,10 +64,10 @@ class EvidenceScope(BaseModel):
 	def to_trace(self) -> dict[str, Any]:
 		"""Return bounded audit metadata for response and QA traces."""
 		document_ids: list[str] = []
+		if self.document_id:
+			document_ids.append(str(self.document_id))
 		if self.document_ids:
 			document_ids.extend(str(doc_id) for doc_id in self.document_ids if str(doc_id).strip())
-		elif self.document_id:
-			document_ids.append(str(self.document_id))
 		document_ids = list(dict.fromkeys(document_ids))
 		return {
 			"has_scope": self.has_scope(),

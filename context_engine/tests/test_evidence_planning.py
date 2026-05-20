@@ -639,7 +639,7 @@ def test_evidence_plan_trace_is_response_safe():
 			artifact_type="evidence_chunks",
 			provider_tool="document_search",
 			query="risk",
-			scope=EvidenceScope(document_ids=document_ids, scope_source="test"),
+			scope=EvidenceScope(document_id="doc-scalar", document_ids=document_ids, scope_source="test"),
 			budget=EvidenceBudget(max_items=5, max_tokens=1000),
 		)],
 	)
@@ -649,8 +649,8 @@ def test_evidence_plan_trace_is_response_safe():
 	assert trace["nodes"][0]["scope"] == {
 		"has_scope": True,
 		"scope_source": "test",
-		"document_count": 27,
-		"document_ids": document_ids[:25],
+		"document_count": 28,
+		"document_ids": ["doc-scalar", *document_ids[:24]],
 		"document_ids_truncated": True,
 		"project_id": None,
 		"has_project": False,
@@ -661,4 +661,4 @@ def test_evidence_plan_trace_is_response_safe():
 		"requires_citations": False,
 		"on_insufficient": "degrade",
 	}
-	assert "doc-26" not in json.dumps(trace)
+	assert "doc-25" not in json.dumps(trace)
