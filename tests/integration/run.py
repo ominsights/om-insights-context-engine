@@ -12,6 +12,7 @@ from tests.integration.config import IntegrationConfig, validate_run_id
 from tests.integration.cp5_live_gate import run_cp5_live_gate
 from tests.integration.cp6_query_execution import run_cp6_live_execution
 from tests.integration.cp7_runtime_analysis import run_cp7_runtime_analysis
+from tests.integration.cp8_final_report import run_cp8_final_report
 from tests.integration.fixture_generation import generate_fixture_documents
 from tests.integration.manifest_io import load_json_file
 from tests.integration.state import build_scoped_cleanup_plan
@@ -96,6 +97,18 @@ def main(argv: list[str] | None = None) -> int:
         _emit(cp7_payload, as_json=args.print_json)
         return 0 if str(cp7_payload.get("verdict") or "").startswith("ready_for_cp8") else 1
 
+    if phase == "cp8":
+        try:
+            cp8_payload = run_cp8_final_report(
+                config=config,
+                source_run_id=args.source_run_id or config.run_id,
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        _emit(cp8_payload, as_json=args.print_json)
+        return 0 if cp8_payload.get("verdict") != "blocked" else 1
+
     if phase == "all" and not args.dry_run:
         if not args.execute_live:
             print("Phase all requires --execute-live because it cleans, seeds, uploads, probes, and runs live queries.", file=sys.stderr)
@@ -146,7 +159,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the CE/MCP integration harness.")
-    parser.add_argument("--phase", choices=["all", "validate", "cleanup-plan", "fixtures", "cp5", "cp6", "cp7"], default="all")
+    parser.add_argument(
+        "--phase",
+        choices=["all", "validate", "cleanup-plan", "fixtures", "cp5", "cp6", "cp7", "cp8"],
+        default="all",
+    )
     parser.add_argument("--validate-only", action="store_true", help="Validate manifests and exit without mutation.")
     parser.add_argument("--dry-run", action="store_true", help="Print planned actions without writing generated fixtures.")
     parser.add_argument(
@@ -158,7 +175,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--corpus-manifest", help="Override corpus manifest path.")
     parser.add_argument("--query-matrix", help="Override query matrix path.")
     parser.add_argument("--generated-root", help="Override generated fixture root.")
-    parser.add_argument("--source-run-id", type=_run_id_arg, help="For CP7, analyze artifacts from this CP6 run id.")
+    parser.add_argument("--source-run-id", type=_run_id_arg, help="For CP7/CP8, analyze artifacts from this source run id.")
     parser.add_argument("--print-json", action="store_true", help="Emit machine-readable JSON summaries.")
     return parser
 
@@ -209,6 +226,13 @@ def _emit(payload: dict[str, Any], *, as_json: bool) -> None:
         if reports:
             print(f"CP7 report: {reports.get('markdown')}")
             print(f"CP7 findings: {reports.get('json')}")
+    if payload.get("phase") == "cp8":
+        print(f"CP8 verdict: {payload.get('verdict')}")
+        print(f"CP8 source run: {payload.get('source_run_id')}")
+        reports = payload.get("reports") or {}
+        if reports:
+            print(f"CP8 report: {reports.get('final_report')}")
+            print(f"Yash review: {reports.get('human_review')}")
 
 
 def _emit_json_if_requested(payload: dict[str, Any], *, as_json: bool) -> None:
