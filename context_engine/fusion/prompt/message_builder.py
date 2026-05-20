@@ -85,6 +85,13 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 							"provide. For broad questions like 'help me with this' or 'tell me about "
 							"this', give an overview of the key topics, parties, dates, and "
 							"important details found in the retrieved content.")
+
+		if (getattr(mcp_context, "memory", None) or {}).get("previous_session_context"):
+			system_prompt+=("\n\nPREVIOUS-SESSION CONTEXT:\n"
+							"When the user asks what was discussed, flagged, reviewed, or decided in an "
+							"earlier session, treat the previous-session context as the relevant evidence. "
+							"Do not let missing current document evidence override a clear prior-session "
+							"memory fact; cite that it comes from prior session context when appropriate.")
 		
 		return [SystemMessage(content=system_prompt)]
 	
@@ -167,7 +174,11 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 		if tool_selection_message:
 			existing_tool_calls=getattr(tool_selection_message, "tool_calls", None) or []
 			result_ids={getattr(msg, "tool_call_id", None) for msg in tool_result_messages}
-			matched_tool_calls=[tc for tc in existing_tool_calls if tc.get("id") in result_ids]
+			matched_tool_calls=[
+				self._public_tool_call(tc)
+				for tc in existing_tool_calls
+				if tc.get("id") in result_ids
+			]
 		
 		# OpenAI requires every ToolMessage to directly follow an assistant message
 		# that declares the exact tool_call ids. Rebuild that frame from the actual
@@ -187,3 +198,13 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 			content=str(tool_selection_message.content or "")
 		
 		return AIMessage(content=content, tool_calls=matched_tool_calls)
+
+	@staticmethod
+	def _public_tool_call(tool_call: dict) -> dict:
+		"""Strip CE-internal orchestration keys before constructing LangChain tool calls."""
+		args = tool_call.get("args") or {}
+		return {
+			"name": str(tool_call.get("name") or ""),
+			"args": args if isinstance(args, dict) else {},
+			"id": str(tool_call.get("id") or ""),
+		}

@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from typing import Any, Iterable, Sequence
 
+from context_engine.scope import has_explicit_document_intent
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -78,16 +78,10 @@ class LocalDeterministicChatModel(BaseChatModel):
 				"Based on the retrieved uploaded evidence, I found relevant source material for this request. "
 				"Please review the cited sources for the exact details."
 			)
-		if _looks_document_grounded(query_lower):
+		if has_explicit_document_intent(query_lower):
 			return (
 				"I could not find usable uploaded-document evidence in this turn. "
 				"Please attach or select the relevant document, then ask again."
-			)
-		if _looks_draft_request(query_lower):
-			return (
-				"Draft:\n\n"
-				f"This is a local deterministic draft for: {query}\n\n"
-				"Please review the final wording against the applicable record before use."
 			)
 		return (
 			"I can help analyze uploaded documents, answer workspace questions, draft professional text, "
@@ -108,26 +102,22 @@ class _LocalToolBoundChatModel:
 	async def ainvoke(self, messages: Sequence[BaseMessage], config: Any = None, **_: Any) -> AIMessage:
 		query=_latest_human_text(messages)
 		query_lower=query.lower()
-		selected=self._select_tool(query_lower)
+		selected=self._select_tool(query_lower, messages)
 		if not selected:
 			return AIMessage(content="No tool selected.", tool_calls=[], usage_metadata=self.model._usage(messages, ""))
 		args={"query": query}
-		if selected == "draft_generator":
-			args={"document_type": "draft", "context": query, "tone": "formal"}
 		return AIMessage(
 			content="",
 			tool_calls=[{"name": selected, "args": args, "id": f"local_call_{selected}", "type": "tool_call"}],
 			usage_metadata=self.model._usage(messages, ""),
 		)
 
-	def _select_tool(self, query_lower: str) -> str | None:
-		tool_names={getattr(tool, "name", "") for tool in self.tools}
+	def _select_tool(self, query_lower: str, messages: Sequence[BaseMessage]) -> str | None:
 		if _is_generic_help_query(query_lower):
 			return None
-		if _looks_draft_request(query_lower) and "draft_generator" in tool_names:
-			return "draft_generator"
-		if _looks_document_grounded(query_lower) and "document_search" in tool_names:
-			return "document_search"
+		if has_explicit_document_intent(query_lower) or _has_trusted_evidence_scope_hint(messages):
+			tool = _first_evidence_provider_tool(self.tools)
+			return getattr(tool, "name", None) if tool else None
 		return None
 
 
@@ -186,12 +176,42 @@ def _is_generic_help_query(query_lower: str) -> bool:
 	}
 
 
-def _looks_draft_request(query_lower: str) -> bool:
-	return any(marker in query_lower for marker in ("draft", "write", "generate", "prepare", "notice", "letter", "reply", "memo"))
+def _has_trusted_evidence_scope_hint(messages: Sequence[BaseMessage]) -> bool:
+	text="\n".join(_string_content(getattr(message, "content", "")) for message in messages or [])
+	return "Trusted evidence scope present:" in text
 
 
-def _looks_document_grounded(query_lower: str) -> bool:
-	return bool(re.search(
-		r"\b(contract|document|agreement|clause|section|payment|termination|liability|uploaded|source|evidence|compare|key dates|project)\b",
-		query_lower or "",
-	))
+def _first_evidence_provider_tool(tools: Sequence[Any]) -> Any | None:
+	for tool in tools or []:
+		metadata = _tool_metadata(tool)
+		if _tool_category(metadata) in {"retrieval", "search", "lookup"}:
+			return tool
+		if "evidence_chunks" in _metadata_list(metadata.get("provides")):
+			return tool
+		if str(metadata.get("contract_role") or "").lower() in {"evidence_provider", "evidence-producer", "producer"}:
+			return tool
+	return None
+
+
+def _tool_metadata(tool: Any) -> dict[str, Any]:
+	metadata=getattr(tool, "metadata", None) or {}
+	if not isinstance(metadata, dict):
+		return {}
+	return metadata.get("mcp_tool", metadata) if isinstance(metadata.get("mcp_tool", metadata), dict) else {}
+
+
+def _tool_category(metadata: dict[str, Any]) -> str:
+	return str(metadata.get("category") or "").lower()
+
+
+def _metadata_list(value: Any) -> list[str]:
+	if value is None:
+		return []
+	if isinstance(value, str):
+		return [value]
+	if isinstance(value, Iterable):
+		try:
+			return [str(item) for item in value if item]
+		except TypeError:
+			return []
+	return []

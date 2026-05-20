@@ -17,12 +17,14 @@ class StructuredExtractionContainer(containers.DeclarativeContainer):
     telemetry = providers.Dependency()
     mcp_context_assembler = providers.Dependency()
     tool_executor = providers.Dependency()
+    scope_validator = providers.Dependency()
     context_needs_detector = providers.Dependency()
 
     pre_llm_runner = providers.Singleton(
         build_structured_extraction_pre_llm_runner,
         mcp_assembler=mcp_context_assembler,
         tool_executor=tool_executor,
+        scope_validator=scope_validator,
         context_needs_detector=context_needs_detector,
     )
 

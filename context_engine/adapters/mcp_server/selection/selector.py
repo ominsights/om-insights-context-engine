@@ -40,6 +40,14 @@ _SYSTEM_PROMPT=("You are a tool selection assistant for a professional intellige
 					"- NEVER call the same tool twice with the same arguments.\n"
 					"- If a tool requires scoped evidence and no scope is present, do not invent scope.\n"
 					"- Context hints and preferred categories are advisory; tool metadata is the source of truth.\n"
+					"- When explicit document/project scope is present and the query asks about the selected professional records, "
+					"prefer the most specific scoped-document tool whose metadata matches the request.\n"
+					"- For questions about an earlier session or prior discussion, call no document-evidence tool "
+					"unless the current request also includes explicit document/project scope.\n"
+					"- When a selected tool says it requires evidence, select that tool for the user's intent; "
+					"the evidence planner may materialize its required evidence before execution.\n"
+					"- Fill arguments only from the query, conversation context, or schema defaults. "
+					"Omit optional arguments when you are unsure.\n"
 					"- For follow-up questions ('tell me more', 'explain that'), use conversation "
 					"history only when the current query clearly refers to the prior answer.\n")
 
@@ -80,12 +88,23 @@ class LLMToolSelector(ToolSelector):
 			query_type=tool_selection_hint.get("query_type")
 			layout_hint=tool_selection_hint.get("layout_hint")
 			preferred_categories=tool_selection_hint.get("preferred_categories") or []
+			evidence_scope=tool_selection_hint.get("evidence_scope") or {}
 			if query_type:
 				context_parts.append(f"Detected query type: {query_type}")
 			if layout_hint:
 				context_parts.append(f"Context layout hint: {layout_hint}")
+			if tool_selection_hint.get("needs_cross_session"):
+				context_parts.append("Previous-session context is needed for this query")
 			if preferred_categories:
 				context_parts.append("Preferred generic tool categories: " + ", ".join(preferred_categories))
+			if evidence_scope.get("has_scope"):
+				scope_fields=", ".join(evidence_scope.get("scope_fields") or [])
+				document_count=evidence_scope.get("document_count", 0)
+				project_scope=bool(evidence_scope.get("has_project_scope"))
+				context_parts.append(
+					f"Trusted evidence scope present: fields={scope_fields}; "
+					f"document_count={document_count}; project_scope={project_scope}"
+				)
 		if context_parts:
 			system_content+="\nCONTEXT:\n" + "\n".join(f"- {p}" for p in context_parts)
 		messages.append(SystemMessage(content=system_content))

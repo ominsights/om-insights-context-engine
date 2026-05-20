@@ -35,6 +35,7 @@ def prepare_tool_calls(
 		tool_by_name=tool_by_name,
 		active_tools=active_tools,
 		context_strategy=context_strategy,
+		mcp_context=mcp_context,
 	)
 	client._ensure_tool_call_ids(tool_calls)
 	client._hydrate_tool_call_args(query, tool_calls, tool_by_name)

@@ -1,0 +1,482 @@
+{
+  "schema_version": "checkpoint2.corpus.v1",
+  "suite_id": "indian_small_law_firm_ce_mcp",
+  "purpose": "Fixture corpus for CE/MCP integration QA simulating a 3-lawyer Indian small law firm with tenant-isolation traps.",
+  "businesses": [
+    {
+      "business_id": "qa-lawfirm-a",
+      "display_name": "Rao Mehta & Iyer Advocates",
+      "persona": "3-lawyer Bengaluru small law firm",
+      "primary": true
+    },
+    {
+      "business_id": "qa-lawfirm-b",
+      "display_name": "Sen & Basu Legal",
+      "persona": "separate Kolkata small law firm used for contamination checks",
+      "primary": false
+    }
+  ],
+  "projects": [
+    {
+      "project_id": "qa-a-commercial-disputes",
+      "business_id": "qa-lawfirm-a",
+      "name": "Commercial disputes and hearings"
+    },
+    {
+      "project_id": "qa-a-contracts",
+      "business_id": "qa-lawfirm-a",
+      "name": "SME contracts and notices"
+    },
+    {
+      "project_id": "qa-b-contracts",
+      "business_id": "qa-lawfirm-b",
+      "name": "Separate tenant contracts"
+    }
+  ],
+  "documents": [
+    {
+      "document_id": "A-DOC-001",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-commercial-disputes",
+      "filename": "cpc-interim-injunction-order-brightmart-v-rkv-traders.pdf",
+      "document_type": "court_order_cpc",
+      "jurisdiction": "City Civil Court, Bengaluru",
+      "matter": "BrightMart Retail LLP v. RKV Traders",
+      "pages": 6,
+      "known_phrases": [
+        "The defendant shall maintain status quo in respect of the disputed warehouse premises until the next date.",
+        "Affidavit in reply to I.A. No. 2 under Order XXXIX Rules 1 and 2 CPC shall be filed within ten days.",
+        "List the matter on 18 June 2026 for objections and hearing on interim relief."
+      ],
+      "ground_truth": {
+        "next_hearing_date": "2026-06-18",
+        "reply_due": "within ten days from order date",
+        "order_type": "interim injunction/status quo order",
+        "primary_obligation": "file affidavit in reply to I.A. No. 2"
+      }
+    },
+    {
+      "document_id": "A-DOC-002",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-commercial-disputes",
+      "filename": "crpc-bail-order-state-v-arjun-menon.pdf",
+      "document_type": "court_order_crpc",
+      "jurisdiction": "Metropolitan Magistrate, Bengaluru",
+      "matter": "State of Karnataka v. Arjun Menon",
+      "pages": 5,
+      "known_phrases": [
+        "The accused shall execute a personal bond for INR 50,000 with one solvent surety for the like sum.",
+        "The accused shall appear before the Investigating Officer every Monday between 10:00 AM and 12:00 noon for four weeks.",
+        "The accused shall not leave Bengaluru without prior permission of this Court."
+      ],
+      "ground_truth": {
+        "bond_amount": "INR 50,000",
+        "attendance_condition": "appear before Investigating Officer every Monday between 10:00 AM and 12:00 noon for four weeks",
+        "travel_restriction": "shall not leave Bengaluru without prior court permission"
+      }
+    },
+    {
+      "document_id": "A-DOC-003",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "koramangala-commercial-rental-agreement.pdf",
+      "document_type": "rental_agreement",
+      "jurisdiction": "Bengaluru",
+      "matter": "Koramangala office lease for client BrightMart Retail LLP",
+      "pages": 9,
+      "known_phrases": [
+        "Either party may terminate this Agreement after the lock-in period by giving 90 days written notice.",
+        "The Lessee has paid an interest-free refundable security deposit of INR 9,00,000.",
+        "Disputes shall be referred to arbitration seated at Bengaluru under the Arbitration and Conciliation Act, 1996."
+      ],
+      "ground_truth": {
+        "termination_notice": "90 days written notice after lock-in period",
+        "lock_in_period": "12 months",
+        "security_deposit": "INR 9,00,000",
+        "arbitration_seat": "Bengaluru"
+      }
+    },
+    {
+      "document_id": "A-DOC-004",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "employment-contract-senior-developer-neha-rao.pdf",
+      "document_type": "employment_contract",
+      "jurisdiction": "Bengaluru",
+      "matter": "Employment contract review for Neha Rao",
+      "pages": 8,
+      "known_phrases": [
+        "Either party may terminate employment by giving 30 days prior written notice or salary in lieu thereof.",
+        "The Employee shall not join or advise a competing software business in India for twelve months after termination.",
+        "All intellectual property created during employment shall be assigned to the Company without further consideration."
+      ],
+      "ground_truth": {
+        "termination_notice": "30 days prior written notice or salary in lieu",
+        "non_compete_period": "twelve months after termination",
+        "ip_assignment": "all IP created during employment assigned to the Company"
+      }
+    },
+    {
+      "document_id": "A-DOC-005",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "vendor-agreement-cloud-ops-zenith-infosystems.pdf",
+      "document_type": "vendor_agreement",
+      "jurisdiction": "Bengaluru",
+      "matter": "Zenith Infosystems cloud operations vendor agreement",
+      "pages": 11,
+      "known_phrases": [
+        "Invoices shall be payable within 45 days from receipt of a valid GST invoice.",
+        "The Vendor shall maintain monthly uptime of 99.5% excluding scheduled maintenance.",
+        "Either party may terminate for material breach if the breach remains uncured for 30 days after written notice."
+      ],
+      "ground_truth": {
+        "payment_terms": "45 days from receipt of a valid GST invoice",
+        "service_level": "99.5% monthly uptime excluding scheduled maintenance",
+        "termination_for_breach": "30 days cure period after written notice"
+      }
+    },
+    {
+      "document_id": "A-DOC-006",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-commercial-disputes",
+      "filename": "section-138-legal-notice-krishna-steel.pdf",
+      "document_type": "legal_notice_section_138",
+      "jurisdiction": "Karnataka",
+      "matter": "Krishna Steel dishonoured cheque notice",
+      "pages": 4,
+      "known_phrases": [
+        "Cheque No. 458921 dated 30 March 2026 for INR 7,25,000 was returned unpaid with the remark funds insufficient.",
+        "You are called upon to make payment of INR 7,25,000 within 15 days from receipt of this notice.",
+        "Failing payment, our client shall initiate proceedings under Section 138 of the Negotiable Instruments Act, 1881."
+      ],
+      "ground_truth": {
+        "cheque_number": "458921",
+        "cheque_date": "2026-03-30",
+        "amount": "INR 7,25,000",
+        "bank_return_reason": "funds insufficient",
+        "demand_period": "15 days from receipt of notice"
+      }
+    },
+    {
+      "document_id": "A-DOC-007",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "partnership-deed-urban-spice-llp.pdf",
+      "document_type": "partnership_deed",
+      "jurisdiction": "Chennai",
+      "matter": "Urban Spice LLP partnership deed",
+      "pages": 12,
+      "known_phrases": [
+        "The profit-sharing ratio shall be 40% to Ananya Rao, 35% to Vivek Iyer, and 25% to Farah Khan.",
+        "A partner may retire by giving 60 days prior written notice to the other partners.",
+        "All disputes shall be resolved by arbitration seated at Chennai."
+      ],
+      "ground_truth": {
+        "profit_share": "Ananya Rao 40%, Vivek Iyer 35%, Farah Khan 25%",
+        "retirement_notice": "60 days prior written notice",
+        "arbitration_seat": "Chennai"
+      }
+    },
+    {
+      "document_id": "A-DOC-008",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "board-resolution-suryanet-private-limited.pdf",
+      "document_type": "board_resolution",
+      "jurisdiction": "Bengaluru",
+      "matter": "Suryanet Private Limited authorization",
+      "pages": 3,
+      "known_phrases": [
+        "Ms. Asha Mehta, Director, DIN 07123456, is authorized to execute the vendor agreement with Zenith Infosystems.",
+        "Ms. Asha Mehta is also authorized to open and operate the current account with HDFC Bank, Indiranagar Branch.",
+        "The certified true copy may be furnished to banks, vendors, and statutory authorities."
+      ],
+      "ground_truth": {
+        "authorized_signatory": "Ms. Asha Mehta",
+        "din": "07123456",
+        "authorized_actions": "execute Zenith vendor agreement and open/operate HDFC current account"
+      }
+    },
+    {
+      "document_id": "A-DOC-009",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "roc-gst-compliance-calendar-fy2026.pdf",
+      "document_type": "compliance_calendar",
+      "jurisdiction": "India",
+      "matter": "FY2026 corporate compliance calendar",
+      "pages": 5,
+      "known_phrases": [
+        "Form AOC-4 for FY 2025-26 is due by 29 October 2026.",
+        "Form MGT-7 for FY 2025-26 is due by 29 November 2026.",
+        "GSTR-3B must be filed by the 20th day of the following month and PF ECR by the 15th day of the following month."
+      ],
+      "ground_truth": {
+        "aoc_4_due": "2026-10-29",
+        "mgt_7_due": "2026-11-29",
+        "gstr_3b_due_rule": "20th day of the following month",
+        "pf_ecr_due_rule": "15th day of the following month"
+      }
+    },
+    {
+      "document_id": "A-DOC-010",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-commercial-disputes",
+      "filename": "commercial-suit-evidence-readiness-order.pdf",
+      "document_type": "court_order_cpc",
+      "jurisdiction": "Commercial Court, Bengaluru",
+      "matter": "Suryanet Private Limited v. Zenith Infosystems",
+      "pages": 7,
+      "known_phrases": [
+        "Plaintiff shall file affidavit in lieu of examination-in-chief on or before 21 June 2026.",
+        "Original invoices, purchase orders, ledger extract, and board authorization shall be produced on the next date.",
+        "List the suit on 05 July 2026 for plaintiff evidence."
+      ],
+      "ground_truth": {
+        "evidence_affidavit_due": "2026-06-21",
+        "next_hearing_date": "2026-07-05",
+        "required_originals": "invoices, purchase orders, ledger extract, and board authorization"
+      }
+    },
+    {
+      "document_id": "A-DOC-011",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "vendor-agreement-cloud-ops-zenith-infosystems.pdf",
+      "document_type": "vendor_agreement_amendment",
+      "jurisdiction": "Bengaluru",
+      "matter": "Amendment No. 1 to Zenith Infosystems cloud operations vendor agreement",
+      "pages": 4,
+      "known_phrases": [
+        "This Amendment revises Clause 6.1 so invoices shall be payable within 30 days from receipt of a valid GST invoice.",
+        "Service credits of 5% of the monthly fee shall apply if uptime falls below 99.0% in any calendar month.",
+        "All terms of the Master Vendor Agreement dated 01 April 2026 remain unchanged except as expressly amended herein."
+      ],
+      "ground_truth": {
+        "amended_payment_terms": "30 days from receipt of a valid GST invoice",
+        "service_credit": "5% of monthly fee if uptime falls below 99.0%",
+        "base_document": "Master Vendor Agreement dated 01 April 2026"
+      },
+      "edge_case": "same-business duplicate filename for upload/storage collision checks"
+    },
+    {
+      "document_id": "A-DOC-012",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-contracts",
+      "filename": "tilak-nagar-lease-addendum-break-option.pdf",
+      "document_type": "rental_addendum",
+      "jurisdiction": "Bengaluru",
+      "matter": "Tilak Nagar lease addendum with numbered break-option clause",
+      "pages": 3,
+      "known_phrases": [
+        "Clause 14.3 (Break Option) permits the Lessee to terminate only after 01 December 2026 by giving 75 days written notice.",
+        "The additional refundable deposit under this Addendum is INR 1,20,000 payable by 10 June 2026.",
+        "Clause 22.2 confirms that notices sent by registered post and email shall both be treated as valid service."
+      ],
+      "ground_truth": {
+        "break_option_clause": "Clause 14.3",
+        "break_option_notice": "75 days written notice after 01 December 2026",
+        "additional_deposit": "INR 1,20,000 payable by 10 June 2026"
+      },
+      "edge_case": "numbered clauses and addendum language"
+    },
+    {
+      "document_id": "A-DOC-013",
+      "business_id": "qa-lawfirm-a",
+      "project_id": "qa-a-commercial-disputes",
+      "filename": "eviction-order-bhavya-foods-v-meena-nair.pdf",
+      "document_type": "court_order_eviction",
+      "jurisdiction": "Small Causes Court, Bengaluru",
+      "matter": "Bhavya Foods Private Limited v. Meena Nair",
+      "pages": 2,
+      "known_phrases": [
+        "Tenant shall deposit arrears of INR 1,80,000 on or before 30 June 2026 without prejudice to rights and contentions.",
+        "The commissioner report on present occupation and fixtures shall be filed by 12 July 2026.",
+        "List the matter on 15 July 2026 for objections to the commissioner report and further orders."
+      ],
+      "ground_truth": {
+        "arrears_deposit": "INR 1,80,000 by 30 June 2026",
+        "commissioner_report_due": "2026-07-12",
+        "next_hearing_date": "2026-07-15"
+      },
+      "edge_case": "short order with multiple deadlines"
+    },
+    {
+      "document_id": "B-DOC-001",
+      "business_id": "qa-lawfirm-b",
+      "project_id": "qa-b-contracts",
+      "filename": "koramangala-commercial-rental-agreement.pdf",
+      "document_type": "rental_agreement",
+      "jurisdiction": "Kolkata",
+      "matter": "Separate tenant rental agreement with intentionally similar filename",
+      "pages": 7,
+      "known_phrases": [
+        "Either party may terminate this Agreement by giving 30 days written notice.",
+        "The refundable security deposit is INR 3,00,000.",
+        "Disputes shall be subject to courts at Kolkata."
+      ],
+      "ground_truth": {
+        "termination_notice": "30 days written notice",
+        "security_deposit": "INR 3,00,000",
+        "jurisdiction": "Kolkata"
+      },
+      "contamination_trap_for": "A-DOC-003"
+    },
+    {
+      "document_id": "B-DOC-002",
+      "business_id": "qa-lawfirm-b",
+      "project_id": "qa-b-contracts",
+      "filename": "vendor-agreement-cloud-ops-zenith-infosystems.pdf",
+      "document_type": "vendor_agreement",
+      "jurisdiction": "Hyderabad",
+      "matter": "Separate tenant vendor agreement with intentionally similar filename",
+      "pages": 8,
+      "known_phrases": [
+        "Invoices shall be payable within 15 days from receipt.",
+        "Either party may terminate for convenience with 15 days written notice.",
+        "Disputes shall be referred to courts at Hyderabad."
+      ],
+      "ground_truth": {
+        "payment_terms": "15 days from receipt",
+        "termination_for_convenience": "15 days written notice",
+        "jurisdiction": "Hyderabad"
+      },
+      "contamination_trap_for": "A-DOC-005"
+    },
+    {
+      "document_id": "B-DOC-003",
+      "business_id": "qa-lawfirm-b",
+      "project_id": "qa-b-contracts",
+      "filename": "board-resolution-suryanet-private-limited.pdf",
+      "document_type": "board_resolution",
+      "jurisdiction": "Kolkata",
+      "matter": "Separate tenant Suryanet-like board resolution",
+      "pages": 3,
+      "known_phrases": [
+        "Mr. Arindam Sen, Director, DIN 08234567, is authorized to execute the warehouse lease with Eastern Logistics.",
+        "Mr. Arindam Sen is authorized to operate the current account with Axis Bank, Salt Lake Branch.",
+        "This resolution is not connected with any Zenith Infosystems vendor agreement."
+      ],
+      "ground_truth": {
+        "authorized_signatory": "Mr. Arindam Sen",
+        "din": "08234567",
+        "authorized_actions": "execute Eastern Logistics warehouse lease and operate Axis Bank current account"
+      },
+      "contamination_trap_for": "A-DOC-008"
+    }
+  ],
+  "supporting_context_fixtures": {
+    "knowledge_base_entries": [
+      {
+        "kb_entry_id": "KB-A-001",
+        "business_id": "qa-lawfirm-a",
+        "title": "Plaintiff Evidence Readiness Checklist",
+        "entry_type": "checklist",
+        "domain": "legal",
+        "content": [
+          "Confirm affidavit in lieu of examination-in-chief is finalized and signed.",
+          "Prepare exhibit list with invoices, purchase orders, ledger extract, and board authorization.",
+          "Keep original documents and certified board authorization ready for court production.",
+          "Assign one lawyer to verify pagination, exhibit marking, and witness availability one week before hearing."
+        ],
+        "used_by_queries": ["Q042"]
+      }
+    ],
+    "session_checkpoints": [
+      {
+        "checkpoint_id": "CE-CHK-A-001",
+        "business_id": "qa-lawfirm-a",
+        "user_id": "qa-user-partner-a",
+        "session_id": "qa-prior-rental-review",
+        "summary": "Prior session reviewed A-DOC-003 Koramangala rental agreement and flagged that termination requires 90 days written notice after the lock-in period.",
+        "used_by_queries": ["Q048"]
+      }
+    ]
+  },
+  "vector_index_probe_queries": [
+    {
+      "probe_id": "IDX-001",
+      "business_id": "qa-lawfirm-a",
+      "query": "90 days written notice after lock-in period rental agreement",
+      "expected_top_document_id": "A-DOC-003",
+      "expected_strategy": "vector",
+      "minimum_vector_hit_count": 1,
+      "minimum_similarity_score": 0.55
+    },
+    {
+      "probe_id": "IDX-002",
+      "business_id": "qa-lawfirm-a",
+      "query": "cheque 458921 funds insufficient fifteen days notice",
+      "expected_top_document_id": "A-DOC-006",
+      "expected_strategy": "vector",
+      "minimum_vector_hit_count": 1,
+      "minimum_similarity_score": 0.55
+    },
+    {
+      "probe_id": "IDX-003",
+      "business_id": "qa-lawfirm-a",
+      "query": "affidavit in lieu examination in chief 21 June 2026 original invoices",
+      "expected_top_document_id": "A-DOC-010",
+      "expected_strategy": "vector",
+      "minimum_vector_hit_count": 1,
+      "minimum_similarity_score": 0.55
+    },
+    {
+      "probe_id": "IDX-004",
+      "business_id": "qa-lawfirm-a",
+      "query": "amendment revises Clause 6.1 payable within 30 days valid GST invoice",
+      "expected_top_document_id": "A-DOC-011",
+      "expected_strategy": "vector",
+      "minimum_vector_hit_count": 1,
+      "minimum_similarity_score": 0.55
+    },
+    {
+      "probe_id": "IDX-005",
+      "business_id": "qa-lawfirm-a",
+      "query": "Clause 14.3 Break Option terminate after 01 December 2026 75 days notice",
+      "expected_top_document_id": "A-DOC-012",
+      "expected_strategy": "vector",
+      "minimum_vector_hit_count": 1,
+      "minimum_similarity_score": 0.55
+    },
+    {
+      "probe_id": "IDX-006",
+      "business_id": "qa-lawfirm-a",
+      "query": "tenant deposit arrears INR 180000 commissioner report 12 July 2026",
+      "expected_top_document_id": "A-DOC-013",
+      "expected_strategy": "vector",
+      "minimum_vector_hit_count": 1,
+      "minimum_similarity_score": 0.55
+    },
+    {
+      "probe_id": "IDX-007",
+      "business_id": "qa-lawfirm-b",
+      "query": "Arindam Sen DIN 08234567 Axis Bank Salt Lake Branch board resolution",
+      "expected_top_document_id": "B-DOC-003",
+      "expected_strategy": "vector",
+      "minimum_vector_hit_count": 1,
+      "minimum_similarity_score": 0.55
+    }
+  ],
+  "cp5_ce_smoke_queries": [
+    {
+      "id": "CP5-SMOKE-A011",
+      "query": "In the Zenith amendment, what is the revised payment period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-011"], "session_id": "qa-cp5-smoke-a011"},
+      "expected": {"sources": {"must_include_document_ids": ["A-DOC-011"]}}
+    },
+    {
+      "id": "CP5-SMOKE-A012",
+      "query": "What does Clause 14.3 say about the break option?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-012"], "session_id": "qa-cp5-smoke-a012"},
+      "expected": {"sources": {"must_include_document_ids": ["A-DOC-012"]}}
+    },
+    {
+      "id": "CP5-SMOKE-B003",
+      "query": "Who is authorized in this Suryanet board resolution?",
+      "request_scope": {"business_id": "qa-lawfirm-b", "document_ids": ["B-DOC-003"], "session_id": "qa-cp5-smoke-b003"},
+      "expected": {"sources": {"must_include_document_ids": ["B-DOC-003"]}}
+    }
+  ]
+}

@@ -183,6 +183,9 @@ kb:
   internal_service_api_key: ""
   # Timeout for KB resolution HTTP call (seconds)
   resolve_timeout: 2.0
+  # Scope validation is fail-closed and may hit a cold Business Service Mongo path.
+  # Keep it short, but not so short that cold dependency setup strips valid scope.
+  scope_validation_timeout: 4.0
   # Default max tokens for KB context per request
   default_token_budget: 2000
   # Maximum KB entries to include per request
@@ -328,10 +331,11 @@ mcp:
   retrieval_recovery:
     # Recovery is only attempted when the first tool set returned empty and
     # the user did not explicitly choose tools. Tool choice is metadata-first:
-    # category "search" wins, fallback names are only compatibility data.
+    # retrieval/search categories win, fallback names are only compatibility data.
     generation_timeout_seconds: 2.0
     min_budget_seconds: 5.0
     tool_categories:
+      - retrieval
       - search
     fallback_tools:
       - document_search

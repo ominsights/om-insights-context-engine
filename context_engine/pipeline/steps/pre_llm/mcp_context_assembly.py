@@ -54,6 +54,14 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
                 or (getattr(request, "metadata", None) or {}).get("idempotency_key")
             ),
         )
+        if context.scope_validation:
+            mcp_context.context_strategy.mark_actual(
+                scope_validation_status=context.scope_validation.get("status"),
+                scope_rejected_document_count=context.scope_validation.get(
+                    "rejected_document_count"
+                ),
+                scope_project_owned=context.scope_validation.get("project_owned"),
+            )
 
         if context_needs and getattr(context_needs, "refinement_applied", False):
             mcp_context.memory["query_rewrite"] = (

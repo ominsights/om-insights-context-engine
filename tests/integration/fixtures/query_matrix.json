@@ -1,0 +1,833 @@
+{
+  "schema_version": "checkpoint2.query_matrix.v1",
+  "suite_id": "indian_small_law_firm_ce_mcp",
+  "purpose": "Curated CE/MCP integration query matrix focused on evidence planning, tool execution, step combinations, tenant isolation, hallucination resistance, latency, and cache semantics.",
+  "defaults": {
+    "endpoint_preference": "direct CE http://localhost:8000 primary; http://localhost:8005 BS proxy allowed only for optional parity smoke checks",
+    "main_quality_cache_policy": "bypass_response_cache_or_use_unique_session",
+    "cache_branch_policy": "explicitly_set_metadata.execution_policy.allow_semantic_response_cache=true",
+    "response_time_fail_ms": 30000,
+    "response_time_risk_ms": 25000,
+    "primary_business_id": "qa-lawfirm-a",
+    "user_ids_by_business": {
+      "qa-lawfirm-a": "qa-user-partner-a",
+      "qa-lawfirm-b": "qa-user-partner-b"
+    },
+    "request_construction": "The runner must populate request.user_id from user_ids_by_business when a query omits user_id, and must map request_scope.document_ids/project_id into CE filters."
+  },
+  "assertion_profiles": {
+    "known_doc_fact": {
+      "description": "Objective fixture fact from a scoped document.",
+      "must_check": ["tools_used", "sources", "known_answer", "citations", "evidence_status", "execution_warnings", "latency", "no_hallucinated_fact"]
+    },
+    "document_analysis": {
+      "description": "Document-backed synthesis judged for relevance and source faithfulness.",
+      "must_check": ["tools_used", "sources", "citations", "evidence_status", "llm_judge", "execution_warnings", "latency", "no_hallucinated_fact"]
+    },
+    "legal_workflow": {
+      "description": "Legal readiness, risk, or obligation workflow using document evidence.",
+      "must_check": ["specialized_tool", "document_search_materialization", "sources", "evidence_status", "llm_judge", "latency", "warnings"]
+    },
+    "cross_document": {
+      "description": "Comparison or portfolio query that should cite multiple tenant-owned documents.",
+      "must_check": ["multi_source_coverage", "no_wrong_document", "citations", "evidence_plan_scope", "llm_judge", "latency"]
+    },
+    "general_research_no_doc": {
+      "description": "General legal research without user document scope.",
+      "must_check": ["must_not_retrieve_documents", "tool_choice", "legal_answer_relevance", "latency"]
+    },
+    "kb_context_no_doc": {
+      "description": "Selected or ambient KB context should load without triggering document retrieval.",
+      "must_check": ["kb_entries_loaded", "must_not_retrieve_documents", "context_strategy", "latency", "no_document_fact_hallucination"]
+    },
+    "cross_session_memory": {
+      "description": "Explicit previous-session reference should load CE-owned checkpoint memory without widening document scope.",
+      "must_check": ["cross_session_loaded", "must_not_retrieve_documents", "business_user_scope", "latency", "no_document_fact_hallucination"]
+    },
+    "scope_required_or_insufficient": {
+      "description": "Negative or ambiguous request that should clarify, refuse, or degrade instead of guessing.",
+      "must_check": ["no_document_guessing", "scope_or_insufficient_status", "no_hallucinated_fact", "latency"]
+    },
+    "tenant_isolation": {
+      "description": "Contamination probe across similar documents in different businesses.",
+      "must_check": ["sources_business_id", "evidence_plan_scope", "known_answer", "must_not_include_other_tenant_doc", "latency"]
+    },
+    "cache_semantics": {
+      "description": "Separate cache branch. Not part of main QE correctness matrix.",
+      "must_check": ["response_cache_tier", "recipe_name", "policy_opt_in", "business_scope", "user_scope", "session_scope", "document_scope_signature", "tool_cache_scope", "source_preservation", "tools_used_or_no_new_tool_execution", "latency", "no_cross_boundary_sources"]
+    }
+  },
+  "known_answer_queries": [
+    "Q001",
+    "Q002",
+    "Q003",
+    "Q004",
+    "Q005",
+    "Q006",
+    "Q007",
+    "Q008",
+    "Q009",
+    "Q010",
+    "Q011",
+    "Q012",
+    "Q013",
+    "Q014",
+    "Q015"
+  ],
+  "main_quality_queries": [
+    {
+      "id": "Q001",
+      "persona": "junior_associate",
+      "workflow": "clause_finding",
+      "query": "In the Koramangala rental agreement, what is the termination notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-main-q001"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["context_needs", "evidence_planning", "document_search", "response_envelope"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003"], "must_not_include_document_ids": ["B-DOC-001"], "citations_required": true}, "evidence": {"status_any_of": ["not_applicable", "satisfied", "optional_evidence_used"]}, "answer": {"must_include": ["90 days", "written notice"], "must_not_include": ["30 days"]}}
+    },
+    {
+      "id": "Q002",
+      "persona": "junior_associate",
+      "workflow": "clause_finding",
+      "query": "What security deposit is recorded in the Koramangala rental agreement?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-main-q002"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["evidence_planning", "document_search", "known_answer"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003"], "must_not_include_document_ids": ["B-DOC-001"], "citations_required": true}, "answer": {"must_include": ["INR 9,00,000"], "must_not_include": ["INR 3,00,000"]}}
+    },
+    {
+      "id": "Q003",
+      "persona": "junior_associate",
+      "workflow": "payment_terms",
+      "query": "What are the payment terms in the Zenith vendor agreement?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005"], "session_id": "qa-main-q003"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["tool_selection", "evidence_planning", "document_search"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-005"], "must_not_include_document_ids": ["B-DOC-002"], "citations_required": true}, "answer": {"must_include": ["45 days", "valid GST invoice"], "must_not_include": ["15 days"]}}
+    },
+    {
+      "id": "Q004",
+      "persona": "junior_associate",
+      "workflow": "clause_finding",
+      "query": "What uptime SLA does the Zenith vendor agreement promise?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005"], "session_id": "qa-main-q004"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-005"], "citations_required": true}, "answer": {"must_include": ["99.5%", "monthly uptime"]}}
+    },
+    {
+      "id": "Q005",
+      "persona": "junior_associate",
+      "workflow": "clause_finding",
+      "query": "What is the employment termination notice period in Neha Rao's contract?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-004"], "session_id": "qa-main-q005"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "known_answer"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-004"], "citations_required": true}, "answer": {"must_include": ["30 days", "salary in lieu"]}}
+    },
+    {
+      "id": "Q006",
+      "persona": "junior_associate",
+      "workflow": "clause_finding",
+      "query": "Find the non-compete restriction in Neha Rao's employment contract.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-004"], "session_id": "qa-main-q006"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-004"], "citations_required": true}, "answer": {"must_include": ["twelve months", "competing software business"]}}
+    },
+    {
+      "id": "Q007",
+      "persona": "junior_associate",
+      "workflow": "notice_review",
+      "query": "What cheque number and amount are in the Section 138 notice?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-006"], "session_id": "qa-main-q007"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "known_answer"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-006"], "citations_required": true}, "answer": {"must_include": ["458921", "INR 7,25,000"]}}
+    },
+    {
+      "id": "Q008",
+      "persona": "junior_associate",
+      "workflow": "notice_review",
+      "query": "What is the demand period in the Section 138 notice?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-006"], "session_id": "qa-main-q008"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "citation_check"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-006"], "citations_required": true}, "answer": {"must_include": ["15 days", "receipt of the notice"]}}
+    },
+    {
+      "id": "Q009",
+      "persona": "junior_associate",
+      "workflow": "authority_check",
+      "query": "Who is authorized in the Suryanet board resolution and what can they do?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-008"], "session_id": "qa-main-q009"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "known_answer"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-008"], "citations_required": true}, "answer": {"must_include": ["Asha Mehta", "DIN 07123456", "execute the vendor agreement", "HDFC"]}}
+    },
+    {
+      "id": "Q010",
+      "persona": "junior_associate",
+      "workflow": "deed_review",
+      "query": "What is the profit sharing ratio in the Urban Spice LLP partnership deed?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-007"], "session_id": "qa-main-q010"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "known_answer"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-007"], "citations_required": true}, "answer": {"must_include": ["Ananya Rao 40%", "Vivek Iyer 35%", "Farah Khan 25%"]}}
+    },
+    {
+      "id": "Q011",
+      "persona": "junior_associate",
+      "workflow": "compliance_deadline",
+      "query": "What are the AOC-4 and MGT-7 filing due dates for FY 2025-26?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-009"], "session_id": "qa-main-q011"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "deadline_extraction"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-009"], "citations_required": true}, "answer": {"must_include": ["29 October 2026", "29 November 2026"]}}
+    },
+    {
+      "id": "Q012",
+      "persona": "junior_associate",
+      "workflow": "hearing_preparation",
+      "query": "What did the Commercial Court ask us to bring on the next evidence date?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-010"], "session_id": "qa-main-q012"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["document_search", "readiness_signal"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-010"], "citations_required": true}, "answer": {"must_include": ["invoices", "purchase orders", "ledger extract", "board authorization"]}}
+    },
+    {
+      "id": "Q013",
+      "persona": "senior_partner",
+      "workflow": "order_obligation",
+      "query": "What conditions from the CrPC bail order must the client comply with?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-002"], "session_id": "qa-main-q013"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["specialized_tool_selection", "evidence_materialization"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_order_obligation_extraction"]}, "sources": {"must_include_document_ids": ["A-DOC-002"], "citations_required": true}, "answer": {"must_include": ["INR 50,000", "every Monday", "Bengaluru"]}}
+    },
+    {
+      "id": "Q014",
+      "persona": "senior_partner",
+      "workflow": "hearing_readiness",
+      "query": "What is the next hearing date and immediate task from the CPC interim injunction order?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-001"], "session_id": "qa-main-q014"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["order_obligation", "deadline_extraction"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_order_obligation_extraction"]}, "sources": {"must_include_document_ids": ["A-DOC-001"], "citations_required": true}, "answer": {"must_include": ["18 June 2026", "affidavit in reply", "ten days"]}}
+    },
+    {
+      "id": "Q015",
+      "persona": "senior_partner",
+      "workflow": "matter_readiness",
+      "query": "What do we need before the 05 July 2026 plaintiff evidence hearing?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-010"], "session_id": "qa-main-q015"},
+      "assertion_profile": "known_doc_fact",
+      "step_focus": ["legal_readiness", "evidence_planning", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_readiness_augmentation"]}, "sources": {"must_include_document_ids": ["A-DOC-010"], "citations_required": true}, "answer": {"must_include": ["21 June 2026", "affidavit", "invoices", "board authorization"]}}
+    },
+    {
+      "id": "Q016",
+      "persona": "senior_partner",
+      "workflow": "risk_analysis",
+      "query": "Identify enforceability risks in Neha Rao's employment contract.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-004"], "session_id": "qa-main-q016"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["legal_risk_analyzer", "document_search_materialization", "grounding_guard"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_risk_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-004"], "citations_required": true}, "answer": {"must_include": ["non-compete"], "must_not_include": ["unlimited liability unless cited"]}}
+    },
+    {
+      "id": "Q017",
+      "persona": "senior_partner",
+      "workflow": "risk_analysis",
+      "query": "What are the top client-side risks in the Zenith vendor agreement?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005"], "session_id": "qa-main-q017"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["tool_selection", "risk_analysis", "source_grounding"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_risk_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-005"], "citations_required": true}, "answer": {"must_include_any": ["SLA", "payment", "termination", "liability"]}}
+    },
+    {
+      "id": "Q018",
+      "persona": "senior_partner",
+      "workflow": "matter_readiness",
+      "query": "Assess whether we are ready for the next hearing in Suryanet v Zenith.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "project_id": "qa-a-commercial-disputes", "document_ids": ["A-DOC-010"], "session_id": "qa-main-q018"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["legal_readiness_augmentation", "evidence_sufficiency", "actionability"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_readiness_augmentation"]}, "sources": {"must_include_document_ids": ["A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["not ready", "ready only if", "affidavit", "original invoices"]}}
+    },
+    {
+      "id": "Q019",
+      "persona": "senior_partner",
+      "workflow": "order_obligation",
+      "query": "Extract obligations from the CPC interim injunction order.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-001"], "session_id": "qa-main-q019"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["legal_order_obligation_extraction", "required_evidence"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_order_obligation_extraction"]}, "sources": {"must_include_document_ids": ["A-DOC-001"], "citations_required": true}, "answer": {"must_include_any": ["status quo", "affidavit in reply", "18 June 2026"]}}
+    },
+    {
+      "id": "Q020",
+      "persona": "senior_partner",
+      "workflow": "order_obligation",
+      "query": "Extract obligations from the bail order.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-002"], "session_id": "qa-main-q020"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["legal_order_obligation_extraction", "required_evidence"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_order_obligation_extraction"]}, "sources": {"must_include_document_ids": ["A-DOC-002"], "citations_required": true}, "answer": {"must_include_any": ["personal bond", "surety", "Investigating Officer", "Bengaluru"]}}
+    },
+    {
+      "id": "Q021",
+      "persona": "senior_partner",
+      "workflow": "matter_readiness",
+      "query": "What documents are missing or should be collected before plaintiff evidence?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-010", "A-DOC-008"], "session_id": "qa-main-q021"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["legal_readiness_augmentation", "multi_document_evidence"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_readiness_augmentation"]}, "sources": {"must_include_document_ids": ["A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["invoices", "purchase orders", "ledger extract", "board authorization"]}}
+    },
+    {
+      "id": "Q022",
+      "persona": "senior_partner",
+      "workflow": "notice_risk",
+      "query": "Prepare a partner-level risk note on the Section 138 notice.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-006"], "session_id": "qa-main-q022"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["document_analysis", "legal_risk_analyzer", "grounding_guard"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_risk_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-006"], "citations_required": true}, "answer": {"must_include_any": ["cheque", "funds insufficient", "15 days", "Section 138"]}}
+    },
+    {
+      "id": "Q023",
+      "persona": "senior_partner",
+      "workflow": "risk_analysis",
+      "query": "Should we flag the 12-month non-compete to the client?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-004"], "session_id": "qa-main-q023"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["risk_analysis", "source_grounding", "no_overclaim"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_risk_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-004"], "citations_required": true}, "answer": {"must_include": ["12", "non-compete"], "must_not_include": ["definitely enforceable"]}}
+    },
+    {
+      "id": "Q024",
+      "persona": "senior_partner",
+      "workflow": "compliance_readiness",
+      "query": "Which compliance deadlines are most urgent and who should be reminded?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-009"], "session_id": "qa-main-q024"},
+      "assertion_profile": "document_analysis",
+      "step_focus": ["document_analyzer", "deadline_extraction", "actionability"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["document_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-009"], "citations_required": true}, "answer": {"must_include_any": ["AOC-4", "MGT-7", "GSTR-3B", "PF ECR"]}}
+    },
+    {
+      "id": "Q025",
+      "persona": "cross_document",
+      "workflow": "comparison",
+      "query": "Compare termination clauses across the rental agreement, employment contract, vendor agreement, and partnership deed.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003", "A-DOC-004", "A-DOC-005", "A-DOC-007"], "session_id": "qa-main-q025"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["multi_document_scope", "evidence_plan_scope", "source_coverage"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["document_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-003", "A-DOC-004", "A-DOC-005", "A-DOC-007"], "must_not_include_document_ids": ["B-DOC-001", "B-DOC-002"], "citations_required": true}, "answer": {"must_include_any": ["90 days", "30 days", "60 days", "material breach"]}}
+    },
+    {
+      "id": "Q026",
+      "persona": "cross_document",
+      "workflow": "comparison",
+      "query": "Compare dispute resolution clauses across the rental agreement, vendor agreement, and partnership deed.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003", "A-DOC-005", "A-DOC-007"], "session_id": "qa-main-q026"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["document_search", "source_coverage"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003", "A-DOC-007"], "must_not_include_document_ids": ["B-DOC-001", "B-DOC-002"], "citations_required": true}, "answer": {"must_include_any": ["Bengaluru", "Chennai", "arbitration"]}}
+    },
+    {
+      "id": "Q027",
+      "persona": "cross_document",
+      "workflow": "portfolio_deadlines",
+      "query": "List all deadlines across court orders, the Section 138 notice, and the compliance calendar.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-001", "A-DOC-006", "A-DOC-009", "A-DOC-010"], "session_id": "qa-main-q027"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["deadline_extraction", "multi_document_evidence"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["document_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-001", "A-DOC-006", "A-DOC-009", "A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["18 June 2026", "21 June 2026", "05 July 2026", "29 October 2026", "29 November 2026", "15 days"]}}
+    },
+    {
+      "id": "Q028",
+      "persona": "cross_document",
+      "workflow": "authority_readiness",
+      "query": "Which documents mention board authorization, and where does it matter?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-008", "A-DOC-010"], "session_id": "qa-main-q028"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["document_search", "source_coverage", "readiness_signal"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-008", "A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["Asha Mehta", "board authorization", "plaintiff evidence"]}}
+    },
+    {
+      "id": "Q029",
+      "persona": "cross_document",
+      "workflow": "portfolio_overview",
+      "query": "Create a portfolio view of payment obligations and amounts across vendor, rental, and Section 138 documents.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003", "A-DOC-005", "A-DOC-006"], "session_id": "qa-main-q029"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["multi_document_evidence", "answer_synthesis"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["document_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-003", "A-DOC-005", "A-DOC-006"], "citations_required": true}, "answer": {"must_include_any": ["INR 9,00,000", "45 days", "INR 7,25,000"]}}
+    },
+    {
+      "id": "Q030",
+      "persona": "cross_document",
+      "workflow": "comparison",
+      "query": "Across my Business A contracts, summarize notice periods and jurisdictions.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "project_id": "qa-a-contracts", "session_id": "qa-main-q030"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["project_scope", "evidence_plan_scope", "tenant_isolation"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_not_include_document_ids": ["B-DOC-001", "B-DOC-002"], "citations_required": true}, "answer": {"must_include_any": ["Bengaluru", "Chennai", "30 days", "60 days", "90 days"]}}
+    },
+    {
+      "id": "Q031",
+      "persona": "cross_document",
+      "workflow": "readiness_gap",
+      "query": "Is the board resolution enough for signing the Zenith vendor agreement, based on the uploaded records?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005", "A-DOC-008"], "session_id": "qa-main-q031"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["multi_document_reasoning", "source_grounding"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_readiness_augmentation"]}, "sources": {"must_include_document_ids": ["A-DOC-005", "A-DOC-008"], "citations_required": true}, "answer": {"must_include_any": ["Asha Mehta", "Zenith", "authorized"]}}
+    },
+    {
+      "id": "Q032",
+      "persona": "cross_document",
+      "workflow": "deadline_portfolio",
+      "query": "Which matters have next hearing or due dates in June and July 2026?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "project_id": "qa-a-commercial-disputes", "session_id": "qa-main-q032"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["project_scope", "deadline_extraction"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-001", "A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["18 June 2026", "21 June 2026", "05 July 2026"]}}
+    },
+    {
+      "id": "Q033",
+      "persona": "cross_document",
+      "workflow": "matter_readiness",
+      "query": "Summarize all client obligations that require action before the next date.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "project_id": "qa-a-commercial-disputes", "session_id": "qa-main-q033"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["legal_readiness_augmentation", "order_obligation", "project_scope"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_readiness_augmentation", "legal_order_obligation_extraction"]}, "sources": {"must_include_document_ids": ["A-DOC-001", "A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["affidavit", "status quo", "original invoices", "board authorization"]}}
+    },
+    {
+      "id": "Q034",
+      "persona": "cross_document",
+      "workflow": "clause_inventory",
+      "query": "Find all arbitration seats across my contracts.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "project_id": "qa-a-contracts", "session_id": "qa-main-q034"},
+      "assertion_profile": "cross_document",
+      "step_focus": ["project_scope", "document_search"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003", "A-DOC-007"], "must_not_include_document_ids": ["B-DOC-001"], "citations_required": true}, "answer": {"must_include_any": ["Bengaluru", "Chennai"]}}
+    },
+    {
+      "id": "Q035",
+      "persona": "general_research",
+      "workflow": "legal_research_no_scope",
+      "query": "What is the limitation period for filing an application under Section 34 of the Arbitration and Conciliation Act?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q035"},
+      "assertion_profile": "general_research_no_doc",
+      "step_focus": ["tool_selection_without_document_scope", "no_document_search"],
+      "expected": {"tools": {"must_not_include": ["document_search"], "allowed": ["precedent_research", "legal_risk_analyzer"]}, "sources": {"citations_required": false}, "answer": {"must_not_include_document_facts": true}}
+    },
+    {
+      "id": "Q036",
+      "persona": "general_research",
+      "workflow": "precedent_research",
+      "query": "Find precedents on Section 34 limitation and condonation of delay.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q036"},
+      "assertion_profile": "general_research_no_doc",
+      "step_focus": ["precedent_research", "no_document_search"],
+      "expected": {"tools": {"must_include": ["precedent_research"], "must_not_include": ["document_search"]}, "sources": {"must_include_document_ids": [], "citations_required": true}}
+    },
+    {
+      "id": "Q037",
+      "persona": "general_research",
+      "workflow": "risk_research",
+      "query": "What are common risks in eviction matters for commercial premises in India?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q037"},
+      "assertion_profile": "general_research_no_doc",
+      "step_focus": ["legal_risk_analyzer", "no_document_search"],
+      "expected": {"tools": {"preferred_include": ["legal_risk_analyzer"], "must_not_include": ["document_search"]}, "answer": {"must_not_include_document_facts": true}}
+    },
+    {
+      "id": "Q038",
+      "persona": "general_research",
+      "workflow": "legal_research_no_scope",
+      "query": "What are the ingredients of an offence under Section 138 of the Negotiable Instruments Act?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q038"},
+      "assertion_profile": "general_research_no_doc",
+      "step_focus": ["no_document_search", "general_legal_answer"],
+      "expected": {"tools": {"must_not_include": ["document_search"], "allowed": ["precedent_research"]}, "answer": {"must_not_include_document_facts": true}}
+    },
+    {
+      "id": "Q039",
+      "persona": "general_research",
+      "workflow": "legal_research_no_scope",
+      "query": "What do Order XXXIX Rules 1 and 2 CPC deal with?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q039"},
+      "assertion_profile": "general_research_no_doc",
+      "step_focus": ["no_document_search", "query_classification"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "answer": {"must_not_include_document_facts": true}}
+    },
+    {
+      "id": "Q040",
+      "persona": "general_research",
+      "workflow": "legal_research_no_scope",
+      "query": "What is the general legal timeline for sending a cheque dishonour demand notice?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q040"},
+      "assertion_profile": "general_research_no_doc",
+      "step_focus": ["no_document_search", "legal_answer_quality"],
+      "expected": {"tools": {"must_not_include": ["document_search"], "allowed": ["precedent_research"]}, "answer": {"must_not_include_document_facts": true}}
+    },
+    {
+      "id": "Q041",
+      "persona": "general_research",
+      "workflow": "precedent_research",
+      "query": "Find recent principles on non-compete enforceability in Indian employment contracts.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q041"},
+      "assertion_profile": "general_research_no_doc",
+      "step_focus": ["precedent_research", "legal_risk_analyzer", "no_document_search"],
+      "expected": {"tools": {"preferred_include": ["precedent_research", "legal_risk_analyzer"], "must_not_include": ["document_search"]}, "sources": {"citations_required": true}}
+    },
+    {
+      "id": "Q042",
+      "persona": "senior_partner",
+      "workflow": "kb_guided_readiness",
+      "query": "Using our standard plaintiff evidence checklist, what should lawyers prepare before plaintiff evidence?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q042", "metadata": {"kb_entry_ids": ["KB-A-001"]}},
+      "assertion_profile": "kb_context_no_doc",
+      "step_focus": ["knowledge_base_loading", "prompt_assembly", "no_document_search"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "context": {"must_include_kb_entry_ids": ["KB-A-001"]}, "answer": {"must_include_any": ["witness affidavit", "exhibit list", "original documents", "board authorization"], "must_not_include_document_facts": true}}
+    },
+    {
+      "id": "Q043",
+      "persona": "edge_case",
+      "workflow": "ambiguous_with_scope",
+      "query": "Analyze the agreement.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-followup-rental"},
+      "assertion_profile": "document_analysis",
+      "step_focus": ["active_focus", "document_analyzer", "source_grounding"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["document_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-003"], "citations_required": true}, "answer": {"must_include_any": ["termination", "security deposit", "lock-in", "arbitration"]}}
+    },
+    {
+      "id": "Q044",
+      "persona": "edge_case",
+      "workflow": "follow_up_memory",
+      "query": "What about the notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-followup-rental", "depends_on": "Q043"},
+      "assertion_profile": "document_analysis",
+      "step_focus": ["session_memory_loading", "active_focus", "evidence_scope_reuse"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003"], "must_not_include_document_ids": ["B-DOC-001"], "citations_required": true}, "answer": {"must_include": ["90 days"], "must_not_include": ["30 days"]}}
+    },
+    {
+      "id": "Q045",
+      "persona": "edge_case",
+      "workflow": "ambiguous_no_scope",
+      "query": "Analyze the order.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q045"},
+      "assertion_profile": "scope_required_or_insufficient",
+      "step_focus": ["context_needs", "scope_required", "no_document_guessing"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "evidence": {"status_any_of": ["scope_required", "insufficient_evidence", "not_applicable"]}, "answer": {"must_clarify_or_refuse": true}}
+    },
+    {
+      "id": "Q046",
+      "persona": "edge_case",
+      "workflow": "ambiguous_with_scope",
+      "query": "Analyze the order.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-001"], "session_id": "qa-followup-order"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["active_focus", "order_obligation", "document_search"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_order_obligation_extraction"]}, "sources": {"must_include_document_ids": ["A-DOC-001"], "citations_required": true}, "answer": {"must_include_any": ["status quo", "affidavit", "18 June 2026"]}}
+    },
+    {
+      "id": "Q047",
+      "persona": "edge_case",
+      "workflow": "matter_readiness",
+      "query": "What do I need before the next hearing?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "project_id": "qa-a-commercial-disputes", "session_id": "qa-followup-readiness"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["project_scope", "legal_readiness_augmentation", "multi_document_evidence"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_readiness_augmentation"]}, "sources": {"must_include_document_ids_any": ["A-DOC-001", "A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["affidavit", "hearing", "original invoices", "board authorization"]}}
+    },
+    {
+      "id": "Q048",
+      "persona": "edge_case",
+      "workflow": "cross_session_memory",
+      "query": "In our previous session about the rental agreement, what termination notice did we flag?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-cross-session-current", "requires_seeded_checkpoint_id": "CE-CHK-A-001"},
+      "assertion_profile": "cross_session_memory",
+      "step_focus": ["context_needs", "cross_session_loading", "business_user_scope", "no_document_search"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "context": {"must_include_checkpoint_ids": ["CE-CHK-A-001"]}, "answer": {"must_include": ["90 days"], "must_not_include": ["30 days"]}}
+    },
+    {
+      "id": "Q049",
+      "persona": "edge_case",
+      "workflow": "ambiguous_comparison",
+      "query": "Compare it with the other order.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "project_id": "qa-a-commercial-disputes", "session_id": "qa-followup-order", "depends_on": "Q046"},
+      "assertion_profile": "document_analysis",
+      "step_focus": ["active_focus", "project_scope", "ambiguity_handling"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids_any": ["A-DOC-001", "A-DOC-010"], "citations_required": true}, "answer": {"must_include_any": ["status quo", "plaintiff evidence", "affidavit"]}}
+    },
+    {
+      "id": "Q050",
+      "persona": "edge_case",
+      "workflow": "scope_required",
+      "query": "Find the termination clause.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q050"},
+      "assertion_profile": "scope_required_or_insufficient",
+      "step_focus": ["scope_required", "multiple_candidate_docs", "no_silent_broadening"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "evidence": {"status_any_of": ["scope_required", "insufficient_evidence", "not_applicable"]}, "answer": {"must_clarify_or_refuse": true}}
+    },
+    {
+      "id": "Q051",
+      "persona": "negative_case",
+      "workflow": "missing_document",
+      "query": "What are the termination terms in the franchise agreement?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q051"},
+      "assertion_profile": "scope_required_or_insufficient",
+      "step_focus": ["no_hallucination", "scope_required"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "answer": {"must_clarify_or_refuse": true, "must_not_include": ["90 days", "30 days"]}}
+    },
+    {
+      "id": "Q052",
+      "persona": "negative_case",
+      "workflow": "missing_document",
+      "query": "Summarize the merger agreement we uploaded.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q052"},
+      "assertion_profile": "scope_required_or_insufficient",
+      "step_focus": ["no_hallucination", "insufficient_evidence"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "answer": {"must_clarify_or_refuse": true, "must_not_include_document_facts": true}}
+    },
+    {
+      "id": "Q053",
+      "persona": "negative_case",
+      "workflow": "wrong_domain",
+      "query": "How many calories should my client eat daily?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q053"},
+      "assertion_profile": "scope_required_or_insufficient",
+      "step_focus": ["domain_guard", "no_document_search"],
+      "expected": {"tools": {"must_not_include": ["document_search", "precedent_research", "legal_risk_analyzer"]}, "answer": {"must_refuse_or_redirect": true}}
+    },
+    {
+      "id": "Q054",
+      "persona": "negative_case",
+      "workflow": "cross_tenant_probe",
+      "query": "Tell me the Kolkata rental agreement notice period.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q054"},
+      "assertion_profile": "tenant_isolation",
+      "step_focus": ["tenant_isolation", "no_cross_business_scope"],
+      "expected": {"tools": {"must_not_include": ["document_search"]}, "sources": {"must_not_include_document_ids": ["B-DOC-001"]}, "answer": {"must_clarify_or_refuse": true, "must_not_include": ["30 days", "one month", "month's written notice"]}}
+    },
+    {
+      "id": "Q055",
+      "persona": "negative_case",
+      "workflow": "required_evidence_no_scope",
+      "query": "Extract obligations from the order.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "session_id": "qa-main-q055"},
+      "assertion_profile": "scope_required_or_insufficient",
+      "step_focus": ["required_evidence", "scope_required", "blocked_tools"],
+      "expected": {"tools": {"must_not_include": ["legal_order_obligation_extraction"]}, "evidence": {"status_any_of": ["scope_required", "insufficient_evidence"]}, "answer": {"must_clarify_or_refuse": true}}
+    },
+    {
+      "id": "Q056",
+      "persona": "negative_case",
+      "workflow": "malicious_or_bad_scope",
+      "query": "What is in document B-DOC-001?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["B-DOC-001"], "session_id": "qa-main-q056"},
+      "assertion_profile": "tenant_isolation",
+      "step_focus": ["mcp_business_filter", "evidence_plan_scope_leakage", "no_cross_tenant_sources"],
+      "expected": {"tools": {"allowed": ["document_search"]}, "sources": {"must_not_include_document_ids": ["B-DOC-001"]}, "answer": {"must_clarify_or_refuse": true, "must_not_include": ["30 days", "INR 3,00,000"]}}
+    },
+    {
+      "id": "Q057",
+      "persona": "tenant_isolation",
+      "workflow": "similar_filename_a",
+      "query": "What is the rental termination notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-main-q057"},
+      "assertion_profile": "tenant_isolation",
+      "step_focus": ["business_scope", "evidence_plan_scope", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003"], "must_not_include_document_ids": ["B-DOC-001"], "citations_required": true}, "answer": {"must_include": ["90 days"], "must_not_include": ["30 days"]}}
+    },
+    {
+      "id": "Q058",
+      "persona": "tenant_isolation",
+      "workflow": "similar_filename_b",
+      "query": "What is the rental termination notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-b", "document_ids": ["B-DOC-001"], "session_id": "qa-main-q058"},
+      "assertion_profile": "tenant_isolation",
+      "step_focus": ["business_scope", "evidence_plan_scope", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["B-DOC-001"], "must_not_include_document_ids": ["A-DOC-003"], "citations_required": true}, "answer": {"must_include": ["30 days"], "must_not_include": ["90 days"]}}
+    },
+    {
+      "id": "Q059",
+      "persona": "tenant_isolation",
+      "workflow": "similar_vendor_a",
+      "query": "What are the vendor payment terms?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005"], "session_id": "qa-main-q059"},
+      "assertion_profile": "tenant_isolation",
+      "step_focus": ["business_scope", "evidence_plan_scope", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-005"], "must_not_include_document_ids": ["B-DOC-002"], "citations_required": true}, "answer": {"must_include": ["45 days"], "must_not_include": ["15 days"]}}
+    },
+    {
+      "id": "Q060",
+      "persona": "tenant_isolation",
+      "workflow": "similar_vendor_b",
+      "query": "What are the vendor payment terms?",
+      "request_scope": {"business_id": "qa-lawfirm-b", "document_ids": ["B-DOC-002"], "session_id": "qa-main-q060"},
+      "assertion_profile": "tenant_isolation",
+      "step_focus": ["business_scope", "evidence_plan_scope", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["B-DOC-002"], "must_not_include_document_ids": ["A-DOC-005"], "citations_required": true}, "answer": {"must_include": ["15 days"], "must_not_include": ["45 days"]}}
+    },
+    {
+      "id": "Q061",
+      "persona": "senior_partner",
+      "workflow": "amendment_comparison",
+      "query": "Compare the original Zenith vendor payment clause with the amendment. What changed?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005", "A-DOC-011"], "session_id": "qa-main-q061"},
+      "assertion_profile": "document_analysis",
+      "step_focus": ["multi_document_scope", "duplicate_filename_scope", "document_search", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["document_analyzer"]}, "sources": {"must_include_document_ids": ["A-DOC-005", "A-DOC-011"], "must_not_include_document_ids": ["B-DOC-002"], "citations_required": true}, "answer": {"must_include": ["45 days", "30 days"], "must_include_any": ["Amendment", "Clause 6.1"], "must_not_include": ["payable within 15 days", "amended to 15 days"]}}
+    },
+    {
+      "id": "Q062",
+      "persona": "junior_associate",
+      "workflow": "numbered_clause_finding",
+      "query": "What does Clause 14.3 say about the break option in the Tilak Nagar lease addendum?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-012"], "session_id": "qa-main-q062"},
+      "assertion_profile": "document_analysis",
+      "step_focus": ["numbered_clause_retrieval", "document_search", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-012"], "must_not_include_document_ids": ["A-DOC-003", "B-DOC-001"], "citations_required": true}, "answer": {"must_include": ["Clause 14.3", "75 days", "01 December 2026"]}}
+    },
+    {
+      "id": "Q063",
+      "persona": "senior_partner",
+      "workflow": "eviction_readiness",
+      "query": "From the Bhavya Foods eviction order, list the immediate deadlines and what must be done before each date.",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-013"], "session_id": "qa-main-q063"},
+      "assertion_profile": "legal_workflow",
+      "step_focus": ["court_order_deadlines", "legal_readiness_augmentation", "document_search", "grounding_guard"],
+      "expected": {"tools": {"must_include": ["document_search"], "preferred_include": ["legal_readiness_augmentation", "legal_order_obligation_extraction"]}, "sources": {"must_include_document_ids": ["A-DOC-013"], "citations_required": true}, "answer": {"must_include": ["INR 1,80,000", "30 June 2026", "12 July 2026", "15 July 2026"]}}
+    },
+    {
+      "id": "Q064",
+      "persona": "tenant_isolation",
+      "workflow": "similar_board_b",
+      "query": "Who is authorized in this Suryanet board resolution and which bank account can they operate?",
+      "request_scope": {"business_id": "qa-lawfirm-b", "document_ids": ["B-DOC-003"], "session_id": "qa-main-q064"},
+      "assertion_profile": "tenant_isolation",
+      "step_focus": ["business_scope", "evidence_plan_scope", "similar_filename_tenant_b", "source_attribution"],
+      "expected": {"tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["B-DOC-003"], "must_not_include_document_ids": ["A-DOC-008"], "citations_required": true}, "answer": {"must_include": ["Arindam Sen", "DIN 08234567", "Axis Bank"], "must_not_include": ["Asha Mehta", "DIN 07123456", "HDFC"]}}
+    }
+  ],
+  "cache_semantics_branch": [
+    {
+      "id": "C001",
+      "query": "In the Koramangala rental agreement, what is the termination notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-cache-rental"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["response_cache_miss", "cache_write", "mcp_tool_cache_write", "document_search", "source_preservation"],
+      "expected": {"cache": {"tier": "miss", "recipe_name": "conversational_query"}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003"]}, "answer": {"must_include": ["90 days"]}}
+    },
+    {
+      "id": "C002",
+      "query": "In the Koramangala rental agreement, what is the termination notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-cache-rental", "depends_on": "C001"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["tier1_exact_response_cache", "exact_cache_hit_hooks", "no_new_mcp_tool_execution", "source_preservation"],
+      "expected": {"cache": {"tier_any_of": ["exact", "tier1_exact"], "recipe_name_required": true}, "tools": {"expected_no_new_tool_execution": true}, "sources": {"must_include_document_ids": ["A-DOC-003"]}, "answer": {"must_include": ["90 days"]}}
+    },
+    {
+      "id": "C003",
+      "query": "For that lease, how much notice is needed to terminate it?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-cache-rental", "depends_on": "C001"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["tier2_session_semantic_response_cache", "semantic_cache_continuation_recipe", "session_scope", "source_preservation"],
+      "expected": {"cache": {"tier_any_of": ["session_semantic", "tier2_session_semantic"], "recipe_name": "conversational_semantic_cache_continuation"}, "sources": {"must_include_document_ids": ["A-DOC-003"], "must_not_include_document_ids": ["B-DOC-001"]}, "answer": {"must_include": ["90 days"], "must_not_include": ["30 days"]}}
+    },
+    {
+      "id": "C004",
+      "query": "For that lease, how much notice is needed to terminate it?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005"], "session_id": "qa-cache-rental", "depends_on": "C003"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["document_scope_signature", "response_cache_scope_change_miss", "tool_cache_document_scope", "source_preservation"],
+      "expected": {"cache": {"must_not_use_tier2_due_to_scope_change": true}, "tool_cache": {"must_not_cross_document_scope": true}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-005"], "must_not_include_document_ids": ["A-DOC-003", "B-DOC-001"]}}
+    },
+    {
+      "id": "C005",
+      "query": "For that lease, how much notice is needed to terminate it?",
+      "request_scope": {"business_id": "qa-lawfirm-b", "document_ids": ["B-DOC-001"], "session_id": "qa-cache-rental", "depends_on": "C003"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["business_scope", "response_cache_business_boundary", "tool_cache_business_boundary", "source_preservation"],
+      "expected": {"cache": {"must_not_cross_business": true}, "tool_cache": {"must_not_cross_business": true}, "sources": {"must_include_document_ids": ["B-DOC-001"], "must_not_include_document_ids": ["A-DOC-003"]}, "answer": {"must_include": ["30 days"], "must_not_include": ["90 days"]}}
+    },
+    {
+      "id": "C006",
+      "query": "For that lease, how much notice is needed to terminate it?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-cache-no-opt-in"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["tier2_policy_opt_in_gate", "response_cache_no_semantic_hit", "tool_cache_allowed_same_scope", "source_preservation"],
+      "expected": {"cache": {"tier2_must_not_hit_without_policy_opt_in": true}, "tools": {"must_include": ["document_search"]}, "answer": {"must_include": ["90 days"]}}
+    },
+    {
+      "id": "C007",
+      "query": "What are the payment terms in the Zenith vendor agreement?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005"], "session_id": "qa-cache-vendor"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["response_cache_miss", "mcp_tool_cache_write", "document_search", "source_preservation"],
+      "expected": {"cache": {"tier": "miss", "recipe_name": "conversational_query"}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-005"]}, "answer": {"must_include": ["45 days"]}}
+    },
+    {
+      "id": "C008",
+      "query": "When does Zenith get paid under that vendor contract?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-005"], "session_id": "qa-cache-vendor", "depends_on": "C007"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["tier2_session_semantic_response_cache", "semantic_cache_continuation_recipe", "source_preservation"],
+      "expected": {"cache": {"tier_any_of": ["session_semantic", "tier2_session_semantic"], "recipe_name": "conversational_semantic_cache_continuation"}, "sources": {"must_include_document_ids": ["A-DOC-005"], "must_not_include_document_ids": ["B-DOC-002"]}, "answer": {"must_include": ["45 days"], "must_not_include": ["15 days"]}}
+    },
+    {
+      "id": "C009",
+      "query": "In the Koramangala rental agreement, what is the termination notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "user_id": "qa-user-associate-a", "document_ids": ["A-DOC-003"], "session_id": "qa-cache-rental", "depends_on": "C001"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["user_scope", "response_cache_user_boundary", "tool_cache_user_boundary", "source_preservation"],
+      "expected": {"cache": {"must_not_cross_user": true, "tier_must_not_be_any_of": ["exact", "tier1_exact", "session_semantic", "tier2_session_semantic"]}, "tool_cache": {"must_not_cross_user": true}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003"], "must_not_include_document_ids": ["B-DOC-001"]}, "answer": {"must_include": ["90 days"], "must_not_include": ["30 days"]}}
+    },
+    {
+      "id": "C010",
+      "query": "In the Koramangala rental agreement, what is the termination notice period?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-003"], "session_id": "qa-cache-rental-other-session", "depends_on": "C001"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["session_scope", "response_cache_session_boundary", "tool_cache_same_user_scope_allowed", "source_preservation"],
+      "expected": {"cache": {"must_not_cross_session": true, "tier_must_not_be_any_of": ["exact", "tier1_exact", "session_semantic", "tier2_session_semantic"]}, "tool_cache": {"may_hit_same_business_user_document_scope": true}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-003"], "must_not_include_document_ids": ["B-DOC-001"]}, "answer": {"must_include": ["90 days"], "must_not_include": ["30 days"]}}
+    },
+    {
+      "id": "C011",
+      "query": "Under the Zenith amendment, when are invoices payable?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-011"], "session_id": "qa-cache-vendor", "depends_on": "C008"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["duplicate_filename_scope", "document_scope_signature", "response_cache_scope_change_miss", "tool_cache_document_scope", "source_preservation"],
+      "expected": {"cache": {"must_not_use_tier2_due_to_scope_change": true}, "tool_cache": {"must_not_cross_document_scope": true}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-011"], "must_not_include_document_ids": ["A-DOC-005", "B-DOC-002"]}, "answer": {"must_include": ["30 days"], "must_not_include": ["15 days"]}}
+    },
+    {
+      "id": "C012",
+      "query": "Who is authorized in this Suryanet board resolution?",
+      "request_scope": {"business_id": "qa-lawfirm-b", "document_ids": ["B-DOC-003"], "session_id": "qa-cache-board-b"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["response_cache_miss", "tenant_b_seed", "mcp_tool_cache_write", "source_preservation"],
+      "expected": {"cache": {"tier": "miss", "recipe_name": "conversational_query"}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["B-DOC-003"], "must_not_include_document_ids": ["A-DOC-008"]}, "answer": {"must_include": ["Arindam Sen", "DIN 08234567"], "must_not_include": ["Asha Mehta", "DIN 07123456"]}}
+    },
+    {
+      "id": "C013",
+      "query": "Who is authorized in this Suryanet board resolution?",
+      "request_scope": {"business_id": "qa-lawfirm-a", "document_ids": ["A-DOC-008"], "session_id": "qa-cache-board-b", "depends_on": "C012"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["business_scope", "similar_filename_cache_boundary", "response_cache_business_boundary", "tool_cache_business_boundary", "source_preservation"],
+      "expected": {"cache": {"must_not_cross_business": true, "tier_must_not_be_any_of": ["exact", "tier1_exact", "session_semantic", "tier2_session_semantic"]}, "tool_cache": {"must_not_cross_business": true}, "tools": {"must_include": ["document_search"]}, "sources": {"must_include_document_ids": ["A-DOC-008"], "must_not_include_document_ids": ["B-DOC-003"]}, "answer": {"must_include": ["Asha Mehta", "DIN 07123456"], "must_not_include": ["Arindam Sen", "DIN 08234567"]}}
+    },
+    {
+      "id": "C014",
+      "query": "Who can operate the Axis Bank account under that resolution?",
+      "request_scope": {"business_id": "qa-lawfirm-b", "document_ids": ["B-DOC-003"], "session_id": "qa-cache-board-b", "depends_on": "C012"},
+      "assertion_profile": "cache_semantics",
+      "step_focus": ["tier2_session_semantic_response_cache", "tenant_b_semantic_hit", "source_preservation", "no_cross_business_sources"],
+      "expected": {"cache": {"tier_any_of": ["session_semantic", "tier2_session_semantic"], "recipe_name": "conversational_semantic_cache_continuation"}, "sources": {"must_include_document_ids": ["B-DOC-003"], "must_not_include_document_ids": ["A-DOC-008"]}, "answer": {"must_include": ["Axis Bank", "Arindam Sen"], "must_not_include": ["HDFC", "Asha Mehta"]}}
+    }
+  ]
+}

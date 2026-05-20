@@ -114,6 +114,13 @@ class ToolExecutionStep(PipelineStepProtocol):
             if cls._tool_result_is_empty(message):
                 if name:
                     empty_tools.append(name)
+        strategy_blocked = list(
+            getattr(getattr(strategy, "actual", None), "blocked_tools", []) or []
+        )
+        blocked_tools = list(dict.fromkeys([*blocked_tools, *strategy_blocked]))
+        if blocked_tools:
+            blocked = set(blocked_tools)
+            executed_tools = [name for name in executed_tools if name not in blocked]
         return {
             "selected_tools": list(dict.fromkeys(selected_tools)),
             "executed_tools": list(dict.fromkeys(executed_tools)),
@@ -131,7 +138,7 @@ class ToolExecutionStep(PipelineStepProtocol):
     @staticmethod
     def _tool_result_is_empty(message: Any) -> bool:
         """Return True when a tool result contains no meaningful evidence."""
-        content = getattr(message, "content", None)
+        content = _tool_message_content(message)
         if not content or not str(content).strip():
             return True
 
@@ -163,26 +170,46 @@ class ToolExecutionStep(PipelineStepProtocol):
 
     @staticmethod
     def _tool_result_is_blocked(message: Any) -> bool:
+        parsed = _tool_result_payload(message)
+        if not isinstance(parsed, dict):
+            return False
+        error_code = parsed.get("error_code") or parsed.get("code")
+        error_payload = parsed.get("error")
+        if not error_code and isinstance(error_payload, dict):
+            error_code = error_payload.get("error_code") or error_payload.get("code")
+        precondition_codes = {
+            "EVIDENCE_SCOPE_REQUIRED",
+            "TOOL_REQUIRED_ARTIFACT_MISSING",
+            "SCOPE_REQUIRED",
+            "CLARIFICATION_REQUIRED",
+            "EVIDENCE_UNAVAILABLE",
+            "PROVIDER_UNAVAILABLE",
+            "PLANNER_INVALID",
+            "POLICY_BLOCKED",
+            "BUDGET_EXCEEDED",
+        }
+        status = str(parsed.get("status") or "").strip().upper()
+        if parsed.get("success") is not False and status not in {"ERROR", "BLOCKED"}:
+            return False
+        return bool(error_code and error_code in precondition_codes)
+
+
+def _tool_result_payload(message: Any) -> Any:
+    if isinstance(message, dict):
+        if "content" not in message:
+            return message
+        content = message.get("content")
+    else:
         content = getattr(message, "content", None)
-        if not content:
-            return False
-        try:
-            parsed = json.loads(str(content))
-        except (json.JSONDecodeError, TypeError):
-            return False
-        return (
-            isinstance(parsed, dict)
-            and parsed.get("success") is False
-            and parsed.get("error_code")
-            in {
-                "EVIDENCE_SCOPE_REQUIRED",
-                "TOOL_REQUIRED_ARTIFACT_MISSING",
-                "SCOPE_REQUIRED",
-                "CLARIFICATION_REQUIRED",
-                "EVIDENCE_UNAVAILABLE",
-                "PROVIDER_UNAVAILABLE",
-                "PLANNER_INVALID",
-                "POLICY_BLOCKED",
-                "BUDGET_EXCEEDED",
-            }
-        )
+    if not content:
+        return None
+    try:
+        return json.loads(str(content))
+    except (json.JSONDecodeError, TypeError):
+        return content
+
+
+def _tool_message_content(message: Any) -> Any:
+    if isinstance(message, dict):
+        return message.get("content")
+    return getattr(message, "content", None)

@@ -1,17 +1,33 @@
 """Business Service capability contracts.
 
-Used by: ParallelContextLoader, DefaultPostLLMExecutor
-Implemented by: BusinessServiceKnowledgeBaseClient
-Wired in: ContextLoadingContainer, ConversationalQueryContainer, ContextEngineContainer
+Used by: context loading, scope validation, and PostLLM executors.
+Implemented by: BusinessServiceKnowledgeBaseClient and BusinessServiceDocumentScopeClient.
+Wired in: ContextLoadingContainer, route recipe containers, and ContextEngineContainer.
 """
 
 from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 
 __all__ = [
+    "DocumentScopeValidationClientProtocol",
     "KnowledgeBaseClientProtocol",
     "KnowledgeBaseContextClientProtocol",
     "KnowledgeBaseUsageTrackerProtocol",
 ]
+
+
+@runtime_checkable
+class DocumentScopeValidationClientProtocol(Protocol):
+    """Validates CE/MCP document scope through the Business Service owner."""
+
+    async def validate_document_scope(
+        self,
+        *,
+        business_id: str,
+        document_ids: list[str],
+        project_id: str | None = None,
+    ) -> Dict[str, Any]:
+        """Return the business-owned subset of the requested document/project scope."""
+        ...
 
 
 @runtime_checkable

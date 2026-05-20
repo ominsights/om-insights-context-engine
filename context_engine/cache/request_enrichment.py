@@ -23,7 +23,7 @@ async def inject_recent_messages(*, request: Request, session_store) -> None:
 			user_msgs = [
 				msg.content
 				for msg in (context.history or [])
-				if getattr(msg, "role", "") == "user"
+				if str(getattr(msg, "role", "") or "").lower() in {"user", "human"}
 			]
 			if user_msgs:
 				if not request.metadata:

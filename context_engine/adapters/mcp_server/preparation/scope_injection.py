@@ -19,7 +19,18 @@ def inject_request_filters(client, tool_calls: list[dict], tool_by_name: dict, r
 			continue
 		if tc.get("args") is None:
 			tc["args"] = {}
+		_remove_conflicting_selector_scope(tc["args"], declared_filters)
 		tc["args"].update(declared_filters)
+
+
+def _remove_conflicting_selector_scope(args: dict, trusted_filters: dict) -> None:
+	"""Make request scope authoritative over LLM-proposed tool-call scope."""
+	if not args:
+		return
+	if trusted_filters.get("document_ids") and "document_id" not in trusted_filters:
+		args.pop("document_id", None)
+	if trusted_filters.get("document_id"):
+		args.pop("document_ids", None)
 
 
 def inject_request_document_scope(

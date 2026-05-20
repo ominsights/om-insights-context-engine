@@ -11,6 +11,7 @@ from context_engine.pipeline.runner import PipelineRunner
 from context_engine.pipeline.steps.pre_llm import (
     ContextNeedsStep,
     MCPContextAssemblyStep,
+    ScopeValidationStep,
     ToolResultPreLLMResultStep,
     ToolExecutionStep,
 )
@@ -21,6 +22,7 @@ def build_structured_extraction_pre_llm_runner(
     mcp_assembler: MCPContextAssemblerProtocol,
     tool_executor: ToolExecutorProtocol,
     context_needs_detector: Optional[ContextNeedsDetectorProtocol],
+    scope_validator: object | None = None,
 ) -> PipelineRunner:
     """Build the lean structured-extraction Pre-LLM profile."""
 
@@ -28,6 +30,7 @@ def build_structured_extraction_pre_llm_runner(
         name="structured_extraction_pre_llm",
         steps=[
             ContextNeedsStep(context_needs_detector),
+            ScopeValidationStep(scope_validator),
             MCPContextAssemblyStep(mcp_assembler),
             ToolExecutionStep(tool_executor),
             ToolResultPreLLMResultStep(),

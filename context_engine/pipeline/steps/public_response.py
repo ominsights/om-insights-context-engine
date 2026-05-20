@@ -44,7 +44,7 @@ class PublicResponseStep(PipelineStepProtocol):
             preferred_tools=(
                 getattr(context.pre_llm_result.mcp_context, "_tool_stage_summary", {})
                 or {}
-            ).get("selected_tools", []),
+            ).get("executed_tools", []),
         )
         context.response_bundle = InternalResponseBundle(
             public=public,
