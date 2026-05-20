@@ -36,8 +36,8 @@ python3 -m tests.integration.run --execute-live --run-id qa-full-local
 
 The default `all` phase requires `--execute-live`; it runs the CP5 clean/seed/FP
 ingestion/vector-readiness gate and then the CP6 live CE query matrix. Use
-`--phase cp5`, `--phase cp6`, or `--phase cp7` only when you intentionally want
-to resume a specific checkpoint.
+`--phase cp5`, `--phase cp6`, `--phase cp7`, or `--phase cp8` only when you
+intentionally want to resume a specific checkpoint.
 
 CP5 live setup gate:
 
@@ -69,3 +69,12 @@ python3 -m tests.integration.run --phase cp7 --source-run-id qa-cp6-local --run-
 CP7 is non-mutating. It reads a completed CP6 report directory, groups runtime
 findings by pipeline step, checks contamination and cache-boundary signals, and
 writes `cp7_runtime_findings.json` plus `CP7_RUNTIME_ANALYSIS.md`.
+
+CP8 final QA report:
+
+```bash
+python3 -m tests.integration.run --phase cp8 --source-run-id qa-cp7-local --run-id qa-cp8-local
+```
+
+CP8 is non-mutating. It reads a completed CP7 report directory and writes the
+final production-readiness report plus `YASH_HUMAN_FOR_REVIEW.md`.

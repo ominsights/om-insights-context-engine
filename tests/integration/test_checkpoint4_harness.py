@@ -4,6 +4,7 @@ from pathlib import Path
 from tests.integration.ce_smoke import build_ce_smoke_request
 from tests.integration.config import IntegrationConfig
 from tests.integration.cp7_runtime_analysis import run_cp7_runtime_analysis
+from tests.integration.cp8_final_report import run_cp8_final_report
 from tests.integration.fixture_generation import generate_fixture_documents
 from tests.integration.log_analysis import _issues_from_text
 from tests.integration.manifest_io import load_json_file
@@ -273,6 +274,62 @@ def test_cp7_runtime_analysis_counts_only_real_provider_429s(tmp_path: Path):
     assert findings["metrics"]["query_windows_with_429"] == 1
     assert findings["pipeline_findings"]["mcp_tool_selection_execution"]["query_ids"] == ["Q036"]
     assert findings["cp8_readiness"]["p1_followup_query_ids"] == ["Q036"]
+
+
+def test_cp8_final_report_writes_human_review_file(tmp_path: Path):
+    source_dir = tmp_path / "reports" / "qa-cp7-source"
+    source_dir.mkdir(parents=True)
+    (source_dir / "cp7_runtime_findings.json").write_text(
+        json.dumps(
+            {
+                "source_run_id": "qa-cp6-source",
+                "metrics": {
+                    "total_queries": 2,
+                    "verdict_counts": {"PASS": 1, "FAIL": 1},
+                    "known_answer_pass": 1,
+                    "known_answer_total": 1,
+                    "tool_selection_clean": 1,
+                    "tool_selection_total": 2,
+                    "citation_source_clean": 1,
+                    "citation_source_required": 2,
+                    "evidence_scope_clean": 2,
+                    "evidence_scope_total": 2,
+                    "tenant_isolation_pass": 1,
+                    "tenant_isolation_total": 1,
+                    "response_cache_exact_hits": 1,
+                    "response_cache_semantic_hits": 0,
+                    "latency_p95_ms": 1000,
+                    "latency_max_ms": 1200,
+                    "provider_429_retry_count": 0,
+                    "query_windows_with_429": 0,
+                },
+                "contamination_checks": {"verdict": "pass", "wrong_business_source_or_plan_ids": []},
+                "cp8_readiness": {
+                    "hard_blockers": [],
+                    "p1_followup_query_ids": ["Q036"],
+                    "ready_for_cp8": True,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    config = IntegrationConfig(
+        repo_root=tmp_path,
+        run_id="qa-cp8-out",
+        corpus_manifest_path=tmp_path / "corpus.json",
+        query_matrix_path=tmp_path / "queries.json",
+        generated_root=tmp_path / "generated",
+        reports_root=tmp_path / "reports",
+    )
+
+    payload = run_cp8_final_report(config=config, source_run_id="qa-cp7-source")
+
+    report = Path(payload["reports"]["final_report"])
+    human = Path(payload["reports"]["human_review"])
+    assert report.exists()
+    assert human.exists()
+    assert "court-prep trustworthy" in human.read_text(encoding="utf-8")
+    assert payload["verdict"] == "ready_for_cp8_with_p1_followups"
 
 
 def _cp7_record(query_id: str, verdict: str, log_path: Path, *, log_issues=None) -> dict:
