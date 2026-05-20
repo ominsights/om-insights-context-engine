@@ -133,7 +133,7 @@ class ContextEngineContainer(CoreInfraContainer):
     prompt_builder = fusion.prompt_builder
     context_plan_refiner = fusion.context_plan_refiner
     context_needs_detector = fusion.context_needs_detector
-    active_focus_resolver = fusion.active_focus_resolver
+    scope_continuity_resolver = fusion.scope_continuity_resolver
     mcp_context_assembler = fusion.mcp_context_assembler
 
     # Step 4: Request-aware model selection. Provider clients stay in CoreInfraContainer.
@@ -191,7 +191,7 @@ class ContextEngineContainer(CoreInfraContainer):
         scope_validator=document_scope_validator,
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
-        active_focus_resolver=active_focus_resolver,
+        scope_continuity_resolver=scope_continuity_resolver,
         default_llm=CoreInfraContainer.llm,
         refinement_llm=CoreInfraContainer.refinement_llm,
         model_selector=model_selector,

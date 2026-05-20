@@ -46,6 +46,10 @@ def has_filter_scope(filters: dict[str, Any]) -> bool:
 
 
 def has_active_document_scope(mcp_context: Any) -> bool:
+    return has_active_evidence_scope(mcp_context)
+
+
+def has_active_evidence_scope(mcp_context: Any) -> bool:
     active_focus = (getattr(mcp_context, "memory", {}) or {}).get("active_focus")
     if not isinstance(active_focus, dict):
         return False
@@ -54,6 +58,8 @@ def has_active_document_scope(mcp_context: Any) -> bool:
         return bool(active_focus.get("document_id"))
     if focus_type == "multi_document":
         return bool(active_focus.get("document_ids"))
+    if focus_type == "project":
+        return bool(active_focus.get("project_id"))
     return False
 
 
@@ -65,7 +71,7 @@ def has_trusted_document_scope(request: Any) -> bool:
 def has_concrete_evidence_scope(request: Any, mcp_context: Any | None = None) -> bool:
     if has_trusted_document_scope(request):
         return True
-    return has_active_document_scope(mcp_context) if mcp_context is not None else False
+    return has_active_evidence_scope(mcp_context) if mcp_context is not None else False
 
 
 def trusted_document_filenames(request: Any) -> list[str]:

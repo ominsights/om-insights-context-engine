@@ -2,7 +2,7 @@
 
 import re
 
-from context_engine.scope import has_active_document_scope, request_filters
+from context_engine.scope import has_active_evidence_scope, request_filters
 
 
 def request_document_scope_values(mcp_context) -> list[str]:
@@ -12,8 +12,11 @@ def request_document_scope_values(mcp_context) -> list[str]:
 	values.extend(_list_value(filters.get("document_ids")))
 	values.extend(_list_value(filters.get("document_id")))
 	active_focus = (getattr(mcp_context, "memory", {}) or {}).get("active_focus")
-	if isinstance(active_focus, dict) and active_focus.get("focus_type") == "multi_document":
-		values.extend(active_focus.get("document_ids") or [])
+	if isinstance(active_focus, dict):
+		if active_focus.get("focus_type") == "multi_document":
+			values.extend(active_focus.get("document_ids") or [])
+		elif active_focus.get("focus_type") == "project":
+			values.extend(active_focus.get("document_ids") or [])
 	normalized = []
 	seen = set()
 	for value in values:
@@ -29,6 +32,15 @@ def active_document_value(mcp_context) -> str | None:
 	active_focus = (getattr(mcp_context, "memory", {}) or {}).get("active_focus")
 	if isinstance(active_focus, dict) and active_focus.get("focus_type") == "document":
 		value = active_focus.get("document_id")
+		text = str(value or "").strip()
+		return text or None
+	return None
+
+
+def active_project_value(mcp_context) -> str | None:
+	active_focus = (getattr(mcp_context, "memory", {}) or {}).get("active_focus")
+	if isinstance(active_focus, dict) and active_focus.get("focus_type") == "project":
+		value = active_focus.get("project_id")
 		text = str(value or "").strip()
 		return text or None
 	return None
@@ -53,7 +65,7 @@ def supports_document_list_scope(client, tool) -> bool:
 
 
 def has_active_scope(mcp_context) -> bool:
-	return has_active_document_scope(mcp_context)
+	return has_active_evidence_scope(mcp_context)
 
 
 def _list_value(value) -> list:

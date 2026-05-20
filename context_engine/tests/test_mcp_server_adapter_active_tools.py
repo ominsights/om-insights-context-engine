@@ -735,15 +735,73 @@ def test_prepare_tool_calls_fills_missing_args_from_schema_defaults_not_query_ke
 	assert prepared[0]["args"]["query"] == "Extract the key obligations from the order."
 
 
-def test_preferred_categories_include_extraction_for_legal_workflows():
+def test_preferred_categories_are_scope_aware_and_include_research():
 	client=_client_for_preparation_tests()
 
 	assert client.selection._preferred_categories_for_strategy(
 		ContextStrategyTrace(query_type="factual")
-	) == ["retrieval", "search", "analysis", "extraction", "lookup"]
+	) == ["research", "lookup", "analysis", "retrieval", "search", "extraction"]
+	assert client.selection._preferred_categories_for_strategy(
+		ContextStrategyTrace(query_type="factual", is_document_scoped=True),
+		request=SimpleNamespace(filters={"document_id": "doc-1"}),
+	) == ["retrieval", "search", "lookup", "analysis", "extraction", "research"]
+	assert client.selection._preferred_categories_for_strategy(
+		ContextStrategyTrace(query_type="factual", is_document_scoped=True),
+		request=SimpleNamespace(filters={}),
+	) == ["research", "lookup", "analysis", "retrieval", "search", "extraction"]
 	assert client.selection._preferred_categories_for_strategy(
 		ContextStrategyTrace(query_type="analytical")
-	) == ["analysis", "extraction", "retrieval", "search", "lookup"]
+	) == ["analysis", "research", "lookup", "retrieval", "search", "extraction"]
+	assert client.selection._preferred_categories_for_strategy(
+		ContextStrategyTrace(query_type="analytical", is_document_scoped=True),
+		request=SimpleNamespace(filters={"project_id": "project-1"}),
+	) == ["analysis", "extraction", "retrieval", "search", "research", "lookup"]
+	assert client.selection._preferred_categories_for_strategy(
+		ContextStrategyTrace(query_type="generative")
+	) == ["generation", "research", "analysis", "lookup", "retrieval", "search", "extraction"]
+
+
+def test_tool_category_ranking_prefers_research_before_document_retrieval_when_unscoped():
+	client=_client_for_preparation_tests()
+	tools=[
+		SimpleNamespace(name="document_search", metadata={"mcp_tool": {"category": "retrieval"}}),
+		SimpleNamespace(name="order_extraction", metadata={"mcp_tool": {"category": "extraction"}}),
+		SimpleNamespace(name="risk_analyzer", metadata={"mcp_tool": {"category": "analysis"}}),
+		SimpleNamespace(name="precedent_research", metadata={"mcp_tool": {"category": "research"}}),
+	]
+	preferred=client.selection._preferred_categories_for_strategy(ContextStrategyTrace(query_type="factual"))
+
+	ranked=client.selection._rank_tools_for_strategy(tools, preferred)
+
+	assert [tool.name for tool in ranked] == [
+		"precedent_research",
+		"risk_analyzer",
+		"document_search",
+		"order_extraction",
+	]
+
+
+def test_tool_category_ranking_prefers_document_retrieval_when_scope_is_concrete():
+	client=_client_for_preparation_tests()
+	tools=[
+		SimpleNamespace(name="precedent_research", metadata={"mcp_tool": {"category": "research"}}),
+		SimpleNamespace(name="risk_analyzer", metadata={"mcp_tool": {"category": "analysis"}}),
+		SimpleNamespace(name="document_search", metadata={"mcp_tool": {"category": "retrieval"}}),
+		SimpleNamespace(name="order_extraction", metadata={"mcp_tool": {"category": "extraction"}}),
+	]
+	preferred=client.selection._preferred_categories_for_strategy(
+		ContextStrategyTrace(query_type="factual", is_document_scoped=True),
+		request=SimpleNamespace(filters={"document_id": "doc-1"}),
+	)
+
+	ranked=client.selection._rank_tools_for_strategy(tools, preferred)
+
+	assert [tool.name for tool in ranked] == [
+		"document_search",
+		"risk_analyzer",
+		"order_extraction",
+		"precedent_research",
+	]
 
 
 def test_result_budget_hints_respect_tool_schema_maximum():
@@ -1660,6 +1718,46 @@ def test_optional_evidence_tool_materializes_with_active_focus_scope():
 	assert inserted == ["document_search"]
 	assert updated[0]["name"] == "document_search"
 	assert updated[0]["args"]["document_ids"] == ["doc-prior"]
+	assert updated[1]["_optional_materialized_artifacts"] == ["evidence_chunks"]
+	assert warnings[-1]["code"] == "AUTO_MATERIALIZATION_APPLIED"
+
+
+def test_optional_evidence_tool_materializes_with_active_project_scope():
+	client=_client_for_preparation_tests()
+	provider=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"input_schema": {"properties": {"query": {}, "project_id": {}, "limit": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="research_tool",
+		metadata={"mcp_tool": {
+			"category": "research",
+			"side_effect": "read",
+			"requires": [],
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+			"input_schema": {"properties": {"query": {}}},
+		}},
+	)
+	tool_calls=[{"name": "research_tool", "args": {"query": "tell me more"}, "id": "call-1"}]
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="tell me more", filters={}, metadata={}),
+		policy=None,
+		memory={"active_focus": {"focus_type": "project", "project_id": "proj-prior"}},
+	)
+
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
+		tool_calls, [provider, consumer], {"document_search": provider, "research_tool": consumer}, mcp_context)
+
+	assert inserted == ["document_search"]
+	assert updated[0]["name"] == "document_search"
+	assert updated[0]["args"]["project_id"] == "proj-prior"
 	assert updated[1]["_optional_materialized_artifacts"] == ["evidence_chunks"]
 	assert warnings[-1]["code"] == "AUTO_MATERIALIZATION_APPLIED"
 

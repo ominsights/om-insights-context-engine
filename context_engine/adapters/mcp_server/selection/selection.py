@@ -113,7 +113,7 @@ class ToolSelection(ToolStageDelegate):
 									 context_strategy) -> tuple:
 		"""Run LLM tool selection with deadline-aware fail-open behavior."""
 		system_tools = [t for t in tools if self._is_auto_selectable_tool(t)]
-		preferred_categories = self._preferred_categories_for_strategy(context_strategy)
+		preferred_categories = self._preferred_categories_for_strategy(context_strategy, request=request)
 		system_tools = self._rank_tools_for_strategy(system_tools, preferred_categories)
 		if not system_tools:
 			return None, [], [self._stage_warning("NO_SYSTEM_TOOLS_AVAILABLE",
@@ -155,17 +155,35 @@ class ToolSelection(ToolStageDelegate):
 
 		return selection.get("selection_message"), selection.get("tool_calls", []), []
 
-	def _preferred_categories_for_strategy(self, context_strategy) -> list[str]:
+	def _preferred_categories_for_strategy(self, context_strategy, *, request=None) -> list[str]:
 		query_type = getattr(context_strategy, "query_type", "unknown") if context_strategy else "unknown"
 		if query_type == "conversational":
 			return []
+		has_evidence_scope = self._has_concrete_evidence_scope(context_strategy, request=request)
 		if query_type in {"factual", "follow_up"}:
-			return ["retrieval", "search", "analysis", "extraction", "lookup"]
+			if has_evidence_scope:
+				return ["retrieval", "search", "lookup", "analysis", "extraction", "research"]
+			return ["research", "lookup", "analysis", "retrieval", "search", "extraction"]
 		if query_type in {"analytical", "comparative"}:
-			return ["analysis", "extraction", "retrieval", "search", "lookup"]
+			if has_evidence_scope:
+				return ["analysis", "extraction", "retrieval", "search", "research", "lookup"]
+			return ["analysis", "research", "lookup", "retrieval", "search", "extraction"]
 		if query_type == "generative":
-			return ["generation", "retrieval", "search", "analysis", "extraction"]
+			if has_evidence_scope:
+				return ["generation", "retrieval", "search", "analysis", "extraction", "research"]
+			return ["generation", "research", "analysis", "lookup", "retrieval", "search", "extraction"]
 		return []
+
+	@staticmethod
+	def _has_concrete_evidence_scope(context_strategy, *, request=None) -> bool:
+		"""Return whether this turn has executable document/project scope."""
+		if request is not None and has_trusted_document_scope(request):
+			return True
+		if not context_strategy:
+			return False
+		active_focus = getattr(context_strategy, "active_focus", None)
+		focus_type = getattr(active_focus, "focus_type", None)
+		return focus_type in {"document", "multi_document", "project"}
 
 	def _rank_tools_for_strategy(self, tools: list, preferred_categories: list[str]) -> list:
 		if not tools or not preferred_categories:

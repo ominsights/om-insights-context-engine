@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 QueryType = Literal["factual", "analytical", "comparative", "generative", "follow_up", "conversational", "unknown"]
 LayoutHint = Literal["standard", "evidence_first", "brief_plus_evidence", "minimal"]
-FocusType = Literal["document", "multi_document"]
+FocusType = Literal["document", "multi_document", "project", "empty_document_scope"]
 
 
 class ActiveFocus(BaseModel):
@@ -15,8 +15,11 @@ class ActiveFocus(BaseModel):
 
 	focus_type: FocusType=Field("document", description="Current working-memory focus shape.")
 	document_id: Optional[str]=Field(None, description="Focused document identifier when available.")
+	document_ids: List[str]=Field(default_factory=list, description="Focused document identifiers for multi-document scope.")
+	project_id: Optional[str]=Field(None, description="Focused project identifier when available.")
 	document_filename: Optional[str]=Field(None, description="Focused document filename when available.")
 	document_filenames: List[str]=Field(default_factory=list, description="Focused filenames for multi-document scope.")
+	labels: List[str]=Field(default_factory=list, description="Response-safe labels used for scope disambiguation.")
 	entity_markers: List[str]=Field(default_factory=list, description="High-signal markers already present in context.")
 	source: str=Field("unknown", description="How the active focus was derived.")
 	confidence: float=Field(0.0, ge=0.0, le=1.0)
@@ -104,6 +107,13 @@ class ContextStrategyActual(BaseModel):
 	scope_validation_status: Optional[str]=None
 	scope_rejected_document_count: int=0
 	scope_project_owned: Optional[bool]=None
+	scope_decision: Optional[str]=None
+	scope_decision_source: Optional[str]=None
+	scope_decision_reason: Optional[str]=None
+	scope_decision_confidence: Optional[float]=None
+	scope_age_turns: Optional[int]=None
+	scope_ledger_size: int=0
+	scope_candidates: List[Dict[str, Any]]=Field(default_factory=list)
 	llm_tier: Optional[str]=None
 	llm_model_label: Optional[str]=None
 	llm_timeout_seconds: Optional[float]=None

@@ -152,11 +152,12 @@ async def test_persist_turn_full_mode_keeps_session_and_reports_partial_on_mongo
     assert result["session_checkpoint_persisted"] is False
     assert result["errors"] == ["session_checkpoint_persist_failed"]
     assert context is not None
-    assert context.history[-1].meta == {
-        "tools_used": ["document_search"],
-        "document_id": "doc-1",
-        "documents_referenced": ["contract.pdf"],
-    }
+    assert context.history[-1].meta["tools_used"] == ["document_search"]
+    assert context.history[-1].meta["document_id"] == "doc-1"
+    assert context.history[-1].meta["documents_referenced"] == ["contract.pdf"]
+    assert context.history[-1].meta["scope"]["scope_type"] == "document"
+    assert context.history[-1].meta["scope"]["document_id"] == "doc-1"
+    assert context.history[-1].meta["scope_source"] == "request_filters"
 
 
 @pytest.mark.asyncio

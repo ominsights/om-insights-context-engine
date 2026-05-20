@@ -25,12 +25,12 @@ DOMAIN_PROTOCOLS = {
         "EvalEventStoreProtocol",
     ],
     "context_engine.fusion.protocols": [
-        "ActiveFocusResolverProtocol",
         "ContextNeedsDetectorProtocol",
         "ContextPlanRefinerProtocol",
         "MCPContextAssemblerProtocol",
         "MessageBuilderProtocol",
         "PromptBuilderProtocol",
+        "ScopeContinuityResolverProtocol",
     ],
     "context_engine.grounding.protocols": [
         "AnswerGroundingGuardProtocol",

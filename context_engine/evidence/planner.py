@@ -596,14 +596,18 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 		active_focus = (getattr(mcp_context, "memory", {}) or {}).get("active_focus")
 		if isinstance(active_focus, dict):
 			focus_type = active_focus.get("focus_type")
+			focus_project = str(active_focus.get("project_id") or "").strip() or None
 			if focus_type == "document":
 				focus_doc = str(active_focus.get("document_id") or "").strip()
 				if focus_doc:
-					return EvidenceScope(document_id=focus_doc, scope_source=str(active_focus.get("source") or "active_focus"))
+					return EvidenceScope(document_id=focus_doc, project_id=focus_project, scope_source=str(active_focus.get("source") or "active_focus"))
 			if focus_type == "multi_document":
 				focus_docs = self._normalize_list(active_focus.get("document_ids"))
 				if focus_docs:
-					return EvidenceScope(document_ids=focus_docs, scope_source=str(active_focus.get("source") or "active_focus"))
+					return EvidenceScope(document_ids=focus_docs, project_id=focus_project, scope_source=str(active_focus.get("source") or "active_focus"))
+			if focus_type == "project" and focus_project:
+				focus_docs = self._normalize_list(active_focus.get("document_ids"))
+				return EvidenceScope(document_ids=focus_docs, project_id=focus_project, scope_source=str(active_focus.get("source") or "active_focus"))
 		return EvidenceScope(scope_source="none")
 
 	def _budget_from_contract(self, contract: dict[str, Any]) -> EvidenceBudget:

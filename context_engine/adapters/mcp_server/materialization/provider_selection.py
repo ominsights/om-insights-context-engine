@@ -3,7 +3,13 @@
 from context_engine.scope import has_trusted_document_scope
 
 from .artifact_contracts import provided_artifacts, required_artifacts
-from .scope_values import active_document_value, has_active_scope, request_document_scope_values, supports_document_list_scope
+from .scope_values import (
+	active_document_value,
+	active_project_value,
+	has_active_scope,
+	request_document_scope_values,
+	supports_document_list_scope,
+)
 
 
 def auto_materialization_base_args(client, mcp_context, tool_calls: list[dict], provider=None) -> dict:
@@ -40,6 +46,14 @@ def auto_materialization_base_args(client, mcp_context, tool_calls: list[dict], 
 				base_args.setdefault("document_ids", [focused_document])
 		else:
 			base_args.setdefault("document_id", focused_document)
+	focused_project = active_project_value(mcp_context)
+	if focused_project:
+		if provider:
+			properties = client._tool_input_properties(provider)
+			if "project_id" in properties:
+				base_args.setdefault("project_id", focused_project)
+		else:
+			base_args.setdefault("project_id", focused_project)
 	if (
 		provider
 		and (has_trusted_document_scope(request) or has_active_scope(mcp_context))

@@ -29,7 +29,7 @@ def _provider():
 	return _tool("document_search", {
 		"side_effect": "read",
 		"provides": ["evidence_chunks"],
-		"input_schema": {"properties": {"query": {}, "document_ids": {}, "limit": {}}},
+		"input_schema": {"properties": {"query": {}, "document_ids": {}, "project_id": {}, "limit": {}}},
 		"output_artifacts": {
 			"evidence_chunks": {
 				"source_path": "data",
@@ -201,6 +201,28 @@ async def test_required_evidence_does_not_treat_request_filenames_as_scope():
 	assert plan.status == "scope_required"
 	assert plan.nodes == []
 	assert plan.blocked[0]["reason"] == "scope_required"
+
+
+@pytest.mark.asyncio
+async def test_required_evidence_can_use_active_project_scope():
+	planner = ContractBoundEvidencePlanner(language_model_client=_LLM("{}"))
+
+	plan = await planner.plan(
+		query="summarize the active matter",
+		tool_calls=[{"name": "document_analyzer", "args": {}, "id": "call-1"}],
+		tools=[_provider(), _required_consumer()],
+		mcp_context=_context(memory={
+			"active_focus": {
+				"focus_type": "project",
+				"project_id": "proj-123",
+				"source": "scope_ledger",
+			}
+		}),
+	)
+
+	assert plan.status == "planned"
+	assert plan.nodes[0].scope.project_id == "proj-123"
+	assert plan.nodes[0].scope.scope_source == "scope_ledger"
 
 
 @pytest.mark.asyncio
@@ -627,6 +649,10 @@ async def test_optional_evidence_reports_scope_unsupported_provider():
 def test_blank_document_ids_are_not_concrete_scope_but_explicit_empty_is_scope():
 	assert has_concrete_evidence_scope(SimpleNamespace(filters={"document_ids": [" "]})) is False
 	assert has_concrete_evidence_scope(SimpleNamespace(filters={"document_ids": []})) is True
+	assert has_concrete_evidence_scope(
+		SimpleNamespace(filters={}),
+		SimpleNamespace(memory={"active_focus": {"focus_type": "project", "project_id": "proj-a"}}),
+	) is True
 
 
 def test_evidence_plan_trace_is_response_safe():

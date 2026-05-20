@@ -2,10 +2,7 @@
 
 from typing import Any
 
-from context_engine.fusion.protocols import (
-    ActiveFocusResolverProtocol,
-    ContextPlanRefinerProtocol,
-)
+from context_engine.fusion.protocols import ContextPlanRefinerProtocol
 from context_engine.models.execution_warning import WARN_QUERY_REWRITE_FAILED
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
@@ -16,7 +13,7 @@ logger = StructuredLogger.get_logger("context-engine")
 
 
 class ContextPlanRefinementStep(PipelineStepProtocol):
-    """Resolve active focus and optionally refine the deterministic plan."""
+    """Optionally refine the deterministic plan after scope continuity is resolved."""
 
     name = "context_plan_refinement"
     contract = StepContract(
@@ -29,17 +26,13 @@ class ContextPlanRefinementStep(PipelineStepProtocol):
     def __init__(
         self,
         context_plan_refiner: ContextPlanRefinerProtocol | None,
-        active_focus_resolver: ActiveFocusResolverProtocol | None,
     ):
         self.context_plan_refiner = context_plan_refiner
-        self.active_focus_resolver = active_focus_resolver
 
     def should_run(self, context: PipelineContext) -> bool:
         return True
 
     async def execute(self, context: PipelineContext) -> PipelineContext:
-        context.active_focus = self._resolve_active_focus(context)
-
         has_explicit_tools = bool(getattr(context.request, "active_tools", None))
         if has_explicit_tools:
             return context
@@ -58,44 +51,6 @@ class ContextPlanRefinementStep(PipelineStepProtocol):
                 update={"query": effective_query}
             )
         return context
-
-    def _resolve_active_focus(self, context: PipelineContext) -> Any:
-        """Resolve working-memory focus from already-loaded request/session context."""
-        if not self.active_focus_resolver:
-            return None
-
-        tracker = context.tracker
-        tracker.start_stage("active_focus_resolution")
-        try:
-            recent_messages = list(
-                getattr(
-                    getattr(context.langchain_memory, "chat_memory", None),
-                    "messages",
-                    [],
-                )
-                or []
-            )
-            conversation_summary = (
-                getattr(context.langchain_memory, "moving_summary_buffer", "") or ""
-            )
-            active_focus = self.active_focus_resolver.resolve(
-                request=context.request,
-                conversation_summary=conversation_summary,
-                recent_messages=recent_messages,
-            )
-            tracker.end_stage(
-                "active_focus_resolution",
-                metadata=active_focus.model_dump()
-                if active_focus
-                else {"resolved": False},
-            )
-            return active_focus
-        except Exception as e:
-            logger.warning(
-                f"Active focus resolution failed, continuing without focus: {e}"
-            )
-            tracker.end_stage("active_focus_resolution", metadata={"error": str(e)})
-            return None
 
     async def _refine_context_plan(self, context: PipelineContext) -> Any:
         """

@@ -210,8 +210,14 @@ class ContextPlanRefiner:
 				focus_lines.append(f"document_filename={active_focus.document_filename}")
 			if active_focus.document_id:
 				focus_lines.append(f"document_id={active_focus.document_id}")
+			if active_focus.document_ids:
+				focus_lines.append("document_ids=" + ", ".join(active_focus.document_ids[:5]))
+			if active_focus.project_id:
+				focus_lines.append(f"project_id={active_focus.project_id}")
 			if active_focus.document_filenames:
 				focus_lines.append("document_filenames=" + ", ".join(active_focus.document_filenames[:5]))
+			if active_focus.labels:
+				focus_lines.append("labels=" + ", ".join(active_focus.labels[:5]))
 			if active_focus.entity_markers:
 				focus_lines.append("entity_markers=" + ", ".join(active_focus.entity_markers[:8]))
 			parts.append("ACTIVE FOCUS:\n" + "\n".join(focus_lines))

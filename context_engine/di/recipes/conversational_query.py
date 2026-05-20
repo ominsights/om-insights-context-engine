@@ -37,7 +37,7 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
     scope_validator = providers.Dependency()
     context_plan_refiner = providers.Dependency()
     context_needs_detector = providers.Dependency()
-    active_focus_resolver = providers.Dependency()
+    scope_continuity_resolver = providers.Dependency()
 
     default_llm = providers.Dependency()
     refinement_llm = providers.Dependency()
@@ -61,7 +61,7 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
         scope_validator=scope_validator,
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
-        active_focus_resolver=active_focus_resolver,
+        scope_continuity_resolver=scope_continuity_resolver,
     )
 
     llm_executor = providers.Singleton(

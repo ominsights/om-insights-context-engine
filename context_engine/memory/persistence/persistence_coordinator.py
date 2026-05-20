@@ -192,6 +192,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 			# This is the true cumulative turn count, not affected by rollup resets
 			actual_turn_for_mongo=session_result.get("actual_turn_for_mongo", session_result.get("total_turns", 0))
 			rolling_summary=session_result.get("rolling_summary", "")
+			scope_ledger=session_result.get("scope_ledger", [])
 			conversation_history=langchain_memory.chat_memory.messages
 			checkpoint_result={"timings": {"mongo_write_ms": 0.0}, "session_checkpoint_persisted": False}
 			persistence_errors=[]
@@ -204,6 +205,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 						actual_turn_for_mongo,
 						conversation_history,
 						rolling_summary,
+						scope_ledger,
 						timeout=self.session_checkpoint_timeout_seconds,
 					)
 				except Exception as exc:

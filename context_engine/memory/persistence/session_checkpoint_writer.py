@@ -34,6 +34,7 @@ class SessionCheckpointWriter:
 		total_turns: int,
 		conversation_history: List[BaseMessage],
 		rolling_summary: str = "",
+		scope_ledger: List[Dict[str, Any]] | None = None,
 	) -> Dict[str, Any]:
 		"""Persist a durable session checkpoint when the session has reached cadence."""
 		timings={}
@@ -49,13 +50,15 @@ class SessionCheckpointWriter:
 				for msg in conversation_history[-keep_count:]:
 					role="human" if isinstance(msg, HumanMessage) else "ai"
 					content=getattr(msg, "content", "") or ""
-					recent_messages_for_restore.append({"role": role, "content": content})
+					meta=dict(getattr(msg, "additional_kwargs", {}) or {}).get("ce_meta") or {}
+					recent_messages_for_restore.append({"role": role, "content": content, "meta": meta})
 
 			checkpoint_payload={
 				"session_summary": checkpoint_summary,
 				"session_id": mcp_context.session_id,
 				"turn_count": total_turns,
 				"recent_messages": recent_messages_for_restore,
+				"scope_ledger": list(scope_ledger or []),
 			}
 			checkpoint_context=SimpleNamespace(
 				request=mcp_context.request,

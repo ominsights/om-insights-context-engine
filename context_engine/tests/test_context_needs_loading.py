@@ -2,7 +2,6 @@ import asyncio
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from context_engine.fusion.planning.active_focus_resolver import ActiveFocusResolver
 from context_engine.fusion.planning.context_needs_detector import DeterministicContextNeedsDetector
 from context_engine.fusion.planning.context_plan_refiner import ContextPlanRefiner
 from context_engine.memory.session_checkpoints.session_checkpoint_store import SessionCheckpointStore
@@ -10,6 +9,7 @@ from context_engine.adapters.business_service.knowledge_base_client import Busin
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_strategy import ActiveFocus, ContextPlan
 from context_engine.models.request import Request
+from context_engine.scope import ScopeContinuityResolver
 
 
 def _request(query: str, *, filters=None, metadata=None) -> Request:
@@ -330,10 +330,10 @@ def test_context_plan_refiner_applies_safe_effective_query():
 	assert "llm_refinement_applied" in refined.reasons
 
 
-def test_active_focus_resolver_recovers_single_document_from_recent_turn_meta():
-	resolver=ActiveFocusResolver()
+def test_scope_continuity_recovers_single_document_from_recent_turn_meta():
+	resolver=ScopeContinuityResolver()
 
-	focus=resolver.resolve(
+	decision=resolver.resolve(
 		request=_request("Explain me the order of events in this case."),
 		recent_messages=[
 			HumanMessage(content="05_HR_Policy_and_Incident_Review_Packet.docx lets discuss about this"),
@@ -348,16 +348,17 @@ def test_active_focus_resolver_recovers_single_document_from_recent_turn_meta():
 			),
 		],
 	)
+	focus=decision.active_focus
 
 	assert focus is not None
 	assert focus.focus_type == "document"
 	assert focus.document_id == "doc-hr-1"
 
 
-def test_active_focus_resolver_does_not_bleed_history_document_into_fresh_question():
-	resolver=ActiveFocusResolver()
+def test_scope_continuity_does_not_bleed_history_document_into_fresh_question():
+	resolver=ScopeContinuityResolver()
 
-	focus=resolver.resolve(
+	decision=resolver.resolve(
 		request=_request("What is the general rule for delay condonation?"),
 		recent_messages=[
 			AIMessage(
@@ -372,7 +373,7 @@ def test_active_focus_resolver_does_not_bleed_history_document_into_fresh_questi
 		],
 	)
 
-	assert focus is None
+	assert decision.active_focus is None
 
 
 def test_context_plan_refiner_includes_active_focus_for_grounded_follow_up_rewrite():
