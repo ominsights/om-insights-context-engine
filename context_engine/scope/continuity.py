@@ -365,10 +365,11 @@ class ScopeContinuityResolver:
 		words = set(re.findall(r"\b\w+\b", text))
 		referential_words = {
 			"this", "that", "these", "those", "it", "its", "them", "they",
-			"above", "previous", "prior", "same", "earlier", "first",
-			"original", "initial",
+			"above", "previous", "prior", "same", "earlier",
 		}
 		if words & referential_words:
+			return True
+		if ScopeContinuityResolver._has_ordinal_scope_reference(text):
 			return True
 		scope_noun = r"(agreement|contract|document|doc|file|pdf|project|matter|order|record|one)"
 		if re.search(rf"\b(last|latest|recent|current)\s+{scope_noun}s?\b", text):
@@ -381,10 +382,10 @@ class ScopeContinuityResolver:
 
 	@staticmethod
 	def _has_ordinal_scope_reference(text: str) -> bool:
-		scope_noun = r"(agreement|contract|document|doc|file|pdf|project|matter|order)"
+		scope_noun = r"(agreement|contract|document|doc|file|pdf|project|matter|order|record)"
 		if re.search(rf"\b(first|original|initial)\s+{scope_noun}s?\b", text):
 			return True
-		return bool(re.search(rf"\b(go|switch|return|back)\b.*\b(first|original|initial)\b.*\b{scope_noun}s?\b", text))
+		return bool(re.search(rf"\b(go|switch|return|back)\b.*\b(first|original|initial)\b.*\b({scope_noun}|one)s?\b", text))
 
 
 def scope_frame_from_request(request: Any, *, current_turn: int | None = None) -> ScopeFrame | None:

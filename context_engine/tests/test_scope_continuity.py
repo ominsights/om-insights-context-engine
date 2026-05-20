@@ -190,6 +190,33 @@ def test_first_as_sequence_word_does_not_select_old_scope():
 	assert decision.active_focus.document_id == "doc-b"
 
 
+def test_first_as_plain_sequence_word_does_not_continue_scope():
+	resolver = ScopeContinuityResolver()
+	frame = ScopeFrame(scope_type="document", document_id="doc-a", labels=["Rental Agreement"], last_used_turn=5)
+
+	decision = resolver.resolve(
+		request=_request("First list the main obligations."),
+		session_meta=_ledger_meta(frame, total_turns=5),
+	)
+
+	assert decision.decision == "none"
+	assert decision.active_focus is None
+
+
+def test_go_back_to_first_one_selects_oldest_retrievable_frame():
+	resolver = ScopeContinuityResolver()
+	first = ScopeFrame(scope_type="document", document_id="doc-a", labels=["Rental Agreement"], last_used_turn=1)
+	second = ScopeFrame(scope_type="document", document_id="doc-b", labels=["Vendor Agreement"], last_used_turn=3)
+
+	decision = resolver.resolve(
+		request=_request("Go back to the first one"),
+		session_meta=_ledger_meta(second, first, total_turns=5),
+	)
+
+	assert decision.decision == "switch_back"
+	assert decision.active_focus.document_id == "doc-a"
+
+
 def test_ambiguous_switch_back_does_not_choose_a_scope():
 	resolver = ScopeContinuityResolver()
 	first = ScopeFrame(scope_type="document", document_id="doc-a", labels=["Rental Agreement"], last_used_turn=1)
