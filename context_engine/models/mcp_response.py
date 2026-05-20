@@ -245,6 +245,10 @@ def _extract_source_refs_from_payload(payload: Any, tool_name: str) -> List[Sour
 			refs.extend(_extract_source_refs_from_sources(payload.get("sources"), tool_name))
 		if "citations" in payload:
 			refs.extend(_extract_source_refs_from_sources(payload.get("citations"), tool_name))
+		if "source_refs" in payload:
+			refs.extend(_extract_source_refs_from_sources(payload.get("source_refs"), tool_name))
+		if "structured_data" in payload:
+			refs.extend(_extract_source_refs_from_payload(payload.get("structured_data"), tool_name))
 		if "raw_chunks" in payload:
 			refs.extend(_extract_source_refs_from_raw_chunks(payload.get("raw_chunks"), tool_name))
 		if "results" in payload:
@@ -266,8 +270,19 @@ def _extract_source_refs_from_sources(sources: Any, tool_name: str) -> List[Sour
 	refs: List[SourceRef]=[]
 	for item in sources[:24]:
 		if isinstance(item, dict):
-			source_id=_first_str(item, "source_id", "document_id", "id", "url")
-			label=_first_str(item, "label", "filename", "title", "source", "url", "document_id") or "Source"
+			source_id=_first_str(item, "source_id", "document_id", "id", "url", "citation", "case_name")
+			label=_first_str(
+				item,
+				"label",
+				"filename",
+				"title",
+				"source",
+				"url",
+				"document_id",
+				"case_name",
+				"citation",
+				"source_ref",
+			) or "Source"
 			locator=_build_locator(item)
 			refs.append(SourceRef(
 				kind=_guess_source_kind(item),

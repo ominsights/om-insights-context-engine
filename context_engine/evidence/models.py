@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+_TRACE_DOCUMENT_IDS_LIMIT = 25
+
 
 EvidencePlanningOutcome = Literal[
 	"not_applicable",
@@ -59,6 +61,25 @@ class EvidenceScope(BaseModel):
 			args["document_ids"] = []
 		return args
 
+	def to_trace(self) -> dict[str, Any]:
+		"""Return bounded audit metadata for response and QA traces."""
+		document_ids: list[str] = []
+		if self.document_id:
+			document_ids.append(str(self.document_id))
+		if self.document_ids:
+			document_ids.extend(str(doc_id) for doc_id in self.document_ids if str(doc_id).strip())
+		document_ids = list(dict.fromkeys(document_ids))
+		return {
+			"has_scope": self.has_scope(),
+			"scope_source": self.scope_source,
+			"document_count": len(document_ids),
+			"document_ids": document_ids[:_TRACE_DOCUMENT_IDS_LIMIT],
+			"document_ids_truncated": len(document_ids) > _TRACE_DOCUMENT_IDS_LIMIT,
+			"project_id": self.project_id,
+			"has_project": bool(self.project_id),
+			"explicit_empty_document_scope": self.explicit_empty_document_scope,
+		}
+
 
 class EvidencePlanNode(BaseModel):
 	"""Provider call CE wants MCP to execute before consumer tools."""
@@ -106,13 +127,7 @@ class EvidencePlan(BaseModel):
 					"source": node.source,
 					"required": node.required,
 					"target_tools": list(node.target_tools),
-					"scope": {
-						"has_scope": node.scope.has_scope(),
-						"scope_source": node.scope.scope_source,
-						"document_count": len(node.scope.document_ids) or (1 if node.scope.document_id else 0),
-						"has_project": bool(node.scope.project_id),
-						"explicit_empty_document_scope": node.scope.explicit_empty_document_scope,
-					},
+					"scope": node.scope.to_trace(),
 					"budget": node.budget.model_dump(),
 					"sufficiency": {
 						"min_items": node.min_items,

@@ -8,7 +8,6 @@ from context_engine.models.request import Request
 from context_engine.observability.protocols import TelemetryProtocol
 from context_engine.pipeline.protocols import PipelineRecipeProtocol
 from context_engine.pipeline.response_builder import context_strategy_with_recipe_name
-from shared_layer.logging import log_operation
 
 
 class RecipeRequestProcessor:
@@ -23,7 +22,6 @@ class RecipeRequestProcessor:
         self.recipe = recipe
         self.telemetry = telemetry
 
-    @log_operation(component="ContextEngineService")
     async def process_request(
         self, request: Request, trace_id: Optional[str] = None
     ) -> InternalResponseBundle:

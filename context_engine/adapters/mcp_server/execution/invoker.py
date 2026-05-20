@@ -143,12 +143,24 @@ class ToolInvoker(ToolExecutor):
 		except asyncio.TimeoutError:
 			logger.error(f"Tool execution timed out for {tool_name} after {timeout}s",
 						 extra={"business_id": business_id, "tool_name": tool_name})
-			return ToolMessage(content=f"Tool '{tool_name}' timed out after {timeout}s",
+			return ToolMessage(content=self._tool_failure_content(
+					tool_name=tool_name,
+					status="timeout",
+					error_code="TOOL_EXECUTION_TIMEOUT",
+					message=f"Tool '{tool_name}' timed out after {timeout}s",
+					timeout_seconds=timeout,
+				),
 							   tool_call_id=tool_call["id"], name=tool_name, )
 		except Exception as e:
 			logger.error(f"Tool execution failed for {tool_name}: {e}",
 						 extra={"business_id": business_id, "tool_name": tool_name})
-			return ToolMessage(content=f"Tool '{tool_name}' failed: {str(e)}", tool_call_id=tool_call["id"],
+			return ToolMessage(content=self._tool_failure_content(
+					tool_name=tool_name,
+					status="error",
+					error_code="TOOL_EXECUTION_FAILED",
+					message=f"Tool '{tool_name}' failed: {str(e)}",
+					error_type=type(e).__name__,
+				), tool_call_id=tool_call["id"],
 							   name=tool_name, )
 
 	@staticmethod
@@ -165,6 +177,29 @@ class ToolInvoker(ToolExecutor):
 			return json.dumps(result, ensure_ascii=False, default=str)
 		except (TypeError, ValueError):
 			return str(result)
+
+	@staticmethod
+	def _tool_failure_content(
+		*,
+		tool_name: str,
+		status: str,
+		error_code: str,
+		message: str,
+		timeout_seconds: float | None = None,
+		error_type: str | None = None,
+	) -> str:
+		payload: dict[str, Any] = {
+			"success": False,
+			"status": status,
+			"error_code": error_code,
+			"message": message,
+			"tool_name": tool_name,
+		}
+		if timeout_seconds is not None:
+			payload["timeout_seconds"] = timeout_seconds
+		if error_type:
+			payload["error_type"] = error_type
+		return json.dumps(payload, ensure_ascii=False, default=str)
 
 	@staticmethod
 	def _is_cacheable_result(result: Any) -> bool:
