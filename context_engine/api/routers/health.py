@@ -37,7 +37,7 @@ def health_check():
 	try:
 		from context_engine.di.container_manager import ContainerManager
 		container=ContainerManager.get_container()
-		redis_client=container.core.aws_clients().redis_client
+		redis_client=container.core.redis_client()
 		if redis_client:
 			redis_client.ping()
 			checks["redis"]="connected"

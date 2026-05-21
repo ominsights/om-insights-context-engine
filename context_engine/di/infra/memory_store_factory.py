@@ -11,8 +11,7 @@ logger = StructuredLogger.get_logger("context-engine")
 
 def provide_async_redis_client(core):
     """Provide async Redis client from core container."""
-    aws_clients_instance = core.aws_clients()
-    return aws_clients_instance.async_redis_client
+    return core.async_redis_client()
 
 
 def provide_session_memory_store(core, config: Any):
@@ -26,7 +25,7 @@ def provide_session_memory_store(core, config: Any):
             max_messages=session_mem_cfg.get("max_messages", 40),
         )
 
-    redis_client = core.aws_clients().redis_client
+    redis_client = core.redis_client()
     logger.info("Using RedisSessionMemoryStore with shared Redis client")
     return RedisSessionMemoryStore(
         redis_client,

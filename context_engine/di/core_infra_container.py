@@ -28,7 +28,7 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     """Base infrastructure shared by Context Engine feature wiring.
 
     Read top-to-bottom as the platform foundation:
-    configuration -> shared AWS clients -> Mongo/session stores ->
+    configuration -> shared clients -> Mongo/session stores ->
     async cache client -> model-provider roles -> telemetry.
     """
 
