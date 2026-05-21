@@ -183,9 +183,11 @@ kb:
   internal_service_api_key: ""
   # Timeout for KB resolution HTTP call (seconds)
   resolve_timeout: 2.0
-  # Scope validation is fail-closed and may hit a cold Business Service Mongo path.
-  # Keep it short, but not so short that cold dependency setup strips valid scope.
-  scope_validation_timeout: 4.0
+  # Scope validation is fail-closed when enabled. Keep disabled for the hot path
+  # unless the deployment needs CE-side ownership proof before retrieval.
+  scope_validation_enabled: false
+  # Timeout for the optional scope-validation HTTP call (seconds).
+  scope_validation_timeout: 1.5
   # Default max tokens for KB context per request
   default_token_budget: 2000
   # Maximum KB entries to include per request

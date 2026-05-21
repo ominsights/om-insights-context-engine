@@ -283,7 +283,7 @@ def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
     assert [step.name for step in runner.steps] == [
         "context_needs",
         "context_loading",
-        "scope_validation",
+        "scope_validation_apply",
         "scope_continuity",
         "context_plan_refinement",
         "mcp_context_assembly",
@@ -294,6 +294,7 @@ def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
         "session_memory_loading",
         "knowledge_base_loading",
         "cross_session_loading",
+        "scope_validation",
     ]
 
 

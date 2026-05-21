@@ -14,6 +14,7 @@ class StructuredExtractionContainer(containers.DeclarativeContainer):
 
     wiring_config = containers.WiringConfiguration()
 
+    config = providers.Configuration()
     telemetry = providers.Dependency()
     mcp_context_assembler = providers.Dependency()
     tool_executor = providers.Dependency()
@@ -25,6 +26,7 @@ class StructuredExtractionContainer(containers.DeclarativeContainer):
         mcp_assembler=mcp_context_assembler,
         tool_executor=tool_executor,
         scope_validator=scope_validator,
+        scope_validation_enabled=config.kb.scope_validation_enabled,
         context_needs_detector=context_needs_detector,
     )
 

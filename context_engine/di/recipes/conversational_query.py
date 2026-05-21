@@ -62,6 +62,7 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
         scope_continuity_resolver=scope_continuity_resolver,
+        scope_validation_enabled=config.kb.scope_validation_enabled,
     )
 
     llm_executor = providers.Singleton(

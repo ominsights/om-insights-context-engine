@@ -7,6 +7,9 @@ from typing import Any
 from context_engine.adapters.business_service.protocols import DocumentScopeValidationClientProtocol
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
+from shared_layer.logging import StructuredLogger
+
+logger = StructuredLogger.get_logger("context-engine.scope-validation")
 
 
 class ScopeValidationStep(PipelineStepProtocol):
@@ -20,10 +23,20 @@ class ScopeValidationStep(PipelineStepProtocol):
         stage_name="scope_validation",
     )
 
-    def __init__(self, scope_validator: DocumentScopeValidationClientProtocol | None):
+    def __init__(
+        self,
+        scope_validator: DocumentScopeValidationClientProtocol | None,
+        *,
+        enabled: bool = True,
+        apply_filters: bool = True,
+    ):
         self.scope_validator = scope_validator
+        self.enabled = bool(enabled)
+        self.apply_filters = bool(apply_filters)
 
     def should_run(self, context: PipelineContext) -> bool:
+        if not self.enabled:
+            return False
         filters = self._filters(context.request)
         return bool(
             self._filter_document_ids(filters)
@@ -39,6 +52,12 @@ class ScopeValidationStep(PipelineStepProtocol):
 
         tracker = context.tracker
         tracker.start_stage("scope_validation")
+        logger.info(
+            "Document scope validation started",
+            business_id=str(getattr(context.request, "business_id", "") or ""),
+            requested_document_count=len(requested_document_ids),
+            project_requested=bool(requested_project_id),
+        )
         if explicit_empty_scope and not requested_project_id:
             context.scope_validation = {
                 "status": "valid",
@@ -49,9 +68,19 @@ class ScopeValidationStep(PipelineStepProtocol):
                 "project_owned": None,
             }
             tracker.end_stage("scope_validation", metadata=context.scope_validation)
+            logger.debug(
+                "Document scope validation skipped for explicit empty document scope",
+                business_id=str(getattr(context.request, "business_id", "") or ""),
+            )
             return context
 
         if not self.scope_validator:
+            logger.warning(
+                "Document scope validation enabled but validator is unavailable",
+                business_id=str(getattr(context.request, "business_id", "") or ""),
+                requested_document_count=len(requested_document_ids),
+                project_requested=bool(requested_project_id),
+            )
             validation = self._unavailable_result(requested_document_ids, requested_project_id)
         else:
             validation = await self.scope_validator.validate_document_scope(
@@ -69,7 +98,6 @@ class ScopeValidationStep(PipelineStepProtocol):
             owned_document_ids=owned_document_ids,
             project_owned=project_owned,
         )
-        context.request = context.request.model_copy(update={"filters": sanitized_filters})
 
         status = str(validation.get("status") or "unavailable") if isinstance(validation, dict) else "unavailable"
         context.scope_validation = {
@@ -79,8 +107,11 @@ class ScopeValidationStep(PipelineStepProtocol):
             "rejected_document_count": rejected_count,
             "project_requested": bool(requested_project_id),
             "project_owned": project_owned,
+            "sanitized_filters": sanitized_filters,
         }
-        tracker.end_stage("scope_validation", metadata=context.scope_validation)
+        if self.apply_filters:
+            context.request = context.request.model_copy(update={"filters": sanitized_filters})
+        tracker.end_stage("scope_validation", metadata=self._trace_metadata(context.scope_validation))
 
         if rejected_count or project_owned is False or status == "unavailable":
             tracker.add_warning(
@@ -89,13 +120,41 @@ class ScopeValidationStep(PipelineStepProtocol):
                 "scope_validation",
                 "warning",
             )
+            logger.warning(
+                "Document scope validation removed unverified scope",
+                business_id=str(getattr(context.request, "business_id", "") or ""),
+                status=status,
+                requested_document_count=len(requested_document_ids),
+                owned_document_count=len(owned_document_ids),
+                rejected_document_count=rejected_count,
+                project_owned=project_owned,
+            )
+        else:
+            logger.info(
+                "Document scope validation completed",
+                business_id=str(getattr(context.request, "business_id", "") or ""),
+                status=status,
+                requested_document_count=len(requested_document_ids),
+                owned_document_count=len(owned_document_ids),
+                project_owned=project_owned,
+            )
 
         return context
+
 
     @staticmethod
     def _filters(request: Any) -> dict[str, Any]:
         filters = getattr(request, "filters", None) or {}
         return dict(filters) if isinstance(filters, dict) else {}
+
+    @staticmethod
+    def _trace_metadata(scope_validation: dict[str, Any]) -> dict[str, Any]:
+        """Return response-safe validation metadata without raw scope filters."""
+        return {
+            key: value
+            for key, value in (scope_validation or {}).items()
+            if key != "sanitized_filters"
+        }
 
     @classmethod
     def _filter_document_ids(cls, filters: dict[str, Any]) -> list[str]:
@@ -200,3 +259,30 @@ class ScopeValidationStep(PipelineStepProtocol):
             seen.add(text)
             normalized.append(text)
         return normalized
+
+
+class ScopeValidationApplyStep(PipelineStepProtocol):
+    """Apply sanitized scope filters after parallel validation finishes."""
+
+    name = "scope_validation_apply"
+    contract = StepContract(
+        name=name,
+        requires=frozenset({"request", "scope_validation"}),
+        provides=frozenset({"request"}),
+        stage_name="scope_validation",
+    )
+
+    def __init__(self, *, enabled: bool = True):
+        self.enabled = bool(enabled)
+
+    def should_run(self, context: PipelineContext) -> bool:
+        if not self.enabled:
+            return False
+        return isinstance(context.scope_validation, dict) and isinstance(
+            context.scope_validation.get("sanitized_filters"), dict
+        )
+
+    async def execute(self, context: PipelineContext) -> PipelineContext:
+        sanitized_filters = context.scope_validation.get("sanitized_filters")
+        context.request = context.request.model_copy(update={"filters": dict(sanitized_filters or {})})
+        return context

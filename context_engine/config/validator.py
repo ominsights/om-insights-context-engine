@@ -60,7 +60,7 @@ class ConfigValidator(BaseConfigValidator):
 		"grounding_guard.enabled", "grounding_guard.mode", "grounding_guard.fail_open",
 		"grounding_guard.max_evidence_chars", "grounding_guard.max_response_chars_for_checks",
 		"kb.enabled", "kb.business_service_url", "kb.internal_service_api_key", "kb.resolve_timeout",
-		"kb.scope_validation_timeout",
+		"kb.scope_validation_enabled", "kb.scope_validation_timeout",
 		"kb.default_token_budget", "kb.max_entries_per_request", "kb.auto_apply_token_budget",
 		"kb.auto_apply_max_entries",
 		"kb_refinement.timeout_seconds", "kb_refinement.min_response_chars",
