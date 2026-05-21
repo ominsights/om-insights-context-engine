@@ -674,6 +674,9 @@ cp .env.example .env
 make run
 ```
 
+Before a container release, run `make setup-codeartifact` and `make release-check`.
+The image build uses the configured pip index as a Docker BuildKit secret.
+
 ---
 
 ## Related Services
