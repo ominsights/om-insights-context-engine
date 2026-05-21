@@ -21,8 +21,8 @@ class ContextLoadingContainer(containers.DeclarativeContainer):
 
     knowledge_base_client = providers.Singleton(
         BusinessServiceKnowledgeBaseClient,
-        business_service_url=config.kb.business_service_url,
-        internal_service_api_key=config.kb.internal_service_api_key,
+        business_service_url=config.business_service.url,
+        internal_service_api_key=config.business_service.internal_service_api_key,
         timeout=config.kb.resolve_timeout,
         default_token_budget=config.kb.default_token_budget,
         auto_apply_token_budget=config.kb.auto_apply_token_budget,

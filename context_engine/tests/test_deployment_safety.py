@@ -200,8 +200,8 @@ def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
 	assert overrides["llm"]["roles"]["strong"]["bedrock_model_id"] == "bedrock-strong"
 	assert overrides["mongo"]["uri"] == "mongodb://localhost:27017"
 	assert overrides["mongo"]["db_name"] == "context-engine"
-	assert overrides["kb"]["business_service_url"] == "http://business-service"
-	assert overrides["kb"]["internal_service_api_key"] == "service-secret"
+	assert overrides["business_service"]["url"] == "http://business-service"
+	assert overrides["business_service"]["internal_service_api_key"] == "service-secret"
 	assert overrides["mcp"]["servers"]["default"]["url"] == "http://mcp-server"
 	assert overrides["mcp"]["servers"]["default"]["transport"] == "sse"
 	assert overrides["admission_control"]["enabled"] is False

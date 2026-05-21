@@ -26,7 +26,7 @@ class StructuredExtractionContainer(containers.DeclarativeContainer):
         mcp_assembler=mcp_context_assembler,
         tool_executor=tool_executor,
         scope_validator=scope_validator,
-        scope_validation_enabled=config.kb.scope_validation_enabled,
+        scope_validation_enabled=config.scope_validation.enabled,
         context_needs_detector=context_needs_detector,
     )
 

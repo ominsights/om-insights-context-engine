@@ -41,7 +41,7 @@ def test_structured_extraction_container_declares_only_tool_path_dependencies():
 
 def test_structured_extraction_container_resolves_without_full_query_stack():
     container = StructuredExtractionContainer(
-        config={"kb": {"scope_validation_enabled": False}},
+        config={"scope_validation": {"enabled": False}},
         telemetry=_object_provider(),
         mcp_context_assembler=_object_provider(),
         tool_executor=_object_provider(),
@@ -95,7 +95,7 @@ def test_conversational_query_container_declares_full_query_dependencies():
 def test_conversational_query_container_resolves_with_mocked_shared_capabilities():
     container = ConversationalQueryContainer(
         config={
-            "kb": {"scope_validation_enabled": False},
+            "scope_validation": {"enabled": False},
             "kb_refinement": {
                 "timeout_seconds": 45,
                 "min_response_chars": 20,
