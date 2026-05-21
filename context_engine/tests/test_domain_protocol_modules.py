@@ -42,6 +42,7 @@ DOMAIN_PROTOCOLS = {
         "KnowledgeBaseClientProtocol",
         "KnowledgeBaseContextClientProtocol",
         "KnowledgeBaseUsageTrackerProtocol",
+        "LearningObservationClientProtocol",
     ],
     "context_engine.evidence.protocols": [
         "EvidencePlannerProtocol",

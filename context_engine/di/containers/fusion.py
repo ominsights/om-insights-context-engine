@@ -70,6 +70,7 @@ class FusionContainer(containers.DeclarativeContainer):
         token_counter=None,
         max_tokens=config.performance.max_context_tokens,
         apply_strategy_budgets=config.context_strategy.apply_budgets,
+        summary_budget_floor_tokens=config.memory.adaptive_summary.hard_cap_tokens,
     )
 
     prompt_builder = providers.Singleton(

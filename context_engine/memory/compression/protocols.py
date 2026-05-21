@@ -23,6 +23,7 @@ class MemoryCompressionProtocol(Protocol):
 		prior_summary: str,
 		keep_recent: int,
 		max_token_limit: int,
+		turn_count: int = 0,
 	) -> Dict[str, Any]:
 		"""
 		Compress older messages and generate updated summary.
@@ -30,4 +31,19 @@ class MemoryCompressionProtocol(Protocol):
 		Returns:
 			Dict with keys: summary, retained_messages, compression_applied, rollup_applied
 		"""
+		...
+
+	def should_compress(self, messages: List[BaseMessage], turn_count: int) -> tuple[bool, str]:
+		"""Return whether compression should run and the trigger reason."""
+		...
+
+	def generate_rolling_summary(
+		self,
+		user_text: str,
+		ai_text: str,
+		prior_summary: str,
+		full_history: List[BaseMessage] | None = None,
+		turn_count: int = 0,
+	) -> str:
+		"""Generate the rolling summary while preserving exact fact anchors."""
 		...

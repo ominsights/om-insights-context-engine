@@ -85,8 +85,8 @@ def compute_adaptive_message_count(
 	return planned_count
 
 
-def summary_budget_limit(max_tokens: int, adaptive_count: int) -> int:
-	"""Shrink summary budget as retained raw history grows."""
+def summary_budget_limit(max_tokens: int, adaptive_count: int, floor_tokens: int = 200) -> int:
+	"""Shrink summary budget as retained raw history grows, with a configured floor."""
 	if adaptive_count >= 12:
 		pct = 0.06
 	elif adaptive_count >= 8:
@@ -95,4 +95,4 @@ def summary_budget_limit(max_tokens: int, adaptive_count: int) -> int:
 		pct = 0.16
 	else:
 		pct = 0.20
-	return max(200, int(max_tokens * pct))
+	return min(max_tokens, max(int(floor_tokens or 200), int(max_tokens * pct)))

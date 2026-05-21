@@ -76,3 +76,26 @@ async def test_smart_context_manager_truncates_summary_within_adaptive_summary_b
 	assert optimized.selected_summaries.endswith("...")
 	assert optimized.dropped_elements["summary_truncated"] is True
 	assert optimized.token_breakdown["summary"] <= 200
+
+
+@pytest.mark.asyncio
+async def test_smart_context_manager_uses_configured_summary_budget_floor_for_long_sessions():
+	manager = SmartContextManager(
+		max_tokens=1000,
+		token_counter=_word_tokens,
+		recent_message_count=2,
+		summary_budget_floor_tokens=350,
+	)
+	summary = " ".join(["summary"] * 300)
+
+	optimized = await manager.optimize_context(
+		query="fresh question",
+		chat_history=[],
+		summaries=summary,
+		tool_results=[],
+		resources=[],
+	)
+
+	assert optimized.selected_summaries == summary
+	assert optimized.dropped_elements["summary_truncated"] is False
+	assert optimized.token_breakdown["summary"] == 300

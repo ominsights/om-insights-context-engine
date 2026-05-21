@@ -123,6 +123,16 @@ memory:
   # 2400 tokens ≈ 1200 words — enough to capture key themes, document names,
   # clause numbers, party names, findings, and decisions from a 100+ turn session.
   max_summary_tokens: 2400
+  adaptive_summary:
+    # Preserve more exact facts in long sessions without letting Redis grow unbounded.
+    # This is tiered, not exponential: a 200-turn session still cannot exceed hard_cap_tokens.
+    enabled: true
+    turn_tiers:
+      - min_turns: 20
+        max_summary_tokens: 3200
+      - min_turns: 50
+        max_summary_tokens: 4200
+    hard_cap_tokens: 4200
   # Rolling summary update frequency (turns).
   # 1 = update every turn after the 2nd. This ensures every session has a current
   # summary for MongoDB persistence and restoration. The summary is the bridge
@@ -184,6 +194,17 @@ semantic_grounding:
   max_evidence_chars: 12000
   max_answer_chars: 8000
   max_unsupported_claims: 8
+
+# Observe-only post-turn learning.
+# Disabled by default. When enabled, CE extracts bounded learning candidates after
+# the user response and sends them to Business Service for governed storage.
+# It never creates KB entries and never injects observations into prompts in v1.
+post_turn_learning:
+  enabled: false
+  mode: "observe"
+  timeout_seconds: 3.0
+  max_input_chars: 8000
+  max_candidates: 8
 
 # Knowledge Base Configuration
 business_service:

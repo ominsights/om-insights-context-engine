@@ -18,6 +18,7 @@ from context_engine.di.containers import (
     CachingContainer,
     ContextLoadingContainer,
     FusionContainer,
+    LearningContainer,
     ModelRoutingContainer,
     PostTurnContainer,
 )
@@ -158,9 +159,21 @@ class ContextEngineContainer(CoreInfraContainer):
     grounding_mode_deriver = answer_quality.grounding_mode_deriver
     grounding_evidence_extractor = answer_quality.grounding_evidence_extractor
     grounding_guard = answer_quality.grounding_guard
-    post_turn_hooks = providers.List(eval_event_writer, answer_quality.semantic_grounding_eval_hook)
 
-    # Step 6: Memory and summary persistence after the response is returned.
+    # Step 6: Observe-only post-turn learning handoff to Business Service.
+    learning = providers.Container(
+        LearningContainer,
+        config=CoreInfraContainer.config,
+        fast_llm=CoreInfraContainer.fast_llm,
+    )
+    post_turn_learning_hook = learning.post_turn_learning_hook
+    post_turn_hooks = providers.List(
+        eval_event_writer,
+        answer_quality.semantic_grounding_eval_hook,
+        post_turn_learning_hook,
+    )
+
+    # Step 7: Memory and summary persistence after the response is returned.
     post_turn = providers.Container(
         PostTurnContainer,
         config=CoreInfraContainer.config,

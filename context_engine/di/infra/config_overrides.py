@@ -82,6 +82,7 @@ def load_runtime_overrides() -> Dict[str, Any]:
         "MCP_SERVER_URL": ("mcp", "servers", "default", "url"),
         "MCP_TRANSPORT": ("mcp", "servers", "default", "transport"),
         "CE_SEMANTIC_GROUNDING_MODE": ("semantic_grounding", "mode"),
+        "CE_POST_TURN_LEARNING_MODE": ("post_turn_learning", "mode"),
     }
     for env_name, path in env_paths.items():
         _copy_env(overrides, env_name, path)
@@ -104,6 +105,7 @@ def load_runtime_overrides() -> Dict[str, Any]:
             "semantic_grounding",
             "require_policy_opt_in",
         ),
+        "CE_POST_TURN_LEARNING_ENABLED": ("post_turn_learning", "enabled"),
     }
     for env_name, path in bool_env_paths.items():
         _copy_bool_env(overrides, env_name, path)
@@ -123,6 +125,14 @@ def load_runtime_overrides() -> Dict[str, Any]:
             "semantic_grounding",
             "max_unsupported_claims",
         ),
+        "CE_POST_TURN_LEARNING_MAX_INPUT_CHARS": (
+            "post_turn_learning",
+            "max_input_chars",
+        ),
+        "CE_POST_TURN_LEARNING_MAX_CANDIDATES": (
+            "post_turn_learning",
+            "max_candidates",
+        ),
     }
     for env_name, path in int_env_paths.items():
         _copy_int_env(overrides, env_name, path)
@@ -130,6 +140,10 @@ def load_runtime_overrides() -> Dict[str, Any]:
     float_env_paths = {
         "CE_SEMANTIC_GROUNDING_TIMEOUT_SECONDS": (
             "semantic_grounding",
+            "timeout_seconds",
+        ),
+        "CE_POST_TURN_LEARNING_TIMEOUT_SECONDS": (
+            "post_turn_learning",
             "timeout_seconds",
         ),
     }

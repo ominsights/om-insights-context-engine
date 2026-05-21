@@ -9,7 +9,6 @@ Implements MemoryCompressionProtocol from context_engine.memory.compression.prot
 from dataclasses import dataclass
 from typing import List, Dict, Any, Optional
 
-from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 
@@ -54,7 +53,10 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 
 	def __init__(self, language_model: BaseLanguageModel, *, max_token_limit: int = 1600,
 				 compression_threshold: float = 0.8, compression_target: float = 0.6, compression_keep_recent: int = 3,
-				 rollup_every_n_turns: int = 10, keep_last_messages: int = 4, max_summary_tokens: int = 1600, ):
+				 rollup_every_n_turns: int = 10, keep_last_messages: int = 4, max_summary_tokens: int = 1600,
+				 adaptive_summary_enabled: bool = False,
+				 adaptive_summary_turn_tiers: Optional[List[Dict[str, Any]]] = None,
+				 adaptive_summary_hard_cap_tokens: int = 0, ):
 		"""
 		Initialize compression strategy.
 
@@ -66,7 +68,10 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 			compression_keep_recent: Messages to keep in full during compression
 			rollup_every_n_turns: Turns before triggering rollup
 			keep_last_messages: Messages to keep after rollup
-			max_summary_tokens: Hard cap on rolling summary size (default: 1600)
+			max_summary_tokens: Base cap on rolling summary size (default: 1600)
+			adaptive_summary_enabled: Allow longer-session summary caps to grow within configured tiers
+			adaptive_summary_turn_tiers: List of {min_turns, max_summary_tokens} summary-cap tiers
+			adaptive_summary_hard_cap_tokens: Absolute summary cap regardless of tier
 		"""
 		self.language_model=language_model
 		self.max_token_limit=max_token_limit
@@ -75,18 +80,29 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		self.rollup_every_n_turns=rollup_every_n_turns
 		self.keep_last_messages=keep_last_messages
 		self.max_summary_tokens=max_summary_tokens
+		self.adaptive_summary_enabled=bool(adaptive_summary_enabled)
+		self.adaptive_summary_turn_tiers=self._normalize_summary_tiers(adaptive_summary_turn_tiers or [])
+		self.adaptive_summary_hard_cap_tokens=max(0, int(adaptive_summary_hard_cap_tokens or 0))
 
 		# Initialize intelligent compressor
 		self.compressor=IntelligentMemoryCompressor(llm=language_model, compression_target=compression_target)
 
-	# ── Summary prompt — narrative-first, professional work session style ──────
+	# ── Summary prompt — fact-anchor-first professional work-session style ──────
 	SUMMARY_PROMPT = (
 		"You are writing a professional briefing note for a practitioner's work session with an AI assistant. "
 		"Write a dense, narrative summary that reads like a handover note — not a transcript.\n\n"
+		"NON-NEGOTIABLE FACT ANCHORS:\n"
+		"- Preserve exact numbers, amounts, dates, deadlines, notice periods, percentages, names, entities, "
+		"document titles, file names, clause/section references, source references, decisions, open tasks, "
+		"user preferences, work style, and recurring instructions.\n"
+		"- Never replace exact facts with vague wording. For example, keep '90 days written notice', not "
+		"'a notice period'. Keep '$500,000 liability cap', not 'a liability cap'.\n"
+		"- If a fact is uncertain, keep the uncertainty and who stated it.\n\n"
 		"WHAT TO CAPTURE:\n"
 		"- Every topic or project discussed: parties, key facts, document names, clause/section numbers, amounts, dates\n"
 		"- What was found or analyzed in each topic\n"
 		"- Decisions made, strategies discussed, next actions identified\n"
+		"- User preferences, preferred formats, recurring instructions, and work-style signals\n"
 		"- Tools used and what they returned (e.g., 'document_search found agreement from 2024')\n\n"
 		"WHAT TO DROP:\n"
 		"- Greetings, filler phrases, generic AI disclaimers\n"
@@ -94,14 +110,14 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		"- Anything that wouldn't help a colleague pick up where this session left off\n\n"
 		"FORMAT: Write in flowing paragraphs grouped by topic or project. "
 		"Use topic names as headings if multiple topics were discussed. "
-		"Be specific — names, numbers, dates, document references matter.\n\n"
+		"Put exact fact anchors before style or narrative polish.\n\n"
 		"Existing summary:\n{existing_summary}\n\n"
 		"New messages:\n{new_messages}\n\n"
 		"Updated briefing note:"
 	)
 
 	def compress_and_rollup(self, *, messages: List[BaseMessage], prior_summary: str, keep_recent: int,
-							max_token_limit: int, ) -> Dict[str, Any]:
+							max_token_limit: int, turn_count: int = 0, ) -> Dict[str, Any]:
 		"""
 		Compress older messages and generate updated summary.
 
@@ -112,6 +128,7 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 			prior_summary: Existing rolling summary
 			keep_recent: Number of recent messages to keep
 			max_token_limit: Token budget limit
+			turn_count: Total session turns used for adaptive summary cap selection
 
 		Returns:
 			Dict with: summary, retained_messages, compression_applied, rollup_applied
@@ -134,10 +151,10 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 					"rollup_applied": False, "summary_updated": False, "timings": {"compress_rollup_ms": 0.0}}
 
 		# Single LLM call to summarize older messages with professional-grade prompt
-		new_summary=self._generate_professional_summary(older_messages, prior_summary)
+		new_summary=self._generate_professional_summary(older_messages, prior_summary, turn_count=turn_count)
 
 		# Enforce hard cap on summary size to prevent unbounded growth
-		new_summary=self._enforce_summary_cap(new_summary)
+		new_summary=self._enforce_summary_cap(new_summary, turn_count=turn_count)
 
 		timings["compress_rollup_ms"]=(time.time() - start) * 1000
 
@@ -170,7 +187,8 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		return False, "no_compression_needed"
 
 	def generate_rolling_summary(self, user_text: str, ai_text: str, prior_summary: str,
-								 full_history: Optional[List[BaseMessage]] = None) -> str:
+								 full_history: Optional[List[BaseMessage]] = None,
+								 turn_count: int = 0) -> str:
 		"""
 		Generate or update the rolling session summary.
 
@@ -183,6 +201,7 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 			ai_text: AI's response this turn
 			prior_summary: Existing rolling summary (empty on first generation)
 			full_history: All session messages — used when prior_summary is empty
+			turn_count: Total session turns used for adaptive summary cap selection
 
 		Returns:
 			Updated summary string
@@ -201,10 +220,11 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		if not messages_to_summarize:
 			return prior_summary
 
-		updated = self._generate_professional_summary(messages_to_summarize, prior_summary)
-		return self._enforce_summary_cap(updated)
+		updated = self._generate_professional_summary(messages_to_summarize, prior_summary, turn_count=turn_count)
+		return self._enforce_summary_cap(updated, turn_count=turn_count)
 
-	def _generate_professional_summary(self, messages: List[BaseMessage], prior_summary: str) -> str:
+	def _generate_professional_summary(self, messages: List[BaseMessage], prior_summary: str, *,
+									   turn_count: int = 0) -> str:
 		"""
 		Generate a professional-grade summary using our custom prompt.
 
@@ -215,6 +235,7 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		Args:
 			messages: Messages to summarize
 			prior_summary: Existing rolling summary
+			turn_count: Total session turns used for adaptive summary cap selection
 
 		Returns:
 			Updated summary string
@@ -236,12 +257,14 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 		try:
 			return self._invoke_text(prompt)
 		except Exception as e:
-			# Fallback to LangChain's default if custom prompt fails
-			logger.warning(f"Custom summary prompt failed, falling back to default: {e}")
-			temporary_memory=ConversationSummaryBufferMemory(llm=self.language_model, return_messages=True)
-			return temporary_memory.predict_new_summary(messages, prior_summary)
+			logger.warning(f"Custom summary prompt failed, using fact-preserving fallback: {e}")
+			return self._fact_preserving_fallback_summary(
+				messages=messages,
+				prior_summary=prior_summary,
+				turn_count=turn_count,
+			)
 
-	def _enforce_summary_cap(self, summary: str) -> str:
+	def _enforce_summary_cap(self, summary: str, *, turn_count: int = 0) -> str:
 		"""
 		Enforce hard token cap on rolling summary.
 
@@ -254,6 +277,7 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 
 		Args:
 			summary: The rolling summary to check
+			turn_count: Total session turns used for adaptive summary cap selection
 
 		Returns:
 			Original summary if within budget, or LLM-condensed version
@@ -263,23 +287,28 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 
 		token_count=self.compressor._count_tokens_tiktoken(summary)
 
-		if token_count <= self.max_summary_tokens:
+		max_summary_tokens=self._summary_token_cap(turn_count)
+
+		if token_count <= max_summary_tokens:
 			return summary
 
-		logger.info(f"Rolling summary exceeds cap ({token_count} > {self.max_summary_tokens} tokens), "
+		logger.info(f"Rolling summary exceeds cap ({token_count} > {max_summary_tokens} tokens), "
 					f"re-compressing with LLM")
 
 		try:
 			condensed=self._invoke_text(
-				f"Condense the following conversation summary to its most important themes, "
-				f"key facts, and recent context. Preserve names, dates, and specific details "
-				f"that would be needed to continue the conversation naturally. "
-				f"Target length: under {self.max_summary_tokens} tokens.\n\n"
+				f"Condense the following conversation summary while preserving exact fact anchors first. "
+				f"Keep numbers, dates, deadlines, amounts, names, document titles, clauses, decisions, "
+				f"open tasks, user preferences, work style, and recurring instructions before narrative polish. "
+				f"Do not replace exact facts with vague wording. "
+				f"Target length: under {max_summary_tokens} tokens.\n\n"
 				f"SUMMARY TO CONDENSE:\n{summary}")
 
 			condensed_tokens=self.compressor._count_tokens_tiktoken(condensed)
 			logger.info(f"Summary re-compressed: {token_count} → {condensed_tokens} tokens "
 						f"({100 - (condensed_tokens / token_count * 100):.0f}% reduction)")
+			if condensed_tokens > max_summary_tokens:
+				return self._truncate_to_token_cap(condensed, max_summary_tokens)
 			return condensed
 
 		except Exception as e:
@@ -287,10 +316,77 @@ class DefaultCompressionStrategy(MemoryCompressionProtocol):
 			logger.warning(f"Summary re-compression failed, falling back to truncation: {e}")
 			encoder=self.compressor.encoder
 			tokens=encoder.encode(summary)
-			if len(tokens) > self.max_summary_tokens:
-				truncated_tokens=tokens[:self.max_summary_tokens]
+			if len(tokens) > max_summary_tokens:
+				truncated_tokens=tokens[:max_summary_tokens]
 				return encoder.decode(truncated_tokens)
 			return summary
+
+	def _fact_preserving_fallback_summary(
+		self,
+		*,
+		messages: List[BaseMessage],
+		prior_summary: str,
+		turn_count: int = 0,
+	) -> str:
+		"""Build a deterministic handover note when the summarization LLM path fails."""
+		sections=[]
+		if str(prior_summary or "").strip():
+			sections.append(str(prior_summary).strip())
+
+		fact_lines=[]
+		for msg in messages:
+			role="User" if isinstance(msg, HumanMessage) else "AI"
+			content=" ".join(str(getattr(msg, "content", "") or "").split())
+			if not content:
+				continue
+			fact_lines.append(f"- {role}: {content}")
+
+		if fact_lines:
+			sections.append("Recent exact facts and instructions:\n" + "\n".join(fact_lines))
+
+		fallback="\n\n".join(sections).strip()
+		return self._truncate_to_token_cap(fallback, self._summary_token_cap(turn_count))
+
+	def _summary_token_cap(self, turn_count: int = 0) -> int:
+		"""Return the configured summary cap for this session length."""
+		base_cap=max(1, int(self.max_summary_tokens or 1))
+		cap=base_cap
+		if self.adaptive_summary_enabled:
+			for tier in self.adaptive_summary_turn_tiers:
+				if int(turn_count or 0) >= tier["min_turns"]:
+					cap=max(cap, tier["max_summary_tokens"])
+
+		if self.adaptive_summary_hard_cap_tokens > 0:
+			cap=min(cap, self.adaptive_summary_hard_cap_tokens)
+			cap=max(1, cap)
+		return cap
+
+	@staticmethod
+	def _normalize_summary_tiers(tiers: List[Dict[str, Any]]) -> List[Dict[str, int]]:
+		"""Normalize adaptive summary tiers into ascending turn thresholds."""
+		normalized=[]
+		for item in tiers or []:
+			if not isinstance(item, dict):
+				continue
+			try:
+				min_turns=max(0, int(item.get("min_turns") or 0))
+				max_summary_tokens=max(1, int(item.get("max_summary_tokens") or 0))
+			except (TypeError, ValueError):
+				continue
+			if max_summary_tokens <= 0:
+				continue
+			normalized.append({"min_turns": min_turns, "max_summary_tokens": max_summary_tokens})
+		return sorted(normalized, key=lambda tier: tier["min_turns"])
+
+	def _truncate_to_token_cap(self, text: str, max_tokens: int) -> str:
+		"""Bound text by tokens without invoking a generic summarizer."""
+		if not text:
+			return text
+		encoder=self.compressor.encoder
+		tokens=encoder.encode(text)
+		if len(tokens) <= max_tokens:
+			return text
+		return encoder.decode(tokens[:max_tokens])
 
 	def _invoke_text(self, prompt: str) -> str:
 		"""Invoke the configured LLM across LangChain generations safely."""
