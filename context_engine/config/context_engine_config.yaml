@@ -173,21 +173,18 @@ grounding_guard:
   max_response_chars_for_checks: 12000
 
 # Knowledge Base Configuration
+business_service:
+  # Shared Business Service adapter base URL used by CE capability clients.
+  url: "http://localhost:8005"
+  # Shared service-to-service key for Business Service internal routes.
+  # Production injects this from the distinct internal-service secret via runtime env.
+  internal_service_api_key: ""
+
 kb:
   # Enable KB context loading during pre-LLM phase
   enabled: true
-  # Business Service URL for /resolve endpoint
-  business_service_url: "http://localhost:8005"
-  # Shared service-to-service key for Business Service internal KB routes.
-  # Production injects this from the distinct internal-service secret via runtime env.
-  internal_service_api_key: ""
   # Timeout for KB resolution HTTP call (seconds)
   resolve_timeout: 2.0
-  # Scope validation is fail-closed when enabled. Keep disabled for the hot path
-  # unless the deployment needs CE-side ownership proof before retrieval.
-  scope_validation_enabled: false
-  # Timeout for the optional scope-validation HTTP call (seconds).
-  scope_validation_timeout: 1.5
   # Default max tokens for KB context per request
   default_token_budget: 2000
   # Maximum KB entries to include per request
@@ -196,6 +193,13 @@ kb:
   # user-configured auto-apply ambient entries (policy/style/terminology).
   auto_apply_token_budget: 900
   auto_apply_max_entries: 3
+
+scope_validation:
+  # Scope validation is fail-closed when enabled. Keep disabled for the hot path
+  # unless the deployment needs CE-side ownership proof before retrieval.
+  enabled: false
+  # Timeout for the optional scope-validation HTTP call (seconds).
+  timeout_seconds: 1.5
 
 # Step 11 KB refinement configuration.
 kb_refinement:

@@ -95,9 +95,9 @@ class ContextEngineContainer(CoreInfraContainer):
 
     document_scope_validator = providers.Singleton(
         BusinessServiceDocumentScopeClient,
-        business_service_url=CoreInfraContainer.config.kb.business_service_url,
-        internal_service_api_key=CoreInfraContainer.config.kb.internal_service_api_key,
-        timeout=CoreInfraContainer.config.kb.scope_validation_timeout,
+        business_service_url=CoreInfraContainer.config.business_service.url,
+        internal_service_api_key=CoreInfraContainer.config.business_service.internal_service_api_key,
+        timeout=CoreInfraContainer.config.scope_validation.timeout_seconds,
     )
 
     # Step 1: Tool discovery, selection, preparation, execution, and recovery.

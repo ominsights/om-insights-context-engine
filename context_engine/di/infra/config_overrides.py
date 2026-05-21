@@ -67,8 +67,8 @@ def load_runtime_overrides() -> Dict[str, Any]:
         "REFINEMENT_BEDROCK_REGION": ("llm", "roles", "refinement", "bedrock_region"),
         "SUMMARIZATION_BEDROCK_REGION": ("llm", "roles", "summarization", "bedrock_region"),
         "MONGODB_URI": ("mongo", "uri"),
-        "BUSINESS_SERVICE_URL": ("kb", "business_service_url"),
-        "INTERNAL_SERVICE_API_KEY": ("kb", "internal_service_api_key"),
+        "BUSINESS_SERVICE_URL": ("business_service", "url"),
+        "INTERNAL_SERVICE_API_KEY": ("business_service", "internal_service_api_key"),
         "MCP_SERVER_URL": ("mcp", "servers", "default", "url"),
         "MCP_TRANSPORT": ("mcp", "servers", "default", "transport"),
     }
