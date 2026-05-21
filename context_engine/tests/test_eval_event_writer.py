@@ -146,6 +146,48 @@ async def test_eval_event_writer_uses_explicit_guard_result_and_tool_evidence_co
 
 
 @pytest.mark.asyncio
+async def test_eval_event_writer_bounds_answer_text_capture():
+	store=_Store()
+	writer=EvalEventWriter(
+		event_store=store,
+		max_answer_chars=1000,
+		max_evidence_excerpt_chars=10,
+	)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "A" * 1500,
+		"tool_results": [{"tool_name": "document_search", "content": "Evidence content"}],
+	})
+
+	event=store.events[0]
+	assert len(event.answer_text) == 1000
+	assert event.evidence_excerpt == "Evidence c"
+
+
+@pytest.mark.asyncio
+async def test_eval_event_writer_allows_capture_to_be_disabled_with_zero_limits():
+	store=_Store()
+	writer=EvalEventWriter(
+		event_store=store,
+		max_answer_chars=0,
+		max_evidence_excerpt_chars=0,
+	)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "Answer",
+		"tool_results": [{"tool_name": "document_search", "content": "Evidence content"}],
+	})
+
+	event=store.events[0]
+	assert event.answer_text is None
+	assert event.evidence_excerpt is None
+
+
+@pytest.mark.asyncio
 async def test_eval_event_writer_handles_cache_hit_served():
 	store=_Store()
 	writer=EvalEventWriter(event_store=store)

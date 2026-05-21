@@ -13,11 +13,25 @@ logger = StructuredLogger.get_logger("context-engine.eval")
 
 
 class EvalEventWriter(PostTurnHookProtocol):
-    """Builds eval.v1 events from post-turn hook payloads and writes them asynchronously."""
+    """Builds bounded eval.v1 events from post-turn hook payloads."""
 
-    def __init__(self, event_store: EvalEventStoreProtocol, enabled: bool = True):
+    def __init__(
+        self,
+        event_store: EvalEventStoreProtocol,
+        enabled: bool = True,
+        max_answer_chars: int = 12000,
+        max_evidence_excerpt_chars: int = 500,
+    ):
         self.event_store = event_store
         self.enabled = bool(enabled)
+        answer_limit = 12000 if max_answer_chars is None else int(max_answer_chars)
+        evidence_limit = (
+            500
+            if max_evidence_excerpt_chars is None
+            else int(max_evidence_excerpt_chars)
+        )
+        self.max_answer_chars = max(0, answer_limit)
+        self.max_evidence_excerpt_chars = max(0, evidence_limit)
 
     async def handle(self, *, event_name: str, payload: Dict[str, Any]) -> None:
         """Handle turn_completed and cache_hit_served events. Always fail open."""
@@ -111,8 +125,12 @@ class EvalEventWriter(PostTurnHookProtocol):
                 "mode": payload.get("persistence_mode"),
                 "result": dict(payload.get("persistence_result") or {}),
             },
-            answer_text=payload.get("response_text"),
-            evidence_excerpt=self._evidence_excerpt(tool_results),
+            answer_text=self._bounded_text(
+                payload.get("response_text"), self.max_answer_chars
+            ),
+            evidence_excerpt=self._evidence_excerpt(
+                tool_results, max_chars=self.max_evidence_excerpt_chars
+            ),
             created_at=datetime.now(timezone.utc),
         )
 
@@ -182,6 +200,8 @@ class EvalEventWriter(PostTurnHookProtocol):
     def _evidence_excerpt(
         tool_results: list[Any], max_chars: int = 500
     ) -> Optional[str]:
+        if max_chars <= 0:
+            return None
         parts = []
         for item in tool_results:
             if isinstance(item, dict):
@@ -194,3 +214,14 @@ class EvalEventWriter(PostTurnHookProtocol):
                 break
         excerpt = "\n\n".join(parts).strip()
         return excerpt[:max_chars] if excerpt else None
+
+    @staticmethod
+    def _bounded_text(value: Any, max_chars: int) -> Optional[str]:
+        if max_chars <= 0:
+            return None
+        if value is None:
+            return None
+        text = str(value)
+        if not text:
+            return ""
+        return text[:max_chars]
