@@ -44,6 +44,8 @@ class AnswerQualityContainer(containers.DeclarativeContainer):
         EvalEventWriter,
         event_store=eval_event_store,
         enabled=config.grounding_guard.enabled,
+        max_answer_chars=config.grounding_guard.max_response_chars_for_checks,
+        max_evidence_excerpt_chars=500,
     )
 
     semantic_grounding_eval_hook = providers.Singleton(
