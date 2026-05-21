@@ -22,7 +22,7 @@ from shared_layer.logging import StructuredLogger
 logger=StructuredLogger.get_logger("context-engine.eval.semantic_grounding")
 
 _SYSTEM_PROMPT=(
-	"You are a strict legal-document grounding evaluator. Compare the final answer only against "
+	"You are a strict document-grounding evaluator. Compare the final answer only against "
 	"the provided evidence. Return JSON only. Do not add prose. Mark unsupported factual claims "
 	"even when the answer sounds plausible. If the evidence is insufficient to judge, return "
 	"inconclusive."

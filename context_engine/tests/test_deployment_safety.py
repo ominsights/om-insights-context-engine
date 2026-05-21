@@ -53,6 +53,13 @@ RUNTIME_OVERRIDE_ENV_VARS=(
 	"CE_SESSION_SEMANTIC_CACHE_ENABLED",
 	"CE_SESSION_SEMANTIC_CACHE_REQUIRE_POLICY_OPT_IN",
 	"CE_OPTIONAL_EVIDENCE_LLM_ENABLED",
+	"CE_SEMANTIC_GROUNDING_ENABLED",
+	"CE_SEMANTIC_GROUNDING_MODE",
+	"CE_SEMANTIC_GROUNDING_REQUIRE_POLICY_OPT_IN",
+	"CE_SEMANTIC_GROUNDING_TIMEOUT_SECONDS",
+	"CE_SEMANTIC_GROUNDING_MAX_EVIDENCE_CHARS",
+	"CE_SEMANTIC_GROUNDING_MAX_ANSWER_CHARS",
+	"CE_SEMANTIC_GROUNDING_MAX_UNSUPPORTED_CLAIMS",
 )
 
 
@@ -192,6 +199,13 @@ def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
 	monkeypatch.setenv("CE_SESSION_SEMANTIC_CACHE_ENABLED", "true")
 	monkeypatch.setenv("CE_SESSION_SEMANTIC_CACHE_REQUIRE_POLICY_OPT_IN", "true")
 	monkeypatch.setenv("CE_OPTIONAL_EVIDENCE_LLM_ENABLED", "false")
+	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_ENABLED", "true")
+	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_MODE", "observe")
+	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_REQUIRE_POLICY_OPT_IN", "true")
+	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_TIMEOUT_SECONDS", "2.5")
+	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_MAX_EVIDENCE_CHARS", "9000")
+	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_MAX_ANSWER_CHARS", "7000")
+	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_MAX_UNSUPPORTED_CLAIMS", "5")
 
 	overrides=load_runtime_overrides()
 
@@ -210,6 +224,13 @@ def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
 	assert overrides["caching"]["session_cache"]["enabled"] is True
 	assert overrides["caching"]["session_cache"]["require_policy_opt_in"] is True
 	assert overrides["mcp"]["evidence_planning"]["optional_llm_enabled"] is False
+	assert overrides["semantic_grounding"]["enabled"] is True
+	assert overrides["semantic_grounding"]["mode"] == "observe"
+	assert overrides["semantic_grounding"]["require_policy_opt_in"] is True
+	assert overrides["semantic_grounding"]["timeout_seconds"] == 2.5
+	assert overrides["semantic_grounding"]["max_evidence_chars"] == 9000
+	assert overrides["semantic_grounding"]["max_answer_chars"] == 7000
+	assert overrides["semantic_grounding"]["max_unsupported_claims"] == 5
 
 
 def test_ce_yaml_contains_all_di_referenced_config_paths():

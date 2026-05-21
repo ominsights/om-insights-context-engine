@@ -21,8 +21,8 @@ from context_engine.cache.protocols import ResponseCacheProtocol
 from context_engine.cache.response.stats import CacheStats
 from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
-from context_engine.cache.response.citation_scorer import cache_safe_tool_results
 from context_engine.cache.response.strategy_metadata import cache_safe_context_strategy
+from context_engine.cache.response.tool_result_projection import cache_safe_tool_results
 from context_engine.cache.response.eligibility import is_cacheable
 from context_engine.observability.safe_payloads import query_log_meta
 from shared_layer.logging import StructuredLogger

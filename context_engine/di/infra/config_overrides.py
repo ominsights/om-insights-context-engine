@@ -40,6 +40,16 @@ def _copy_int_env(overrides: Dict[str, Any], env_name: str, path: tuple[str, ...
         return
 
 
+def _copy_float_env(overrides: Dict[str, Any], env_name: str, path: tuple[str, ...]) -> None:
+    value = os.getenv(env_name)
+    if value is None:
+        return
+    try:
+        _set_nested(overrides, path, float(value))
+    except ValueError:
+        return
+
+
 def load_runtime_overrides() -> Dict[str, Any]:
     """Overlay checked-in YAML with runtime environment values."""
     overrides: Dict[str, Any] = {}
@@ -71,6 +81,7 @@ def load_runtime_overrides() -> Dict[str, Any]:
         "INTERNAL_SERVICE_API_KEY": ("business_service", "internal_service_api_key"),
         "MCP_SERVER_URL": ("mcp", "servers", "default", "url"),
         "MCP_TRANSPORT": ("mcp", "servers", "default", "transport"),
+        "CE_SEMANTIC_GROUNDING_MODE": ("semantic_grounding", "mode"),
     }
     for env_name, path in env_paths.items():
         _copy_env(overrides, env_name, path)
@@ -88,6 +99,11 @@ def load_runtime_overrides() -> Dict[str, Any]:
             "evidence_planning",
             "optional_llm_enabled",
         ),
+        "CE_SEMANTIC_GROUNDING_ENABLED": ("semantic_grounding", "enabled"),
+        "CE_SEMANTIC_GROUNDING_REQUIRE_POLICY_OPT_IN": (
+            "semantic_grounding",
+            "require_policy_opt_in",
+        ),
     }
     for env_name, path in bool_env_paths.items():
         _copy_bool_env(overrides, env_name, path)
@@ -95,9 +111,30 @@ def load_runtime_overrides() -> Dict[str, Any]:
     int_env_paths = {
         "CE_MAX_CONCURRENT_REQUESTS": ("admission_control", "max_concurrent_requests"),
         "CE_ADMISSION_RETRY_AFTER_SECONDS": ("admission_control", "retry_after_seconds"),
+        "CE_SEMANTIC_GROUNDING_MAX_EVIDENCE_CHARS": (
+            "semantic_grounding",
+            "max_evidence_chars",
+        ),
+        "CE_SEMANTIC_GROUNDING_MAX_ANSWER_CHARS": (
+            "semantic_grounding",
+            "max_answer_chars",
+        ),
+        "CE_SEMANTIC_GROUNDING_MAX_UNSUPPORTED_CLAIMS": (
+            "semantic_grounding",
+            "max_unsupported_claims",
+        ),
     }
     for env_name, path in int_env_paths.items():
         _copy_int_env(overrides, env_name, path)
+
+    float_env_paths = {
+        "CE_SEMANTIC_GROUNDING_TIMEOUT_SECONDS": (
+            "semantic_grounding",
+            "timeout_seconds",
+        ),
+    }
+    for env_name, path in float_env_paths.items():
+        _copy_float_env(overrides, env_name, path)
 
     if os.getenv("MONGODB_DATABASE"):
         _set_nested(
