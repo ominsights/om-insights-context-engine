@@ -26,7 +26,7 @@ dependencies = [
     "langchain-core==1.3.3",
     "langchain-openai==1.2.1",
     "mcp==1.27.0",
-    "ominsights-shared>=0.6.6,<0.7",
+    "ominsights-shared>=0.6.7,<0.7",
     "pydantic==2.13.3",
     "pyyaml==6.0.3",
     "redis==7.4.0",
