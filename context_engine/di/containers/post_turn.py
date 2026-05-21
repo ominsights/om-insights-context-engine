@@ -18,6 +18,9 @@ def _build_compression_strategy(
     rollup_every_n_turns: int,
     keep_last_messages: int,
     max_summary_tokens: int,
+    adaptive_summary_enabled: bool,
+    adaptive_summary_turn_tiers,
+    adaptive_summary_hard_cap_tokens: int,
 ):
     """Build the optional compression strategy only when memory compression is enabled."""
     if not enabled:
@@ -31,6 +34,9 @@ def _build_compression_strategy(
         rollup_every_n_turns=rollup_every_n_turns,
         keep_last_messages=keep_last_messages,
         max_summary_tokens=max_summary_tokens,
+        adaptive_summary_enabled=adaptive_summary_enabled,
+        adaptive_summary_turn_tiers=adaptive_summary_turn_tiers,
+        adaptive_summary_hard_cap_tokens=adaptive_summary_hard_cap_tokens,
     )
 
 
@@ -56,6 +62,9 @@ class PostTurnContainer(containers.DeclarativeContainer):
         rollup_every_n_turns=config.memory.rollup_every_n_turns,
         keep_last_messages=config.memory.keep_last_messages,
         max_summary_tokens=config.memory.max_summary_tokens,
+        adaptive_summary_enabled=config.memory.adaptive_summary.enabled,
+        adaptive_summary_turn_tiers=config.memory.adaptive_summary.turn_tiers,
+        adaptive_summary_hard_cap_tokens=config.memory.adaptive_summary.hard_cap_tokens,
     )
 
     persistence_coordinator = providers.Singleton(

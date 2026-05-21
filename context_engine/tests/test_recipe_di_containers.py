@@ -245,4 +245,6 @@ def test_parent_container_does_not_expose_recipe_level_aliases():
         in ContextEngineContainer.providers
     )
     assert "structured_extraction" in ContextEngineContainer.providers
+    assert "learning" in ContextEngineContainer.providers
+    assert "post_turn_learning_hook" in ContextEngineContainer.providers
     assert "cache_interceptor" in ContextEngineContainer.providers

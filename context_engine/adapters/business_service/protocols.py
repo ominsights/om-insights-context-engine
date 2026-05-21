@@ -1,7 +1,8 @@
 """Business Service capability contracts.
 
-Used by: context loading, scope validation, and PostLLM executors.
-Implemented by: BusinessServiceKnowledgeBaseClient and BusinessServiceDocumentScopeClient.
+Used by: context loading, scope validation, post-turn hooks, and PostLLM executors.
+Implemented by: BusinessServiceKnowledgeBaseClient, BusinessServiceDocumentScopeClient,
+and BusinessServiceLearningObservationClient.
 Wired in: ContextLoadingContainer, route recipe containers, and ContextEngineContainer.
 """
 
@@ -12,6 +13,7 @@ __all__ = [
     "KnowledgeBaseClientProtocol",
     "KnowledgeBaseContextClientProtocol",
     "KnowledgeBaseUsageTrackerProtocol",
+    "LearningObservationClientProtocol",
 ]
 
 
@@ -80,3 +82,18 @@ class KnowledgeBaseClientProtocol(
     KnowledgeBaseContextClientProtocol, KnowledgeBaseUsageTrackerProtocol, Protocol
 ):
     """Full Knowledge Base client contract exposed by the Business Service adapter."""
+
+
+@runtime_checkable
+class LearningObservationClientProtocol(Protocol):
+    """Records observe-only CE learning candidates through Business Service."""
+
+    async def record_learning_observations(
+        self,
+        *,
+        business_id: str,
+        payload: Dict[str, Any],
+        timeout: float | None = None,
+    ) -> None:
+        """Persist learning observations best-effort. Implementations must fail open."""
+        ...

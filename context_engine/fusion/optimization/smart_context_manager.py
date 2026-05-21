@@ -38,7 +38,7 @@ class SmartContextManager:
 	
 	def __init__(self, reranker: Optional[Any] = None, token_counter: Optional[Callable[[str], int]] = None,
 				 max_tokens: int = 16000, encoding_name: str = "cl100k_base", recent_message_count: int = 10,
-				 apply_strategy_budgets: bool = False):
+				 apply_strategy_budgets: bool = False, summary_budget_floor_tokens: int = 200):
 		"""
 		Initialize the Smart Context Manager.
 		
@@ -51,6 +51,7 @@ class SmartContextManager:
 								  Adaptive window adjusts this per-query (4-16).
 			apply_strategy_budgets: Apply ContextStrategy budget recommendations.
 									False keeps the strategy trace-only for safe rollout.
+			summary_budget_floor_tokens: Minimum summary budget when summaries exist.
 		"""
 		self.reranker=reranker
 		self.max_tokens=max_tokens
@@ -59,6 +60,7 @@ class SmartContextManager:
 			self.apply_strategy_budgets=apply_strategy_budgets.strip().lower() in {"1", "true", "yes", "on"}
 		else:
 			self.apply_strategy_budgets=bool(apply_strategy_budgets)
+		self.summary_budget_floor_tokens=max(200, int(summary_budget_floor_tokens or 200))
 		
 		# Initialize tiktoken encoder
 		try:
@@ -262,7 +264,11 @@ class SmartContextManager:
 		
 		# Step 4: Include summaries if space permits
 		selected_summaries=None
-		summary_budget_limit=compute_summary_budget_limit(effective_max_tokens, adaptive_count)
+		summary_budget_limit=compute_summary_budget_limit(
+			effective_max_tokens,
+			adaptive_count,
+			floor_tokens=self.summary_budget_floor_tokens,
+		)
 		if summaries and used_tokens < effective_max_tokens:
 			summary_tokens=self.token_counter(summaries)
 			if used_tokens + summary_tokens <= effective_max_tokens and summary_tokens <= summary_budget_limit:

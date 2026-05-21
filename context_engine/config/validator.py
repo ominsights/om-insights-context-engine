@@ -49,6 +49,8 @@ class ConfigValidator(BaseConfigValidator):
 		"memory.max_token_limit", "memory.rollup_every_n_turns", "memory.keep_last_messages",
 		"memory.compression_enabled", "memory.compression_threshold", "memory.compression_target",
 		"memory.compression_keep_recent", "memory.max_summary_tokens",
+		"memory.adaptive_summary.enabled", "memory.adaptive_summary.turn_tiers",
+		"memory.adaptive_summary.hard_cap_tokens",
 		"memory.summary_update_every_n_turns", "memory.mongo_persist_every_n_turns",
 		"memory.mongo_keep_messages", "memory.track_kb_in_summary",
 		"post_llm.dispatch_mode", "post_llm.timeout_seconds", "post_llm.max_inflight_tasks",
@@ -62,6 +64,9 @@ class ConfigValidator(BaseConfigValidator):
 		"semantic_grounding.enabled", "semantic_grounding.mode", "semantic_grounding.require_policy_opt_in",
 		"semantic_grounding.timeout_seconds", "semantic_grounding.max_evidence_chars",
 		"semantic_grounding.max_answer_chars", "semantic_grounding.max_unsupported_claims",
+		"post_turn_learning.enabled", "post_turn_learning.mode",
+		"post_turn_learning.timeout_seconds", "post_turn_learning.max_input_chars",
+		"post_turn_learning.max_candidates",
 		"business_service.url", "business_service.internal_service_api_key",
 		"kb.enabled", "kb.resolve_timeout",
 		"scope_validation.enabled", "scope_validation.timeout_seconds",
@@ -124,7 +129,11 @@ class ConfigValidator(BaseConfigValidator):
 	# (key_path, min, max, must_be_int)
 	NUMERIC_RANGES=[("mcp.timeout", 0, None, False), ("llm.temperature", 0, 2, False),
 					("mcp.postprocessing.aoss_threshold", 0, 100, False), ("session_memory.ttl_seconds", 1, None, True),
-					("session_memory.max_messages", 1, None, True), ]
+					("session_memory.max_messages", 1, None, True),
+					("memory.adaptive_summary.hard_cap_tokens", 1, None, True),
+					("post_turn_learning.timeout_seconds", 0, None, False),
+					("post_turn_learning.max_input_chars", 1000, None, True),
+					("post_turn_learning.max_candidates", 1, 20, True), ]
 
 	@classmethod
 	def _has_nested_key(cls, config: Dict[str, Any], key_path: str) -> bool:

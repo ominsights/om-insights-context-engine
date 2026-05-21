@@ -104,7 +104,8 @@ class SessionMemoryWriter:
 				result=self.compression_strategy.compress_and_rollup(messages=langchain_messages,
 																	 prior_summary=prior_summary,
 																	 keep_recent=keep_count,
-																	 max_token_limit=self.max_token_limit, )
+																	 max_token_limit=self.max_token_limit,
+																	 turn_count=total_turns, )
 
 				updated_summary=result["summary"]
 				compression_applied=result["compression_applied"]
@@ -124,9 +125,10 @@ class SessionMemoryWriter:
 				summary_gen_start=time.time()
 				if not prior_summary and langchain_messages:
 					updated_summary=self.compression_strategy.generate_rolling_summary(
-						user_text, ai_text, prior_summary, full_history=langchain_messages)
+						user_text, ai_text, prior_summary, full_history=langchain_messages, turn_count=total_turns)
 				else:
-					updated_summary=self.compression_strategy.generate_rolling_summary(user_text, ai_text, prior_summary)
+					updated_summary=self.compression_strategy.generate_rolling_summary(
+						user_text, ai_text, prior_summary, turn_count=total_turns)
 				summary_updated=True
 				timings["summary_generation_ms"]=(time.time() - summary_gen_start) * 1000
 

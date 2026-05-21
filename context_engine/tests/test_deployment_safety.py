@@ -60,6 +60,11 @@ RUNTIME_OVERRIDE_ENV_VARS=(
 	"CE_SEMANTIC_GROUNDING_MAX_EVIDENCE_CHARS",
 	"CE_SEMANTIC_GROUNDING_MAX_ANSWER_CHARS",
 	"CE_SEMANTIC_GROUNDING_MAX_UNSUPPORTED_CLAIMS",
+	"CE_POST_TURN_LEARNING_ENABLED",
+	"CE_POST_TURN_LEARNING_MODE",
+	"CE_POST_TURN_LEARNING_TIMEOUT_SECONDS",
+	"CE_POST_TURN_LEARNING_MAX_INPUT_CHARS",
+	"CE_POST_TURN_LEARNING_MAX_CANDIDATES",
 )
 
 
@@ -206,6 +211,11 @@ def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
 	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_MAX_EVIDENCE_CHARS", "9000")
 	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_MAX_ANSWER_CHARS", "7000")
 	monkeypatch.setenv("CE_SEMANTIC_GROUNDING_MAX_UNSUPPORTED_CLAIMS", "5")
+	monkeypatch.setenv("CE_POST_TURN_LEARNING_ENABLED", "true")
+	monkeypatch.setenv("CE_POST_TURN_LEARNING_MODE", "observe")
+	monkeypatch.setenv("CE_POST_TURN_LEARNING_TIMEOUT_SECONDS", "1.5")
+	monkeypatch.setenv("CE_POST_TURN_LEARNING_MAX_INPUT_CHARS", "4000")
+	monkeypatch.setenv("CE_POST_TURN_LEARNING_MAX_CANDIDATES", "4")
 
 	overrides=load_runtime_overrides()
 
@@ -231,6 +241,11 @@ def test_ce_runtime_overrides_preserve_deployment_env_contract(monkeypatch):
 	assert overrides["semantic_grounding"]["max_evidence_chars"] == 9000
 	assert overrides["semantic_grounding"]["max_answer_chars"] == 7000
 	assert overrides["semantic_grounding"]["max_unsupported_claims"] == 5
+	assert overrides["post_turn_learning"]["enabled"] is True
+	assert overrides["post_turn_learning"]["mode"] == "observe"
+	assert overrides["post_turn_learning"]["timeout_seconds"] == 1.5
+	assert overrides["post_turn_learning"]["max_input_chars"] == 4000
+	assert overrides["post_turn_learning"]["max_candidates"] == 4
 
 
 def test_ce_yaml_contains_all_di_referenced_config_paths():
