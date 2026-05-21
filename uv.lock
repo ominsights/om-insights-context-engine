@@ -1401,7 +1401,7 @@ dev = [
 
 [[package]]
 name = "ominsights-shared"
-version = "0.6.5"
+version = "0.6.6"
 source = { editable = "../ominsights-shared" }
 dependencies = [
     { name = "boto3" },
