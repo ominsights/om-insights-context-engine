@@ -21,7 +21,7 @@ profile runner          KB refinement        no-IO guard          background per
 | `LLMExecutorProtocol`          | Language model invocation                                      |
 | `PostLLMExecutorProtocol`      | Post-response persistence and hooks (async, non-blocking)      |
 | `KBRefinementExecutorProtocol` | Optional Pass 2 KB refinement                                  |
-| `GroundingGuardExecutor`       | No-IO answer grounding guard orchestration                     |
+| `GroundingGuardExecutor`       | No-IO structural grounding guard orchestration                 |
 
 Pre-LLM is not a phase adapter anymore. Each route recipe owns a named Pre-LLM
 profile under its recipe folder, and that profile composes universal steps from
@@ -40,7 +40,7 @@ pipeline/executors/
 ├── kb_refinement/
 │   └── default_kb_refinement_executor.py # Optional Pass 2 KB formatting
 ├── grounding/
-│   └── grounding_guard_executor.py       # No-IO answer grounding guard
+│   └── grounding_guard_executor.py       # No-IO structural grounding guard
 └── post_llm/
     └── default_post_llm_executor.py      # Background persistence
 ```

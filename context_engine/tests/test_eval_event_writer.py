@@ -78,6 +78,7 @@ async def test_eval_event_writer_handles_turn_completed():
 	event=store.events[0]
 	assert event.eval_schema_version == "eval.v1"
 	assert event.event_name == "turn_completed"
+	assert event.grounding_type == "structural"
 	assert event.guard_result.grounding_passed is True
 	assert event.request_scope["project_id"] == "project-a"
 	assert event.query_type == "analytical"

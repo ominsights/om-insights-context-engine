@@ -162,15 +162,28 @@ post_llm:
     mongo_retry_attempts: 2
     mongo_retry_backoff_seconds: 1.0
 
-# Answer Grounding Guard.
-# First slice runs in observation mode only: it annotates grounding metadata
-# without modifying the response text.
+# Structural Grounding Guard.
+# Cheap deterministic no-IO checks. This is pipeline-health telemetry, not a
+# truth guarantee; semantic judging is configured separately below.
 grounding_guard:
   enabled: true
   mode: "observation"
   fail_open: true
   max_evidence_chars: 20000
   max_response_chars_for_checks: 12000
+
+# Semantic Grounding Judge.
+# Disabled by default. When enabled, it still requires per-request opt-in via
+# metadata.execution_policy.semantic_grounding_mode="observe" and runs only as
+# a PostLLM eval hook for document-grounded miss-path turns.
+semantic_grounding:
+  enabled: false
+  mode: "observe"
+  require_policy_opt_in: true
+  timeout_seconds: 3.0
+  max_evidence_chars: 12000
+  max_answer_chars: 8000
+  max_unsupported_claims: 8
 
 # Knowledge Base Configuration
 business_service:

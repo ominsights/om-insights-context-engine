@@ -12,7 +12,7 @@ DOMAIN_MODELS = {
         "ToolResultEnvelope",
         "ToolStageResult",
     ],
-    "context_engine.grounding.evaluation.models": ["EvalEvent"],
+    "context_engine.grounding.evaluation.models": ["EvalEvent", "SemanticGroundingJudgeResult"],
     "context_engine.grounding.models": [
         "GroundingAction",
         "GroundingEvaluationInput",

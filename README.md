@@ -594,8 +594,8 @@ om-insights-context-engine/
 │   │   ├── container_manager.py
 │   │   └── context_engine_container.py
 │   │
-│   ├── grounding/                      # Answer grounding guard + eval telemetry
-│   │   └── evaluation/                 # Eval event writer/store
+│   ├── grounding/                      # Structural guard + semantic eval telemetry
+│   │   └── evaluation/                 # Eval event writers, store, semantic hook
 │   └── observability/                  # Telemetry & logging
 │
 ├── pyproject.toml          # Dependency source of truth

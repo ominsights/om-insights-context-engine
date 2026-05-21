@@ -43,6 +43,12 @@ def build_post_turn_hook_payload(
     document_ids = normalized_values((request.filters or {}).get("document_id"))
     if not document_ids:
         document_ids = normalized_values((request.filters or {}).get("document_ids"))
+    metadata = dict(request.metadata or {})
+    execution_policy = (
+        dict(metadata.get("execution_policy"))
+        if isinstance(metadata.get("execution_policy"), dict)
+        else {}
+    )
     return {
         "event_name": "turn_completed",
         "request_id": request.request_id,
@@ -55,6 +61,8 @@ def build_post_turn_hook_payload(
         "response_text": llm_result.response_text,
         "response_mode": response_mode,
         "filters": dict(request.filters or {}),
+        "metadata": metadata,
+        "execution_policy": execution_policy,
         "active_tools": list(request.active_tools or []),
         "token_usage": dict(llm_result.token_usage or {}),
         "token_usage_by_pass": build_token_usage(

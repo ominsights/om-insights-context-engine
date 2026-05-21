@@ -31,7 +31,6 @@ class ResponseCacheProtocol(Protocol):
 		ttl: Optional[int] = None,
 		tool_results: Optional[Any] = None,
 		context_strategy: Optional[Dict[str, Any]] = None,
-		grounding_guard_result: Optional[Dict[str, Any]] = None,
 	) -> None:
 		"""Persist a response-cache payload best-effort."""
 		...

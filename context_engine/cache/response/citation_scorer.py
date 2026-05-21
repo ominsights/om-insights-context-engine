@@ -2,6 +2,8 @@
 
 import re
 
+from context_engine.models.mcp_response import extract_source_refs, extract_tools_used
+
 
 def score_tool_results(tool_results: list, response_text: str) -> list:
 	"""
@@ -38,3 +40,23 @@ def score_tool_results(tool_results: list, response_text: str) -> list:
 		scored_results.append(data)
 
 	return scored_results
+
+
+def cache_safe_tool_results(tool_results: list, response_text: str) -> list:
+	"""Return only the tool/source metadata needed to serve a response-cache hit."""
+	compact=[]
+	for item in score_tool_results(tool_results or [], response_text or ""):
+		tool_names=extract_tools_used([item])
+		sources=[ref.model_dump(mode="json") for ref in extract_source_refs([item])]
+		entry={}
+		if tool_names:
+			entry["tool_name"]=tool_names[0]
+		if sources:
+			entry["sources"]=sources
+		if "cited" in item:
+			entry["cited"]=bool(item.get("cited"))
+		if "citation_score" in item:
+			entry["citation_score"]=int(item.get("citation_score") or 0)
+		if entry:
+			compact.append(entry)
+	return compact

@@ -151,13 +151,14 @@ class ContextEngineContainer(CoreInfraContainer):
         AnswerQualityContainer,
         config=CoreInfraContainer.config,
         mongo_adapter=CoreInfraContainer.mongo_adapter,
+        fast_llm=CoreInfraContainer.fast_llm,
     )
     eval_event_store = answer_quality.eval_event_store
     eval_event_writer = answer_quality.eval_event_writer
     grounding_mode_deriver = answer_quality.grounding_mode_deriver
     grounding_evidence_extractor = answer_quality.grounding_evidence_extractor
     grounding_guard = answer_quality.grounding_guard
-    post_turn_hooks = providers.List(eval_event_writer)
+    post_turn_hooks = providers.List(eval_event_writer, answer_quality.semantic_grounding_eval_hook)
 
     # Step 6: Memory and summary persistence after the response is returned.
     post_turn = providers.Container(

@@ -21,6 +21,8 @@ from context_engine.cache.protocols import ResponseCacheProtocol
 from context_engine.cache.response.stats import CacheStats
 from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
+from context_engine.cache.response.citation_scorer import cache_safe_tool_results
+from context_engine.cache.response.strategy_metadata import cache_safe_context_strategy
 from context_engine.cache.response.eligibility import is_cacheable
 from context_engine.observability.safe_payloads import query_log_meta
 from shared_layer.logging import StructuredLogger
@@ -144,8 +146,7 @@ class TieredResponseCache(ResponseCacheProtocol):
 	async def set(self, request: Any, scope: CacheScope, response: str, response_mode: str = None,
 				  metadata: Optional[Dict[str, Any]] = None, ttl: Optional[int] = None,
 				  tool_results: Optional[Any] = None,
-				  context_strategy: Optional[Dict[str, Any]] = None,
-				  grounding_guard_result: Optional[Dict[str, Any]] = None) -> None:
+				  context_strategy: Optional[Dict[str, Any]] = None) -> None:
 		"""
 		Write response to both tiers.
 
@@ -160,6 +161,8 @@ class TieredResponseCache(ResponseCacheProtocol):
 		"""
 		if not self.enabled:
 			return
+		context_strategy = cache_safe_context_strategy(context_strategy)
+		tool_results = cache_safe_tool_results(tool_results or [], response or "")
 		
 		# Write to Tier 1 (exact dedup)
 		cache_data={
@@ -167,7 +170,6 @@ class TieredResponseCache(ResponseCacheProtocol):
 			"response_mode": response_mode,
 			"tool_results": tool_results,
 			"context_strategy": context_strategy,
-			"grounding_guard_result": grounding_guard_result,
 			"request_signature": scope.response_signature.signature_hash,
 		}
 		await self.exact.set(request.query, scope, cache_data, ttl=ttl)
@@ -187,7 +189,6 @@ class TieredResponseCache(ResponseCacheProtocol):
 				"response_mode": response_mode,
 				"tool_results": tool_results,
 				"context_strategy": context_strategy,
-				"grounding_guard_result": grounding_guard_result,
 			}
 			await self.semantic.set_payload(request, scope, payload)
 	

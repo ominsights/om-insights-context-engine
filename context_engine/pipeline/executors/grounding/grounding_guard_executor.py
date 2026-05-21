@@ -1,4 +1,4 @@
-"""Grounding guard executor used by answer-grounding recipe steps."""
+"""Structural grounding guard executor used by answer-grounding recipe steps."""
 
 from typing import Any, Dict, Optional, Sequence
 
@@ -19,7 +19,7 @@ logger = StructuredLogger.get_logger("context-engine")
 
 
 class GroundingGuardExecutor:
-    """Run the grounding guard without network IO and fail open on guard errors."""
+    """Run the structural grounding guard without network IO and fail open on errors."""
 
     def __init__(
         self,

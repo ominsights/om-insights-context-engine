@@ -406,6 +406,36 @@ async def test_session_semantic_cache_runs_when_policy_opts_in():
 
 
 @pytest.mark.asyncio
+async def test_response_cache_payload_does_not_store_separate_grounding_blob():
+    semantic = _RecordingSemantic()
+    cache = TieredResponseCache(
+        exact_cache=_MissExact(),
+        semantic_cache=semantic,
+        stats=_Stats(),
+        enabled=True,
+        tier2_enabled=True,
+        tier2_requires_policy_opt_in=True,
+    )
+    request = _request(
+        metadata={"execution_policy": {"allow_semantic_response_cache": True}}
+    )
+    scope = CacheScope.from_request(request)
+
+    await cache.set(
+        request=request,
+        scope=scope,
+        response="Cached answer",
+        response_mode="auto",
+        tool_results=[],
+        context_strategy=ContextStrategyTrace().to_response_dict(),
+    )
+
+    assert semantic.set_calls
+    payload = semantic.set_calls[0][2]
+    assert "grounding_guard_result" not in payload
+
+
+@pytest.mark.asyncio
 async def test_exact_response_cache_invalidates_only_session_pattern():
     redis = _ScanRedis(
         [
@@ -532,6 +562,8 @@ async def test_response_cache_write_snapshots_mutable_payloads_before_background
         }
     ]
     context_strategy = ContextStrategyTrace().to_response_dict()
+    context_strategy["actual"]["evidence_plan"] = {"nodes": ["do-not-cache"]}
+    context_strategy["actual"]["llm_model_label"] = "debug-only"
     result = InternalResponseBundle(
         public=CEResponseData(
             request_id=request.request_id,
@@ -558,11 +590,13 @@ async def test_response_cache_write_snapshots_mutable_payloads_before_background
     await asyncio.wait_for(cache.event.wait(), timeout=1)
     captured = cache.calls[0]
     assert captured["response"] == "Payment clause evidence content answer"
-    assert (
-        captured["tool_results"][0]["content"]
-        == "Evidence content with payment clause words"
-    )
+    assert captured["tool_results"][0]["tool_name"] == "document_search"
+    assert "content" not in captured["tool_results"][0]
+    assert "mutated after scheduling" not in str(captured["tool_results"])
     assert captured["context_strategy"]["actual"].get("cache_hit") is False
+    assert "evidence_plan" not in captured["context_strategy"]["actual"]
+    assert "llm_model_label" not in captured["context_strategy"]["actual"]
+    assert "grounding_guard_result" not in captured
 
 
 @pytest.mark.asyncio

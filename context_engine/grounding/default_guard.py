@@ -1,4 +1,4 @@
-"""Deterministic answer grounding guard."""
+"""Deterministic structural grounding guard."""
 
 import re
 from typing import Any, Dict, List
@@ -10,25 +10,34 @@ from context_engine.grounding.models import (GroundingAction, GroundingEvaluatio
 
 
 class DefaultAnswerGroundingGuard(AnswerGroundingGuardProtocol):
-	"""Low-latency deterministic grounding checks with no external IO."""
+	"""Low-latency structural checks with no external IO or semantic judgment."""
 
 	_DOCUMENT_CLAIM_PATTERNS=(
-		r"\bthe\s+(document|agreement|contract|policy|clause|section)\s+(states|says|provides|requires|allows)\b",
-		r"\baccording\s+to\s+the\s+(document|agreement|contract|policy)\b",
-		r"\b(clause|section|article|page)\s+\d+(?:\.\d+)?\b",
+		r"\bthe\s+(document|agreement|contract|policy|clause|section|order|judgment|notice)\s+(states|says|provides|requires|allows|records|directs|orders)\b",
+		r"\baccording\s+to\s+the\s+(document|agreement|contract|policy|order|judgment|notice)\b",
+		r"\b(clause|section|article|schedule|annexure|exhibit|page|para|paragraph)\s+[A-Z]?(?:\d+[A-Z]?(?:\.\d+[A-Z]?)*|[A-Z])\b",
+		r"\border\s+\d+[A-Z]?\s+rule\s+\d+[A-Z]?\b",
 		r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b",
 		r"\b(?:19|20)\d{2}\b",
-		r"\b(?:usd|inr|\$|rs\.?)\s?\d",
+		r"\b(?:usd|inr|₹|\$|rs\.?)\s?\d",
 		r"\b\d+(?:\.\d+)?\s?(?:%|percent)\b",
 	)
 	_UNCERTAINTY_MARKERS=(
 		"not found",
 		"not in the provided",
+		"not available in the provided",
 		"i could not find",
 		"i couldn't find",
+		"cannot determine",
+		"can't determine",
 		"available evidence does not",
 		"provided context does not",
+		"provided evidence does not",
+		"evidence provided does not",
 		"insufficient evidence",
+		"not enough evidence",
+		"cannot verify from the evidence",
+		"can't verify from the evidence",
 	)
 
 	def __init__(self, mode: str = "observation", fail_open: bool = True, max_response_chars: int = 12000):
