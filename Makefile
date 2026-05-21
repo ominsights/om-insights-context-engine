@@ -42,9 +42,15 @@ test: ## Run the Context Engine test suite
 verify: ## Verify the FastAPI app imports without starting the server
 	@bash -lc '$(LOAD_ENV); $(PYTHON) -c "from context_engine.app import app; print('\''context-engine app loaded with %s routes'\'' % len(app.routes))"'
 
+docker-build: ## Build the Context Engine container image
+	@./scripts/build_image.sh
+
+release-check: test verify docker-build ## Run the local pre-deploy release gate
+	@echo '$(GREEN)[✓] Release gate passed$(RESET)'
+
 clean: ## Remove local caches and build artifacts
 	@rm -rf build dist infra/cdk.out .pytest_cache .ruff_cache .hypothesis
 	@find . -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help setup-codeartifact install install-runtime install-local-shared run test verify clean
+.PHONY: help setup-codeartifact install install-runtime install-local-shared run test verify docker-build release-check clean
