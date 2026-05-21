@@ -1,5 +1,12 @@
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
+testpaths = [
+    "context_engine/tests",
+    "tests",
+]
+norecursedirs = [
+    "infra/cdk.out",
+]
 markers = [
     "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",
 ]

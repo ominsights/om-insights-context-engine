@@ -43,7 +43,7 @@ verify: ## Verify the FastAPI app imports without starting the server
 	@bash -lc '$(LOAD_ENV); $(PYTHON) -c "from context_engine.app import app; print('\''context-engine app loaded with %s routes'\'' % len(app.routes))"'
 
 clean: ## Remove local caches and build artifacts
-	@rm -rf build dist .pytest_cache .ruff_cache .hypothesis
+	@rm -rf build dist infra/cdk.out .pytest_cache .ruff_cache .hypothesis
 	@find . -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
