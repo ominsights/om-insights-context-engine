@@ -222,6 +222,7 @@ class ContextEngineContainer(CoreInfraContainer):
 
     structured_extraction = providers.Container(
         StructuredExtractionContainer,
+        config=CoreInfraContainer.config,
         telemetry=CoreInfraContainer.telemetry_coordinator,
         mcp_context_assembler=mcp_context_assembler,
         tool_executor=mcp.tool_stage_adapter,

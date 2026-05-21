@@ -23,6 +23,7 @@ from context_engine.pipeline.steps.pre_llm import (
     KnowledgeBaseLoadingStep,
     MCPContextAssemblyStep,
     PromptBuildStep,
+    ScopeValidationApplyStep,
     ScopeContinuityStep,
     ScopeValidationStep,
     SessionMemoryLoadingStep,
@@ -42,6 +43,7 @@ def build_conversational_query_pre_llm_runner(
     context_needs_detector: Optional[ContextNeedsDetectorProtocol],
     scope_continuity_resolver: Optional[ScopeContinuityResolverProtocol],
     scope_validator: object | None = None,
+    scope_validation_enabled: bool = True,
 ) -> PipelineRunner:
     """Build the canonical conversational-query Pre-LLM profile."""
 
@@ -56,10 +58,15 @@ def build_conversational_query_pre_llm_runner(
                     SessionMemoryLoadingStep(context_loader),
                     KnowledgeBaseLoadingStep(parallel_loader),
                     CrossSessionLoadingStep(parallel_loader),
+                    ScopeValidationStep(
+                        scope_validator,
+                        enabled=scope_validation_enabled,
+                        apply_filters=False,
+                    ),
                 ],
                 metadata_builder=context_loading_metadata,
             ),
-            ScopeValidationStep(scope_validator),
+            ScopeValidationApplyStep(enabled=scope_validation_enabled),
             ScopeContinuityStep(scope_continuity_resolver),
             ContextPlanRefinementStep(context_plan_refiner),
             MCPContextAssemblyStep(mcp_assembler),

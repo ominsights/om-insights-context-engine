@@ -23,6 +23,7 @@ def build_structured_extraction_pre_llm_runner(
     tool_executor: ToolExecutorProtocol,
     context_needs_detector: Optional[ContextNeedsDetectorProtocol],
     scope_validator: object | None = None,
+    scope_validation_enabled: bool = True,
 ) -> PipelineRunner:
     """Build the lean structured-extraction Pre-LLM profile."""
 
@@ -30,7 +31,7 @@ def build_structured_extraction_pre_llm_runner(
         name="structured_extraction_pre_llm",
         steps=[
             ContextNeedsStep(context_needs_detector),
-            ScopeValidationStep(scope_validator),
+            ScopeValidationStep(scope_validator, enabled=scope_validation_enabled),
             MCPContextAssemblyStep(mcp_assembler),
             ToolExecutionStep(tool_executor),
             ToolResultPreLLMResultStep(),
