@@ -9,6 +9,7 @@ from context_engine.cache.interceptor import CacheInterceptor
 from context_engine.cache.response.exact_cache import ExactMatchCache
 from context_engine.cache.response.session_semantic_cache import SessionSemanticCache
 from context_engine.cache.response.tiered_cache import TieredResponseCache
+from context_engine.cache.response.tool_result_projection import cache_safe_tool_results
 from context_engine.cache.response.write_back import schedule_response_cache_write
 from context_engine.cache.exact_cache_hit_hooks import (
     build_exact_cache_hit_hook_payload,
@@ -149,6 +150,30 @@ def test_session_semantic_cache_meta_key_includes_response_signature():
 
     assert project_a_key != project_b_key
     assert project_a.response_signature.key_suffix in project_a_key
+
+
+def test_cache_safe_tool_result_projection_is_idempotent():
+    raw = [
+        {
+            "content": "Payment clause evidence content due within thirty days.",
+            "tool_name": "document_search",
+            "sources": [{"document_id": "doc-1", "filename": "contract.pdf"}],
+        }
+    ]
+
+    compact = cache_safe_tool_results(
+        raw,
+        "The payment clause evidence content is due within thirty days.",
+    )
+    compact_again = cache_safe_tool_results(compact, "different answer text")
+
+    assert compact
+    assert compact_again == compact
+    assert compact_again[0]["tool_name"] == "document_search"
+    assert compact_again[0]["sources"][0]["source_id"] == "doc-1"
+    assert compact_again[0]["sources"][0]["label"] == "contract.pdf"
+    assert compact_again[0]["cited"] is True
+    assert compact_again[0]["citation_score"] == 1
 
 
 class _Hook:

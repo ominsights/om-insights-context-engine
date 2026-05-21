@@ -140,6 +140,7 @@ async def test_semantic_grounding_judge_writes_semantic_eval_event_for_opt_in_do
 	assert event.evidence_counts["usable_evidence_count"] == 1
 	assert event.evidence_refs["document_ids"] == ["doc-1"]
 	assert llm.calls
+	assert "legal-document" not in llm.calls[0][0].content
 
 
 @pytest.mark.asyncio

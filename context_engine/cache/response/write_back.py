@@ -4,8 +4,8 @@ import asyncio
 import copy
 from typing import Any
 
-from context_engine.cache.response.citation_scorer import cache_safe_tool_results
 from context_engine.cache.response.strategy_metadata import cache_safe_context_strategy
+from context_engine.cache.response.tool_result_projection import cache_safe_tool_results
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("cache-interceptor")

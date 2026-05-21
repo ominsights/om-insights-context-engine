@@ -59,6 +59,22 @@ class MongoEvalEventStore(EvalEventStoreProtocol):
 				expireAfterSeconds=expire_after_seconds,
 				background=True,
 			)
+			await asyncio.to_thread(
+				collection[self.collection_name].create_index,
+				[("business_id", 1), ("created_at", -1)],
+				background=True,
+			)
+			await asyncio.to_thread(
+				collection[self.collection_name].create_index,
+				[("request_id", 1)],
+				background=True,
+				sparse=True,
+			)
+			await asyncio.to_thread(
+				collection[self.collection_name].create_index,
+				[("grounding_type", 1), ("created_at", -1)],
+				background=True,
+			)
 			self._index_checked=True
 		except Exception as e:
 			logger.warning(

@@ -35,7 +35,7 @@ def extract_grounding_constraints(text: str) -> Set[str]:
 	"""Extract deterministic factual markers useful for structural comparisons.
 
 	This intentionally stays lexical and low-latency. It extends the session-cache
-	hard constraints with dates, amounts, legal references, identifiers, status
+	hard constraints with dates, amounts, document references, identifiers, status
 	terms, and conservative entity phrases without attempting semantic entailment.
 	"""
 	if not text:
@@ -44,7 +44,7 @@ def extract_grounding_constraints(text: str) -> Set[str]:
 	constraints=set(extract_hard_constraints(text))
 	constraints.update(_date_constraints(text))
 	constraints.update(_amount_constraints(text))
-	constraints.update(_legal_reference_constraints(text))
+	constraints.update(_document_reference_constraints(text))
 	constraints.update(_identifier_constraints(text))
 	constraints.update(_status_constraints(text))
 	constraints.update(_entity_constraints(text))
@@ -67,7 +67,7 @@ def _amount_constraints(text: str) -> Set[str]:
 	return values
 
 
-def _legal_reference_constraints(text: str) -> Set[str]:
+def _document_reference_constraints(text: str) -> Set[str]:
 	values=set()
 	values.update(re.findall(r"\b(?:clause|section|article|schedule|annexure|exhibit|page)\s+[A-Z]?(?:\d+[A-Z]?(?:\.\d+[A-Z]?)*|[A-Z])\b", text, re.IGNORECASE))
 	values.update(re.findall(r"\border\s+\d+[A-Z]?\s+rule\s+\d+[A-Z]?\b", text, re.IGNORECASE))

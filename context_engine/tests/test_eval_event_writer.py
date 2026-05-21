@@ -28,6 +28,28 @@ class _Mongo:
 		return "inserted-1"
 
 
+class _Collection:
+	def __init__(self):
+		self.indexes=[]
+
+	def create_index(self, keys, **kwargs):
+		self.indexes.append((keys, kwargs))
+		return "idx"
+
+
+class _Database(dict):
+	def __getitem__(self, collection_name):
+		if collection_name not in self:
+			self[collection_name]=_Collection()
+		return dict.__getitem__(self, collection_name)
+
+
+class _MongoWithDb(_Mongo):
+	def __init__(self):
+		super().__init__(fail=False)
+		self.db=_Database()
+
+
 @pytest.mark.asyncio
 async def test_eval_event_writer_handles_turn_completed():
 	store=_Store()
@@ -211,3 +233,22 @@ async def test_mongo_eval_event_store_fail_open():
 
 	# No exception is the contract; store failure is swallowed.
 	assert True
+
+
+@pytest.mark.asyncio
+async def test_mongo_eval_event_store_creates_ttl_and_query_indexes():
+	mongo=_MongoWithDb()
+	store=MongoEvalEventStore(mongo_adapter=mongo, collection_name="eval_events")
+	writer=EvalEventWriter(event_store=store)
+
+	await writer.handle(event_name="turn_completed", payload={
+		"request_id": "req-1",
+		"business_id": "biz-1",
+		"response_text": "Answer",
+	})
+
+	indexes=mongo.db["eval_events"].indexes
+	assert ([("created_at", 1)], {"expireAfterSeconds": 7776000, "background": True}) in indexes
+	assert ([("business_id", 1), ("created_at", -1)], {"background": True}) in indexes
+	assert ([("request_id", 1)], {"background": True, "sparse": True}) in indexes
+	assert ([("grounding_type", 1), ("created_at", -1)], {"background": True}) in indexes

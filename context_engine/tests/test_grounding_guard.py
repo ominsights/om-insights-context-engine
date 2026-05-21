@@ -343,7 +343,7 @@ async def test_pass2_new_claim_detection_catches_conservative_entity_additions()
 
 
 @pytest.mark.asyncio
-async def test_unsupported_marker_detection_catches_indian_legal_numbers():
+async def test_unsupported_marker_detection_catches_document_reference_numbers():
 	result=await DefaultAnswerGroundingGuard().evaluate(
 		_input(
 			grounding_mode=GroundingMode.DOCUMENT_GROUNDED,
