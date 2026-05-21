@@ -343,6 +343,55 @@ async def test_pass2_new_claim_detection_catches_conservative_entity_additions()
 
 
 @pytest.mark.asyncio
+async def test_unsupported_marker_detection_catches_indian_legal_numbers():
+	result=await DefaultAnswerGroundingGuard().evaluate(
+		_input(
+			grounding_mode=GroundingMode.DOCUMENT_GROUNDED,
+			query="What are the payment and termination terms?",
+			final_response_text=(
+				"Clause 4.2 requires payment of ₹1,00,000/- by 15/03/2026 "
+				"with a 12% penalty under Order 7 Rule 11."
+			),
+			evidence=GroundingEvidenceSnapshot(
+				tool_result_count=1,
+				usable_evidence_count=1,
+				evidence_text="The agreement says payment is due after invoice receipt.",
+			),
+		)
+	)
+
+	assert result.grounding_action == GroundingAction.WOULD_QUALIFY
+	assert result.grounding_reason == "response_constraints_not_in_evidence"
+	unsupported=result.observed_checks["unsupported_response_constraints"]["high_confidence_unsupported"]
+	assert "₹1,00,000/-" in unsupported
+	assert "15/03/2026" in unsupported
+	assert "12%" in unsupported
+	assert "ORDER 7 RULE 11" in unsupported
+
+
+@pytest.mark.asyncio
+async def test_insufficient_evidence_answer_skips_unsupported_marker_failure():
+	result=await DefaultAnswerGroundingGuard().evaluate(
+		_input(
+			grounding_mode=GroundingMode.DOCUMENT_GROUNDED,
+			query="What is the Section 138 notice date?",
+			final_response_text=(
+				"I cannot verify from the evidence whether the Section 138 notice was issued "
+				"on 15/03/2026 or for ₹1,00,000/-."
+			),
+			evidence=GroundingEvidenceSnapshot(
+				tool_result_count=1,
+				usable_evidence_count=1,
+				evidence_text="The evidence only mentions that a notice was issued.",
+			),
+		)
+	)
+
+	assert result.grounding_action == GroundingAction.PASS
+	assert result.observed_checks["unsupported_response_constraints"]["skipped"] == "uncertain_answer"
+
+
+@pytest.mark.asyncio
 async def test_false_refusal_calibration_evidence_present_passes():
 	result=await DefaultAnswerGroundingGuard().evaluate(
 		_input(

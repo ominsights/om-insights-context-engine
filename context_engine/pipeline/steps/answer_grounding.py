@@ -1,4 +1,4 @@
-"""Answer-grounding pipeline step for conversational query recipes."""
+"""Structural answer-grounding pipeline step for conversational query recipes."""
 
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
@@ -8,7 +8,7 @@ from context_engine.pipeline.executors.grounding import (
 
 
 class AnswerGroundingStep(PipelineStepProtocol):
-    """Run the no-IO grounding guard after KB refinement and before response build."""
+    """Run the no-IO structural guard after KB refinement and before response build."""
 
     name = "answer_grounding"
     contract = StepContract(

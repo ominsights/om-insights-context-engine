@@ -1,4 +1,4 @@
-"""Typed grounding models for the answer truth contract."""
+"""Typed grounding models for structural answer-grounding telemetry."""
 
 from enum import Enum
 from typing import Any, Dict, List, Optional
@@ -36,7 +36,7 @@ class GroundingAction(str, Enum):
 
 
 class GroundingGuardResult(BaseModel):
-	"""Result written to context_strategy.actual after guard evaluation."""
+	"""Structural guard result written to context_strategy.actual after evaluation."""
 
 	grounding_mode: GroundingMode
 	grounding_passed: bool
@@ -67,7 +67,7 @@ class GroundingEvidenceSnapshot(BaseModel):
 
 
 class GroundingEvaluationInput(BaseModel):
-	"""Immutable-ish input snapshot consumed by the deterministic grounding guard."""
+	"""Immutable-ish input snapshot consumed by the deterministic structural guard."""
 
 	request_id: Optional[str]=None
 	trace_id: Optional[str]=None

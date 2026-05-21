@@ -4,8 +4,8 @@ import asyncio
 import copy
 from typing import Any
 
-from context_engine.cache.response.strategy_metadata import grounding_guard_result_from_strategy
-from context_engine.cache.response.citation_scorer import score_tool_results
+from context_engine.cache.response.citation_scorer import cache_safe_tool_results
+from context_engine.cache.response.strategy_metadata import cache_safe_context_strategy
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("cache-interceptor")
@@ -32,14 +32,13 @@ def schedule_response_cache_write(
     raw_tool_results = copy.deepcopy(list(result.tool_messages or []))
     ai_response = str(result.public.response or "")
     response_mode = result.public.response_mode
-    context_strategy = copy.deepcopy(dict(result.public.context_strategy or {}))
-    grounding_guard_result = result.grounding_guard_result or grounding_guard_result_from_strategy(context_strategy)
-    if isinstance(grounding_guard_result, dict):
-        grounding_guard_result = dict(grounding_guard_result)
+    context_strategy = cache_safe_context_strategy(
+        copy.deepcopy(dict(result.public.context_strategy or {}))
+    )
 
     async def _write_cache():
         try:
-            scored_tool_results = score_tool_results(raw_tool_results, ai_response)
+            scored_tool_results = cache_safe_tool_results(raw_tool_results, ai_response)
             await cache.set(
                 request=request,
                 scope=scope,
@@ -47,7 +46,6 @@ def schedule_response_cache_write(
                 response_mode=response_mode,
                 tool_results=scored_tool_results,
                 context_strategy=context_strategy,
-                grounding_guard_result=grounding_guard_result,
                 metadata={
                     "business_id": request.business_id,
                     "session_id": request.session_id,

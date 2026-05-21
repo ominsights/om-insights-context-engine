@@ -11,6 +11,25 @@ from context_engine.grounding.models import (
 from context_engine.models.mcp_response import CEResponseData
 from context_engine.models.request import Request
 
+_CACHE_ACTUAL_KEYS = {
+    "cache_hit",
+    "cache_tier",
+    "tools_skipped",
+    "grounding_mode",
+    "grounding_passed",
+    "grounding_action",
+    "grounding_reason",
+    "guard_schema_version",
+}
+
+_CACHE_TOP_LEVEL_KEYS = {
+    "schema_version",
+    "recipe_name",
+    "query_type",
+    "layout_hint",
+    "is_document_scoped",
+}
+
 
 def cache_context_strategy(
     *,
@@ -56,17 +75,33 @@ def merge_cache_strategy(
     result.context_strategy = trace.to_response_dict()
 
 
+def cache_safe_context_strategy(
+    context_strategy: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Return the minimal public strategy metadata worth storing in Redis."""
+    if not isinstance(context_strategy, dict):
+        return {"schema_version": "context_strategy.v1", "actual": {}}
+    safe = {
+        key: context_strategy.get(key)
+        for key in _CACHE_TOP_LEVEL_KEYS
+        if context_strategy.get(key) is not None
+    }
+    actual = context_strategy.get("actual")
+    if isinstance(actual, dict):
+        safe["actual"] = {
+            key: actual.get(key)
+            for key in _CACHE_ACTUAL_KEYS
+            if actual.get(key) is not None
+        }
+    if "schema_version" not in safe:
+        safe["schema_version"] = "context_strategy.v1"
+    safe.setdefault("actual", {})
+    return safe
+
+
 def cached_grounding_guard_result(
     cached: Dict[str, Any], *, request: Optional[Request]
 ) -> GroundingGuardResult:
-    explicit = cached.get("grounding_guard_result")
-    if isinstance(explicit, GroundingGuardResult):
-        return explicit
-    if isinstance(explicit, dict):
-        try:
-            return GroundingGuardResult(**explicit)
-        except Exception:
-            pass
     from_strategy = grounding_guard_result_from_strategy(cached.get("context_strategy"))
     if from_strategy:
         try:

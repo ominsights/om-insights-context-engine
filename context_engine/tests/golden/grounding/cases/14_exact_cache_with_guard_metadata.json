@@ -11,12 +11,14 @@
     "filters": {"document_id": "doc-1"}
   },
   "cached": {
-    "grounding_guard_result": {
-      "grounding_mode": "document_grounded",
-      "grounding_passed": true,
-      "grounding_action": "pass",
-      "grounding_reason": "document_grounded_evidence_present",
-      "guard_schema_version": "grounding_guard.v1"
+    "context_strategy": {
+      "actual": {
+        "grounding_mode": "document_grounded",
+        "grounding_passed": true,
+        "grounding_action": "pass",
+        "grounding_reason": "document_grounded_evidence_present",
+        "guard_schema_version": "grounding_guard.v1"
+      }
     }
   },
   "expected": {

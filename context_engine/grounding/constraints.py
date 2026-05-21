@@ -1,4 +1,4 @@
-"""Reusable deterministic claim markers for answer grounding checks."""
+"""Reusable deterministic structural markers for grounding checks."""
 
 import re
 from typing import Set
@@ -32,11 +32,11 @@ _ENTITY_STOPWORDS={
 
 
 def extract_grounding_constraints(text: str) -> Set[str]:
-	"""Extract deterministic factual markers useful for grounding comparisons.
+	"""Extract deterministic factual markers useful for structural comparisons.
 
 	This intentionally stays lexical and low-latency. It extends the session-cache
-	hard constraints with dates, amounts, status terms, and conservative entity
-	phrases without attempting semantic entailment.
+	hard constraints with dates, amounts, legal references, identifiers, status
+	terms, and conservative entity phrases without attempting semantic entailment.
 	"""
 	if not text:
 		return set()
@@ -44,6 +44,8 @@ def extract_grounding_constraints(text: str) -> Set[str]:
 	constraints=set(extract_hard_constraints(text))
 	constraints.update(_date_constraints(text))
 	constraints.update(_amount_constraints(text))
+	constraints.update(_legal_reference_constraints(text))
+	constraints.update(_identifier_constraints(text))
 	constraints.update(_status_constraints(text))
 	constraints.update(_entity_constraints(text))
 	return {constraint.upper() for constraint in constraints if constraint}
@@ -58,8 +60,28 @@ def _date_constraints(text: str) -> Set[str]:
 
 
 def _amount_constraints(text: str) -> Set[str]:
-	values=set(re.findall(r"\b(?:USD|INR|EUR|GBP|Rs\.?|\$)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|million|lakh|crore))?\b", text, re.IGNORECASE))
-	values.update(re.findall(r"\b\d[\d,]*(?:\.\d+)?\s?(?:%|percent)\b", text, re.IGNORECASE))
+	values=set(re.findall(r"(?:\b(?:USD|INR|EUR|GBP|Rs\.?)|₹|\$)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|million|lakhs?|crores?))?(?:/-)?", text, re.IGNORECASE))
+	values.update(re.findall(r"\b\d[\d,]*(?:\.\d+)?\s?(?:rupees|lakhs?|crores?)\b", text, re.IGNORECASE))
+	values.update(re.findall(r"\b\d[\d,]*(?:\.\d+)?\s?%", text, re.IGNORECASE))
+	values.update(re.findall(r"\b\d[\d,]*(?:\.\d+)?\s?percent\b", text, re.IGNORECASE))
+	return values
+
+
+def _legal_reference_constraints(text: str) -> Set[str]:
+	values=set()
+	values.update(re.findall(r"\b(?:clause|section|article|schedule|annexure|exhibit|page)\s+[A-Z]?(?:\d+[A-Z]?(?:\.\d+[A-Z]?)*|[A-Z])\b", text, re.IGNORECASE))
+	values.update(re.findall(r"\border\s+\d+[A-Z]?\s+rule\s+\d+[A-Z]?\b", text, re.IGNORECASE))
+	values.update(re.findall(r"\brule\s+\d+[A-Z]?\b", text, re.IGNORECASE))
+	values.update(re.findall(r"\b(?:para|paragraph)\s+\d+(?:\.\d+)?\b", text, re.IGNORECASE))
+	values.update(re.findall(r"\b(?:CNR|CIN|GSTIN|PAN|DIN|LLPIN|FIR|CRL|WP|CS|OS|ARB)\s*[-:/]?\s*[A-Z0-9][-A-Z0-9/]{2,}\b", text, re.IGNORECASE))
+	values.update(re.findall(r"\b\d{4}\s+SCC\s+\d+\b", text, re.IGNORECASE))
+	return values
+
+
+def _identifier_constraints(text: str) -> Set[str]:
+	values=set()
+	values.update(re.findall(r"\b(?:doc|document|project|matter|case|file|order|invoice|agreement)[-_:#\s]+[A-Z0-9][A-Z0-9._/-]{2,}\b", text, re.IGNORECASE))
+	values.update(re.findall(r"\b[A-Z]{2,}[-_/]\d{2,}[A-Z0-9._/-]*\b", text))
 	return values
 
 

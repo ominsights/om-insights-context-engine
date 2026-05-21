@@ -23,6 +23,12 @@ def build_exact_cache_hit_hook_payload(
     response: CEResponseData,
 ) -> Dict[str, Any]:
     tool_results = list(cached.get("tool_results", []) or [])
+    metadata = dict(request.metadata or {})
+    execution_policy = (
+        dict(metadata.get("execution_policy"))
+        if isinstance(metadata.get("execution_policy"), dict)
+        else {}
+    )
     return {
         "event_name": "cache_hit_served",
         "request_id": request.request_id,
@@ -36,6 +42,8 @@ def build_exact_cache_hit_hook_payload(
         "response_mode": response.response_mode,
         "cache_tier": tier,
         "filters": dict(request.filters or {}),
+        "metadata": metadata,
+        "execution_policy": execution_policy,
         "active_tools": list(request.active_tools or []),
         "context_strategy": dict(response.context_strategy or {}),
         "grounding_guard_result": cached_grounding_guard_result(

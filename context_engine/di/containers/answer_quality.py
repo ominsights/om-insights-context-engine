@@ -5,6 +5,7 @@ from dependency_injector import containers, providers
 from context_engine.di.infra.config_values import as_bool, get_config_value
 from context_engine.grounding.evaluation.event_store import MongoEvalEventStore
 from context_engine.grounding.evaluation.event_writer import EvalEventWriter
+from context_engine.grounding.evaluation.semantic_judge import SemanticGroundingEvalHook
 from context_engine.grounding.default_guard import DefaultAnswerGroundingGuard
 from context_engine.grounding.evidence_extractor import GroundingEvidenceExtractor
 from context_engine.grounding.mode_deriver import GroundingModeDeriver
@@ -31,6 +32,7 @@ class AnswerQualityContainer(containers.DeclarativeContainer):
 
     config = providers.Configuration()
     mongo_adapter = providers.Dependency()
+    fast_llm = providers.Dependency()
 
     eval_event_store = providers.Singleton(
         MongoEvalEventStore,
@@ -42,6 +44,23 @@ class AnswerQualityContainer(containers.DeclarativeContainer):
         EvalEventWriter,
         event_store=eval_event_store,
         enabled=config.grounding_guard.enabled,
+    )
+
+    semantic_grounding_eval_hook = providers.Singleton(
+        SemanticGroundingEvalHook,
+        event_store=eval_event_store,
+        llm_model=fast_llm,
+        enabled=config.semantic_grounding.enabled,
+        mode=config.semantic_grounding.mode,
+        require_policy_opt_in=config.semantic_grounding.require_policy_opt_in,
+        timeout_seconds=config.semantic_grounding.timeout_seconds,
+        max_evidence_chars=config.semantic_grounding.max_evidence_chars,
+        max_answer_chars=config.semantic_grounding.max_answer_chars,
+        max_unsupported_claims=config.semantic_grounding.max_unsupported_claims,
+        evidence_extractor=providers.Singleton(
+            GroundingEvidenceExtractor,
+            max_evidence_chars=config.semantic_grounding.max_evidence_chars,
+        ),
     )
 
     grounding_mode_deriver = providers.Singleton(GroundingModeDeriver)

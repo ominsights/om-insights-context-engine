@@ -48,6 +48,7 @@ class EvalEventWriter(PostTurnHookProtocol):
         filters = dict(payload.get("filters") or {})
         return EvalEvent(
             event_name=event_name,  # type: ignore[arg-type]
+            grounding_type="structural",
             request_id=payload.get("request_id"),
             trace_id=payload.get("trace_id"),
             business_id=payload.get("business_id"),
