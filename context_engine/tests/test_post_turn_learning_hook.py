@@ -174,12 +174,15 @@ async def test_post_turn_learning_hook_bounds_llm_input_before_extraction():
 		payload=_payload(
 			query="Q" * 5000,
 			response_text="A" * 10000,
+			document_ids=[f"doc-{index}-" + ("D" * 200) for index in range(50)],
+			document_filenames=[f"file-{index}-" + ("F" * 500) for index in range(50)],
+			active_tools=[f"tool-{index}-" + ("T" * 300) for index in range(50)],
 			tool_results=[{"tool_name": "document_search", "content": "T" * 10000}],
 		),
 	)
 
 	assert len(llm.calls) == 1
-	assert len(llm.calls[0][1].content) <= 1400
+	assert len(llm.calls[0][1].content) <= 1200
 
 
 @pytest.mark.asyncio

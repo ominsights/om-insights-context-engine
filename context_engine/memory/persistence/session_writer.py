@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from langchain_classic.memory import ConversationSummaryBufferMemory
 from langchain_core.language_models import BaseLanguageModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import BaseMessage
 
 from context_engine.memory.compression.protocols import MemoryCompressionProtocol
 from context_engine.memory.persistence.message_conversion import to_context_engine_message, to_langchain_message
@@ -134,15 +134,12 @@ class SessionMemoryWriter:
 
 		elif turn_count % self.summary_update_every_n_turns==0 and turn_count >= 2 and not self.compression_strategy:
 			summary_gen_start=time.time()
-			delta_messages: List[BaseMessage]=[]
-			if user_text:
-				delta_messages.append(HumanMessage(content=user_text))
-			if ai_text:
-				delta_messages.append(AIMessage(content=ai_text))
-
-			if delta_messages:
-				temporary_memory=ConversationSummaryBufferMemory(llm=self.language_model, return_messages=True)
-				updated_summary=temporary_memory.predict_new_summary(delta_messages, prior_summary)
+			updated_summary=self._fact_preserving_summary_without_strategy(
+				user_text=user_text,
+				ai_text=ai_text,
+				prior_summary=prior_summary,
+			)
+			if updated_summary != prior_summary:
 				summary_updated=True
 
 			timings["summary_generation_ms"]=(time.time() - summary_gen_start) * 1000
@@ -168,3 +165,35 @@ class SessionMemoryWriter:
 				"summary_updated": summary_updated, "turn_count": turn_count, "total_turns": total_turns,
 				"actual_turn_for_mongo": total_turns, "rolling_summary": updated_summary, "timings": timings,
 				"scope_ledger": scope_ledger.to_meta(), "degraded_mode": mode=="essential"}
+
+	def _fact_preserving_summary_without_strategy(
+		self,
+		*,
+		user_text: str,
+		ai_text: str,
+		prior_summary: str,
+	) -> str:
+		"""Deterministic summary update used only when the custom strategy is unavailable."""
+		lines: List[str]=[]
+		if str(prior_summary or "").strip():
+			lines.extend(str(prior_summary).strip().splitlines())
+		if user_text:
+			lines.append(f"- User exact turn: {' '.join(str(user_text).split())}")
+		if ai_text:
+			lines.append(f"- Assistant exact turn: {' '.join(str(ai_text).split())}")
+		if not lines:
+			return prior_summary
+
+		char_cap=max(4000, int(self.max_token_limit or 1600) * 4)
+		retained: List[str]=[]
+		total=0
+		for line in reversed(lines):
+			line_len=len(line) + 1
+			if retained and total + line_len > char_cap:
+				break
+			retained.append(line)
+			total += line_len
+		retained=list(reversed(retained))
+		if len(retained) < len(lines):
+			retained.insert(0, "[Older fallback summary lines trimmed to keep Redis memory bounded.]")
+		return "\n".join(retained)

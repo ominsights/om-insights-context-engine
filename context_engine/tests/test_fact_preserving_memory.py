@@ -3,6 +3,9 @@ from types import SimpleNamespace
 from langchain_core.messages import AIMessage, HumanMessage
 
 from context_engine.memory.compression.compression_strategy import DefaultCompressionStrategy
+from context_engine.memory.persistence import session_writer as session_writer_module
+from context_engine.memory.persistence.session_writer import SessionMemoryWriter
+from context_engine.models.session import SessionContext
 
 
 class _LLM:
@@ -111,3 +114,75 @@ def test_compress_and_rollup_passes_adaptive_turn_count_to_summary_cap():
 	assert result["compression_applied"] is True
 	assert result["summary_updated"] is True
 	assert len(strategy.compressor.encoder.encode(result["summary"])) <= 3200
+
+
+class _Store:
+	def __init__(self):
+		self.context=SessionContext(
+			business_id="biz_1",
+			session_id="sess_1",
+			user_id="user_1",
+			history=[],
+			meta={
+				"turn_count": 1,
+				"total_turns": 1,
+				"rolling_summary": "Prior: Beta document has a 30 June 2026 renewal deadline.",
+			},
+		)
+
+	def append_messages(self, business_id, session_id, msgs, user_id=None):
+		self.context.history.extend(msgs)
+
+	def load_context(self, business_id, session_id, user_id=None):
+		return self.context
+
+	def update_meta(self, business_id, session_id, meta_patch, user_id=None):
+		self.context.meta.update(meta_patch)
+
+	def save_context(self, context):
+		self.context=context
+
+	def trim_history_keep_last(self, business_id, session_id, keep_last, user_id=None):
+		self.context.history=self.context.history[-keep_last:]
+
+	def clear_context(self, business_id, session_id, user_id=None):
+		self.context.history=[]
+
+	def list_user_sessions(self, business_id, user_id):
+		return [self.context.session_id]
+
+
+def test_session_writer_without_strategy_uses_fact_preserving_fallback(monkeypatch):
+	class _ExplodingLangChainSummary:
+		def __init__(self, *args, **kwargs):
+			raise AssertionError("generic LangChain summary fallback must not be used")
+
+	monkeypatch.setattr(
+		session_writer_module,
+		"ConversationSummaryBufferMemory",
+		_ExplodingLangChainSummary,
+	)
+	writer=SessionMemoryWriter(
+		_Store(),
+		_LLM("unused"),
+		max_token_limit=4800,
+		rollup_every_n_turns=10,
+		keep_last_messages=4,
+		compression_keep_recent=3,
+		summary_update_every_n_turns=1,
+		compression_strategy=None,
+	)
+
+	result=writer.persist(
+		memory=object(),
+		business_id="biz_1",
+		session_id="sess_1",
+		user_id="user_1",
+		user_text="Acme requires 90 days written notice.",
+		ai_text="Confirmed. Clause 4.2 also has a Rs. 5,00,000 cap.",
+	)
+
+	assert result["summary_updated"] is True
+	assert "30 June 2026 renewal deadline" in result["rolling_summary"]
+	assert "90 days written notice" in result["rolling_summary"]
+	assert "Rs. 5,00,000 cap" in result["rolling_summary"]

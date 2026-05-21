@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -121,9 +121,11 @@ class PostTurnLearningHook(PostTurnHookProtocol):
                 "session_id": payload.get("session_id"),
                 "conversation_id": payload.get("conversation_id"),
                 "user_id": payload.get("user_id"),
-                "document_ids": payload.get("document_ids") or [],
-                "document_filenames": payload.get("document_filenames") or [],
-                "active_tools": payload.get("active_tools") or [],
+                "document_ids": self._string_list(payload.get("document_ids"), max_items=10, max_chars=160),
+                "document_filenames": self._string_list(
+                    payload.get("document_filenames"), max_items=10, max_chars=200
+                ),
+                "active_tools": self._string_list(payload.get("active_tools"), max_items=10, max_chars=120),
                 "query_type": payload.get("query_type"),
             },
             "tool_stage": payload.get("tool_stage") or {},
@@ -160,7 +162,27 @@ class PostTurnLearningHook(PostTurnHookProtocol):
             return input_payload
         request_payload["response_text"] = str(request_payload.get("response_text") or "")[:400]
         request_payload["query"] = str(request_payload.get("query") or "")[:200]
-        return input_payload
+        request_payload["document_ids"] = []
+        request_payload["document_filenames"] = []
+        request_payload["active_tools"] = []
+        text = json.dumps(input_payload, ensure_ascii=True)
+        if len(text) <= self.max_input_chars:
+            return input_payload
+        return {
+            "request": {
+                "query": str(payload.get("query") or "")[:120],
+                "response_text": str(payload.get("response_text") or "")[:300],
+                "request_id": payload.get("request_id"),
+                "session_id": payload.get("session_id"),
+                "conversation_id": payload.get("conversation_id"),
+                "user_id": payload.get("user_id"),
+            },
+            "tool_stage": {},
+            "kb_entry_ids": [],
+            "tool_results": [],
+            "output_schema": input_payload["output_schema"],
+            "rules": input_payload["rules"][-2:],
+        }
 
     def _bounded_tool_results(self, tool_results: List[Any]) -> List[Dict[str, Any]]:
         bounded: List[Dict[str, Any]] = []
@@ -228,11 +250,15 @@ class PostTurnLearningHook(PostTurnHookProtocol):
             "session_id": payload.get("session_id"),
             "conversation_id": payload.get("conversation_id"),
             "user_id": payload.get("user_id"),
-            "document_ids": self._string_list(data.get("document_ids") or payload.get("document_ids")),
-            "document_filenames": self._string_list(
-                data.get("document_filenames") or payload.get("document_filenames")
+            "document_ids": self._string_list(
+                data.get("document_ids") or payload.get("document_ids"), max_items=10, max_chars=160
             ),
-            "source_refs": self._string_list(data.get("source_refs")),
+            "document_filenames": self._string_list(
+                data.get("document_filenames") or payload.get("document_filenames"),
+                max_items=10,
+                max_chars=200,
+            ),
+            "source_refs": self._string_list(data.get("source_refs"), max_items=10, max_chars=200),
         }
 
     @staticmethod
@@ -278,15 +304,17 @@ class PostTurnLearningHook(PostTurnHookProtocol):
             return 0.5
 
     @staticmethod
-    def _string_list(value: Any) -> List[str]:
+    def _string_list(value: Any, *, max_items: int = 20, max_chars: int = 200) -> List[str]:
         values = value if isinstance(value, list) else [value] if value is not None else []
         seen: set[str] = set()
         clean: List[str] = []
         for item in values:
-            text = str(item or "").strip()
+            text = str(item or "").strip()[:max_chars]
             if text and text not in seen:
                 seen.add(text)
                 clean.append(text)
+            if len(clean) >= max_items:
+                break
         return clean
 
     @staticmethod
