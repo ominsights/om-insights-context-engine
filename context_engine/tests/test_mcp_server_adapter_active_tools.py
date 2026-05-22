@@ -1692,6 +1692,52 @@ async def test_request_metadata_context_artifact_injects_into_declared_tool_arg(
 
 
 @pytest.mark.asyncio
+async def test_request_metadata_matter_source_packet_injects_generically():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_EchoToolExecutor()
+	tool=SimpleNamespace(
+		name="legal_case_summary_enrichment",
+		metadata={"mcp_tool": {
+			"input_contract": {"accepted_context": {
+				"matter_source_packet": {
+					"source": "request_metadata",
+					"target_arg": "matter_source_packet",
+					"required": True,
+				}
+			}},
+			"input_schema": {"properties": {"query": {}, "matter_source_packet": {}}},
+		}},
+	)
+	packet={"schema_version": "matter_source_packet.v1", "matter_id": "matter-1"}
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(
+			user_id="user-123",
+			idempotency_key=None,
+			query="enrich summary",
+			filters={},
+			metadata={"matter_source_packet": packet},
+		),
+		context_strategy=ContextStrategyTrace(),
+		session_id="sess-123",
+		conversation_id="conv-123",
+		langchain_config=None,
+	)
+
+	await client.execution._execute_selected_tools(
+		tool_calls=[{"name": "legal_case_summary_enrichment", "args": {"query": "enrich summary"}, "id": "call-1"}],
+		tools=[tool],
+		mcp_context=mcp_context,
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	executed_call=client.tool_executor.calls[0][0][0]
+	assert executed_call["args"]["matter_source_packet"] == packet
+	assert executed_call["args"]["_artifact_context_meta"]["matter_source_packet"]["producer_tool"] == "request_metadata"
+
+
+@pytest.mark.asyncio
 async def test_required_request_metadata_context_artifact_blocks_when_missing():
 	client=_client_for_preparation_tests()
 	client.tool_execution_timeout_seconds=5.0
