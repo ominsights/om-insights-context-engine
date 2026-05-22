@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any
 
-from tests.integration.config import IntegrationConfig
+from tests.integration.runtime.harness_config import IntegrationConfig
 
 
 CP8_SCHEMA_VERSION = "cp8_final_report.v1"

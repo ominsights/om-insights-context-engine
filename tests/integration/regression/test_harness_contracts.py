@@ -1,18 +1,18 @@
 import json
 from pathlib import Path
 
-from tests.integration.ce_smoke import build_ce_smoke_request
-from tests.integration.config import IntegrationConfig
-from tests.integration.cp7_runtime_analysis import run_cp7_runtime_analysis
-from tests.integration.cp8_final_report import run_cp8_final_report
-from tests.integration.fixture_generation import generate_fixture_documents
-from tests.integration.log_analysis import _issues_from_text
-from tests.integration.manifest_io import load_json_file
-from tests.integration.reporting import write_cp5_report
+from tests.integration.live.ce_mcp_smoke import build_ce_smoke_request
+from tests.integration.runtime.harness_config import IntegrationConfig
+from tests.integration.gates.cp7_runtime_analysis import run_cp7_runtime_analysis
+from tests.integration.gates.cp8_final_report import run_cp8_final_report
+from tests.integration.fixture_generation.pdf_documents import generate_fixture_documents
+from tests.integration.analysis.logs import _issues_from_text
+from tests.integration.manifests.io import load_json_file
+from tests.integration.reporting.writers import write_cp5_report
 from tests.integration.run import main
-from tests.integration.runtime import LiveRuntimeConfig
-from tests.integration.state import build_scoped_cleanup_plan
-from tests.integration.validation import validate_manifests
+from tests.integration.runtime.environment import LiveRuntimeConfig
+from tests.integration.contracts.cleanup_plan import build_scoped_cleanup_plan
+from tests.integration.manifests.validation import validate_manifests
 
 
 def test_current_manifests_validate_with_only_intentional_scope_warning():

@@ -7,8 +7,8 @@ import time
 
 import httpx
 
-from tests.integration.live_probes import ProbeResult
-from tests.integration.runtime import LiveRuntimeConfig
+from tests.integration.live.readiness_probes import ProbeResult
+from tests.integration.runtime.environment import LiveRuntimeConfig
 
 
 SMOKE_QUERY_IDS = ("Q001", "Q007", "Q012")

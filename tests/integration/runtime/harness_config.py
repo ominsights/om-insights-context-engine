@@ -36,14 +36,14 @@ class IntegrationConfig:
 
     @classmethod
     def from_defaults(cls, *, run_id: str | None = None) -> "IntegrationConfig":
-        repo_root = Path(__file__).resolve().parents[2]
+        repo_root = Path(__file__).resolve().parents[3]
         integration_root = repo_root / "tests" / "integration"
         resolved_run_id = validate_run_id(run_id or default_run_id())
         return cls(
             repo_root=repo_root,
             run_id=resolved_run_id,
-            corpus_manifest_path=integration_root / "fixtures" / "corpus_manifest.json",
-            query_matrix_path=integration_root / "fixtures" / "query_matrix.json",
+            corpus_manifest_path=integration_root / "manifests" / "corpus_manifest.json",
+            query_matrix_path=integration_root / "manifests" / "query_matrix.json",
             generated_root=integration_root / "generated",
             reports_root=integration_root / "reports",
         )

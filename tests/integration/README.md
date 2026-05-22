@@ -1,32 +1,51 @@
 # CE/MCP Integration QA Suite
 
-This directory contains the end-to-end CE/MCP integration suite artifacts.
+This is the reusable real-behavior harness for Context Engine changes that can
+affect MCP tools, retrieval, source attribution, memory, cache, evidence
+planning, File Processing ingestion, or runtime degradation.
 
-Checkpoint 2 defines the approved corpus and query matrix only. Runner code,
-File Processing upload orchestration, live endpoint execution, runtime log
-analysis, and report generation are covered by the checkpoint runners below.
+Do not add one-off live tests when a scenario can be expressed through the
+manifest matrix and existing gates.
 
-Primary files:
+## Where To Work
 
-- `CHECKPOINT_2_CORPUS_QUERY_MATRIX.md` - human review surface.
-- `CHECKPOINT_3_HARNESS_DESIGN.md` - one-command harness design and phase gates.
-- `CHECKPOINT_4_HARNESS_SKELETON.md` - implemented CP4 skeleton and fixture generation notes.
-- `fixtures/corpus_manifest.json` - tenant/document fixture contract.
-- `fixtures/query_matrix.json` - executable query/assertion matrix contract.
+| Need | Folder |
+|---|---|
+| Add a user-facing CE/MCP scenario | `manifests/query_matrix.json` |
+| Add documents, tenants, projects, KB, or checkpoints | `manifests/corpus_manifest.json` |
+| Validate manifest shape or assertion rules | `manifests/validation.py` |
+| Generate deterministic fixture PDFs | `fixture_generation/` |
+| Touch live service setup, Mongo/Redis state, FP ingestion, probes, or CE smokes | `live/` |
+| Change CP5-CP8 execution flow | `gates/` |
+| Change log/result interpretation | `analysis/` |
+| Change report writers | `reporting/` |
+| Add non-live tests for the harness itself | `regression/` |
+| Review historical design notes | `docs/` |
 
-The main quality run must call direct CE on `localhost:8000` first, bypass
-response cache or use unique sessions, and inject concrete `user_id` values.
-Tier 2 session-semantic cache tests live in a separate `cache_semantics_branch`
-section inside `fixtures/query_matrix.json`.
+`run.py` is intentionally thin. It parses CLI args, loads manifests, and calls
+the named gate. Keep scenario logic out of it.
 
-Local validation and fixture commands:
+## Current Scenario Truth
+
+- `manifests/corpus_manifest.json`: 2 tenants, 3 projects, 16 fixture documents,
+  supporting KB/session fixtures, vector probes, and CP5 CE smokes.
+- `manifests/query_matrix.json`: 64 main quality queries, 15 known-answer IDs,
+  and 14 separate cache-branch queries.
+
+The main quality run calls direct CE on `localhost:8000`, bypasses response cache
+or uses unique sessions, and injects concrete `user_id` values. Tier 2
+session-semantic cache tests live only in `cache_semantics_branch`.
+
+## Non-Mutating Checks
 
 ```bash
 python3 -m tests.integration.run --validate-only
 python3 -m tests.integration.run --phase cleanup-plan --print-json
 python3 -m tests.integration.run --phase fixtures --dry-run
-python3 -m tests.integration.run --phase fixtures --run-id qa-local-fixtures
+pytest tests/integration/regression -q
 ```
+
+## Live Gates
 
 Full live suite:
 
@@ -34,43 +53,39 @@ Full live suite:
 python3 -m tests.integration.run --execute-live --run-id qa-full-local
 ```
 
-The default `all` phase requires `--execute-live`; it runs the CP5 clean/seed/FP
-ingestion/vector-readiness gate and then the CP6 live CE query matrix. Use
-`--phase cp5`, `--phase cp6`, `--phase cp7`, or `--phase cp8` only when you
-intentionally want to resume a specific checkpoint.
+The default `all` phase requires `--execute-live`. It runs CP5, then CP6.
 
-CP5 live setup gate:
+CP5 setup gate:
 
 ```bash
 python3 -m tests.integration.run --phase cp5 --execute-live --run-id qa-cp5-local
 ```
 
-CP5 mutates only scoped QA fixture state, pushes the fixture PDFs through File
-Processing, verifies chunks/embeddings/vector index readiness, runs direct vector
+CP5 mutates only scoped QA fixture state, pushes fixture PDFs through File
+Processing, verifies chunks/embeddings/vector-index readiness, runs vector
 probes, and runs a small forced CE to MCP `document_search` smoke set.
 
-CP6 live query execution:
+CP6 live query matrix:
 
 ```bash
 python3 -m tests.integration.run --phase cp6 --execute-live --run-id qa-cp6-local
 ```
 
-CP6 assumes CP5 has already produced a healthy fixture corpus. It runs the full
-query matrix sequentially, captures response JSON and per-request logs, and
-writes `responses.jsonl`, `log_findings.json`, and `observations.md` under the
-run report directory.
+CP6 assumes CP5 has produced a healthy fixture corpus. It runs the query matrix,
+captures response JSON and per-request logs, and writes `responses.jsonl`,
+`log_findings.json`, and `observations.md` under `reports/{run_id}`.
 
-CP7 runtime log analysis:
+CP7 runtime analysis:
 
 ```bash
 python3 -m tests.integration.run --phase cp7 --source-run-id qa-cp6-local --run-id qa-cp7-local
 ```
 
-CP7 is non-mutating. It reads a completed CP6 report directory, groups runtime
-findings by pipeline step, checks contamination and cache-boundary signals, and
-writes `cp7_runtime_findings.json` plus `CP7_RUNTIME_ANALYSIS.md`.
+CP7 is non-mutating. It groups runtime findings by pipeline step, checks
+contamination and cache-boundary signals, and writes `cp7_runtime_findings.json`
+plus `CP7_RUNTIME_ANALYSIS.md`.
 
-CP8 final QA report:
+CP8 final report:
 
 ```bash
 python3 -m tests.integration.run --phase cp8 --source-run-id qa-cp7-local --run-id qa-cp8-local

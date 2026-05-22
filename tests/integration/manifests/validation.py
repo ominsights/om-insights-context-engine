@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import PurePosixPath
 from typing import Any
 
-from tests.integration.models import ValidationReport
+from tests.integration.contracts.models import ValidationReport
 
 KNOWN_TOOL_SLUGS = {
     "document_analyzer",

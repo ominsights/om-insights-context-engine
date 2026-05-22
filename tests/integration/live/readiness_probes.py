@@ -10,8 +10,8 @@ from typing import Any
 import httpx
 from openai import OpenAI
 
-from tests.integration.live_state import create_mongo_client
-from tests.integration.runtime import LiveRuntimeConfig
+from tests.integration.live.qa_state import create_mongo_client
+from tests.integration.runtime.environment import LiveRuntimeConfig
 
 
 @dataclass(frozen=True)

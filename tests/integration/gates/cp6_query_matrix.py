@@ -13,11 +13,11 @@ from typing import Any
 import httpx
 from redis import Redis
 
-from tests.integration.config import IntegrationConfig
-from tests.integration.live_probes import check_service_health
-from tests.integration.log_analysis import LOG_FILES, LogSnapshot, _issues_from_text, capture_log_snapshot
-from tests.integration.models import ValidationReport
-from tests.integration.runtime import LiveRuntimeConfig
+from tests.integration.runtime.harness_config import IntegrationConfig
+from tests.integration.live.readiness_probes import check_service_health
+from tests.integration.analysis.logs import LOG_FILES, LogSnapshot, _issues_from_text, capture_log_snapshot
+from tests.integration.contracts.models import ValidationReport
+from tests.integration.runtime.environment import LiveRuntimeConfig
 
 
 LATENCY_RISK_MS = 25_000

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from tests.integration.models import FixtureGenerationResult, GeneratedDocument
+from tests.integration.contracts.models import FixtureGenerationResult, GeneratedDocument
 
 
 def generate_fixture_documents(
