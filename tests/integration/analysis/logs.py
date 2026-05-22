@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from tests.integration.runtime import LiveRuntimeConfig
+from tests.integration.runtime.environment import LiveRuntimeConfig
 
 
 LOG_FILES = {

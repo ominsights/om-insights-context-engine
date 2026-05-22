@@ -8,15 +8,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from tests.integration.config import IntegrationConfig, validate_run_id
-from tests.integration.cp5_live_gate import run_cp5_live_gate
-from tests.integration.cp6_query_execution import run_cp6_live_execution
-from tests.integration.cp7_runtime_analysis import run_cp7_runtime_analysis
-from tests.integration.cp8_final_report import run_cp8_final_report
-from tests.integration.fixture_generation import generate_fixture_documents
-from tests.integration.manifest_io import load_json_file
-from tests.integration.state import build_scoped_cleanup_plan
-from tests.integration.validation import validate_manifests
+from tests.integration.runtime.harness_config import IntegrationConfig, validate_run_id
+from tests.integration.gates.cp5_setup_gate import run_cp5_live_gate
+from tests.integration.gates.cp6_query_matrix import run_cp6_live_execution
+from tests.integration.gates.cp7_runtime_analysis import run_cp7_runtime_analysis
+from tests.integration.gates.cp8_final_report import run_cp8_final_report
+from tests.integration.fixture_generation.pdf_documents import generate_fixture_documents
+from tests.integration.manifests.io import load_json_file
+from tests.integration.contracts.cleanup_plan import build_scoped_cleanup_plan
+from tests.integration.manifests.validation import validate_manifests
 
 
 def main(argv: list[str] | None = None) -> int:

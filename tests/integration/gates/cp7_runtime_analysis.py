@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from tests.integration.config import IntegrationConfig
+from tests.integration.runtime.harness_config import IntegrationConfig
 
 
 CP7_SCHEMA_VERSION = "cp7_runtime_analysis.v1"

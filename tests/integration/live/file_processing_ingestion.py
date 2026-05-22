@@ -9,8 +9,8 @@ from typing import Any
 
 import httpx
 
-from tests.integration.models import FixtureGenerationResult
-from tests.integration.runtime import LiveRuntimeConfig
+from tests.integration.contracts.models import FixtureGenerationResult
+from tests.integration.runtime.environment import LiveRuntimeConfig
 
 
 @dataclass(frozen=True)

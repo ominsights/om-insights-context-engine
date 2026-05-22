@@ -19,8 +19,8 @@ Scope: corpus and query matrix only. Runner code, live upload orchestration, end
 
 | File | Purpose |
 |---|---|
-| `fixtures/corpus_manifest.json` | Two-tenant corpus, ground-truth facts, known phrases, CP5 CE smokes, and vector-index probes |
-| `fixtures/query_matrix.json` | 64 main quality queries, 15 known-answer IDs, and 14 separate cache-branch queries |
+| `manifests/corpus_manifest.json` | Two-tenant corpus, ground-truth facts, known phrases, CP5 CE smokes, and vector-index probes |
+| `manifests/query_matrix.json` | 64 main quality queries, 15 known-answer IDs, and 14 separate cache-branch queries |
 
 ## Corpus Summary
 

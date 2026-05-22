@@ -9,7 +9,7 @@ from typing import Any
 
 from dotenv import dotenv_values
 
-from tests.integration.config import IntegrationConfig
+from tests.integration.runtime.harness_config import IntegrationConfig
 
 
 @dataclass(frozen=True)

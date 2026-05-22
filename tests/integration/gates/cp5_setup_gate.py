@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from tests.integration.ce_smoke import run_ce_document_search_smokes
-from tests.integration.config import IntegrationConfig
-from tests.integration.fixture_generation import generate_fixture_documents
-from tests.integration.ingestion import prepare_local_raw_uploads, process_documents_via_fp
-from tests.integration.live_probes import (
+from tests.integration.live.ce_mcp_smoke import run_ce_document_search_smokes
+from tests.integration.runtime.harness_config import IntegrationConfig
+from tests.integration.fixture_generation.pdf_documents import generate_fixture_documents
+from tests.integration.live.file_processing_ingestion import prepare_local_raw_uploads, process_documents_via_fp
+from tests.integration.live.readiness_probes import (
     check_service_health,
     run_vector_probes,
     verify_document_readiness,
@@ -17,12 +17,12 @@ from tests.integration.live_probes import (
     verify_tenant_chunk_integrity,
     verify_vector_index,
 )
-from tests.integration.live_state import cleanup_live_state, seed_fixture_state
-from tests.integration.log_analysis import analyze_logs_since, capture_log_snapshot
-from tests.integration.models import ValidationReport
-from tests.integration.reporting import write_cp5_report
-from tests.integration.runtime import LiveRuntimeConfig
-from tests.integration.state import build_scoped_cleanup_plan
+from tests.integration.live.qa_state import cleanup_live_state, seed_fixture_state
+from tests.integration.analysis.logs import analyze_logs_since, capture_log_snapshot
+from tests.integration.contracts.models import ValidationReport
+from tests.integration.reporting.writers import write_cp5_report
+from tests.integration.runtime.environment import LiveRuntimeConfig
+from tests.integration.contracts.cleanup_plan import build_scoped_cleanup_plan
 
 
 def run_cp5_live_gate(

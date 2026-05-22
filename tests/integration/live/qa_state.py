@@ -15,8 +15,8 @@ from pymongo import MongoClient
 from pymongo.collection import Collection
 from redis import Redis
 
-from tests.integration.models import FixtureGenerationResult
-from tests.integration.runtime import LiveRuntimeConfig
+from tests.integration.contracts.models import FixtureGenerationResult
+from tests.integration.runtime.environment import LiveRuntimeConfig
 
 
 def utc_now() -> datetime:

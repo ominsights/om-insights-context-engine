@@ -42,7 +42,7 @@ This rereview found a few places where the first design was directionally right 
 
 Use direct local FP handoff as the primary ingestion path:
 
-1. Generate deterministic legal fixture files from `fixtures/corpus_manifest.json`.
+1. Generate deterministic legal fixture files from `manifests/corpus_manifest.json`.
 2. Write raw files to the local storage path using the same storage-key convention BS uses.
 3. Insert scoped QA document metadata into `business-service.documents`.
 4. Call FP `POST /process` for each document.
