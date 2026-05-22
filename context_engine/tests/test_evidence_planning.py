@@ -242,6 +242,24 @@ async def test_required_evidence_without_provider_is_explicit_provider_unavailab
 
 
 @pytest.mark.asyncio
+async def test_required_evidence_provider_available_when_policy_allows_consumer_only():
+	planner = ContractBoundEvidencePlanner(language_model_client=_LLM("{}"))
+
+	plan = await planner.plan(
+		query="summarize selected documents",
+		tool_calls=[{"name": "document_analyzer", "args": {}, "id": "call-1"}],
+		tools=[_provider(), _required_consumer()],
+		mcp_context=_context(
+			filters={"document_id": "doc-1"},
+			policy=_policy(allowed_tools=["document_analyzer"], blocked_tools=[], max_tool_calls=2),
+		),
+	)
+
+	assert plan.status == "planned"
+	assert plan.nodes[0].provider_tool == "document_search"
+
+
+@pytest.mark.asyncio
 async def test_required_evidence_respects_max_tool_calls_policy():
 	planner = ContractBoundEvidencePlanner(language_model_client=_LLM("{}"))
 

@@ -196,13 +196,21 @@ def test_execution_policy_can_extend_mcp_tool_stage_deadline_for_async_workflows
 		request_deadline_seconds=20,
 	)
 	policy=ExecutionPolicy.from_metadata({
-		"execution_policy": {"max_tool_calls": 5, "tool_stage_deadline_seconds": 200}
+		"execution_policy": {
+			"max_tool_calls": 5,
+			"tool_stage_deadline_seconds": 200,
+			"tool_execution_timeout_seconds": 45,
+		}
 	})
 
 	assert policy.max_tool_calls == 5
 	assert policy.tool_stage_deadline_seconds == 200
+	assert policy.tool_execution_timeout_seconds == 45
 	assert client._deadline_seconds_for_policy(policy) == 120
 	assert client._deadline_seconds_for_policy(SimpleNamespace(tool_stage_deadline_seconds=200)) == 120
+	assert client._tool_execution_timeout_seconds_for_policy(policy) == 45
+	assert client._tool_execution_timeout_seconds_for_policy(SimpleNamespace(tool_execution_timeout_seconds=200)) == 120
+	assert client._tool_execution_timeout_seconds_for_policy(None) == 18
 	assert client._deadline_seconds_for_policy(None) == 20
 
 
@@ -1513,6 +1521,54 @@ def test_auto_materialization_resolves_transitive_artifact_chain_before_executio
 		"legal_case_summary_generation",
 	]
 	assert [warning["code"] for warning in warnings] == ["AUTO_MATERIALIZATION_APPLIED"]
+
+
+def test_policy_allowed_tools_keeps_transitive_artifact_providers():
+	client=_client_for_preparation_tests()
+	query_builder=SimpleNamespace(
+		name="legal_research_query_builder",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"selection_visibility": "query_scoped",
+			"provides": ["legal_research_query"],
+		}},
+	)
+	authority_search=SimpleNamespace(
+		name="legal_authority_search",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"selection_visibility": "query_scoped",
+			"requires": ["legal_research_query"],
+			"provides": ["authority_results"],
+		}},
+	)
+	precedent=SimpleNamespace(
+		name="precedent_research",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"requires": ["legal_research_query", "authority_results"],
+			"provides": ["research_results"],
+		}},
+	)
+	summary=SimpleNamespace(
+		name="legal_case_summary_generation",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"selection_visibility": "explicit_only",
+			"requires": ["research_results"],
+		}},
+	)
+	tools=[query_builder, authority_search, precedent, summary]
+	policy=SimpleNamespace(allowed_tools=["legal_case_summary_generation"], blocked_tools=None)
+
+	filtered=client.discovery._filter_tools_by_policy(tools, policy)
+
+	assert {tool.name for tool in filtered} == {
+		"legal_research_query_builder",
+		"legal_authority_search",
+		"precedent_research",
+		"legal_case_summary_generation",
+	}
 
 
 def test_template_tool_artifact_source_paths_match_structured_result_contract():
