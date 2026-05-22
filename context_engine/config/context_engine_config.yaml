@@ -390,7 +390,7 @@ mcp:
   auto_materialization:
     enabled: true
     # Maximum number of tools CE may auto-insert per request.
-    max_insertions: 1
+    max_insertions: 4
     # Only auto-insert tools with these side_effect values. Missing metadata is
     # treated as unsafe, which protects fresh integrations until they declare
     # their operational behavior.

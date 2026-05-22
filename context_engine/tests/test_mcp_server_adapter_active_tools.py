@@ -9,9 +9,11 @@ from langchain_core.messages import ToolMessage
 from context_engine.adapters.mcp_server.adapter import MCPServerToolStageAdapter
 from context_engine.adapters.mcp_server.execution.execution import ToolExecution
 from context_engine.adapters.mcp_server.execution.invoker import ToolInvoker
+from context_engine.adapters.mcp_server.materialization.artifact_board import build_artifacts_from_result
 from context_engine.adapters.mcp_server.selection.selection import ToolSelection
 from context_engine.evidence.models import EvidenceBudget, EvidencePlan, EvidencePlanNode, EvidenceScope
 from context_engine.models.context_strategy import ContextStrategyTrace
+from context_engine.models.execution_policy import ExecutionPolicy
 
 
 class _RecordingToolExecutor:
@@ -53,6 +55,34 @@ class _EvidenceGraphToolExecutor:
 				]}
 			else:
 				content = {"success": True, "data": {"received_evidence": bool(call.get("args", {}).get("evidence_chunks"))}}
+			messages.append(ToolMessage(content=json.dumps(content), tool_call_id=call["id"], name=call["name"]))
+		return messages
+
+
+class _AuthorityGraphToolExecutor:
+	def __init__(self, authority_count=1):
+		self.calls = []
+		self.authority_count = authority_count
+
+	async def execute(self, tool_calls, tools, **kwargs):
+		self.calls.append((tool_calls, kwargs))
+		messages = []
+		for call in tool_calls:
+			if call["name"] == "legal_authority_search":
+				content = {
+					"success": True,
+					"data": {
+						"results": [
+							{"title": f"Authority {index}", "score": 0.9 - index / 10}
+							for index in range(self.authority_count)
+						]
+					},
+				}
+			else:
+				content = {
+					"success": True,
+					"data": {"received_authorities": bool(call.get("args", {}).get("authority_results"))},
+				}
 			messages.append(ToolMessage(content=json.dumps(content), tool_call_id=call["id"], name=call["name"]))
 		return messages
 
@@ -129,6 +159,51 @@ def _client_for_preparation_tests():
 	client.auto_materialization_allowed_side_effects={"none", "read"}
 	client._initialize_delegates()
 	return client
+
+
+def test_adapter_defaults_match_transitive_artifact_chain_policy():
+	client=MCPServerToolStageAdapter(
+		transport=None,
+		language_model_client=None,
+		tool_loader=None,
+		tool_selector=None,
+		tool_executor=None,
+	)
+
+	assert client.auto_materialization_max_insertions == 4
+
+
+def test_adapter_honors_explicit_zero_auto_materialization_cap():
+	client=MCPServerToolStageAdapter(
+		transport=None,
+		language_model_client=None,
+		tool_loader=None,
+		tool_selector=None,
+		tool_executor=None,
+		auto_materialization_max_insertions=0,
+	)
+
+	assert client.auto_materialization_max_insertions == 0
+
+
+def test_execution_policy_can_extend_mcp_tool_stage_deadline_for_async_workflows():
+	client=MCPServerToolStageAdapter(
+		transport=None,
+		language_model_client=None,
+		tool_loader=None,
+		tool_selector=None,
+		tool_executor=None,
+		request_deadline_seconds=20,
+	)
+	policy=ExecutionPolicy.from_metadata({
+		"execution_policy": {"max_tool_calls": 5, "tool_stage_deadline_seconds": 200}
+	})
+
+	assert policy.max_tool_calls == 5
+	assert policy.tool_stage_deadline_seconds == 200
+	assert client._deadline_seconds_for_policy(policy) == 120
+	assert client._deadline_seconds_for_policy(SimpleNamespace(tool_stage_deadline_seconds=200)) == 120
+	assert client._deadline_seconds_for_policy(None) == 20
 
 
 def test_select_explicit_tools_accepts_name_slug_and_reports_invalid_identifier():
@@ -1379,6 +1454,288 @@ def test_optional_evidence_tool_does_not_materialize_without_trusted_scope():
 	assert updated == tool_calls
 	assert inserted == []
 	assert [warning["code"] for warning in warnings] == []
+
+
+def test_auto_materialization_resolves_transitive_artifact_chain_before_execution():
+	client=_client_for_preparation_tests()
+	client.auto_materialization_max_insertions = 4
+	query_builder=SimpleNamespace(
+		name="legal_research_query_builder",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"provides": ["legal_research_query"],
+			"input_schema": {"properties": {"query": {}, "matter_brief": {}}},
+		}},
+	)
+	authority_search=SimpleNamespace(
+		name="legal_authority_search",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"requires": ["legal_research_query"],
+			"provides": ["authority_results"],
+			"input_schema": {"properties": {"legal_research_query": {}}},
+		}},
+	)
+	precedent=SimpleNamespace(
+		name="precedent_research",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"requires": ["legal_research_query", "authority_results"],
+			"provides": ["research_results"],
+			"input_schema": {"properties": {"legal_research_query": {}, "authority_results": {}}},
+		}},
+	)
+	summary=SimpleNamespace(
+		name="legal_case_summary_generation",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"requires": ["research_results"],
+			"input_schema": {"properties": {"research_results": {}}},
+		}},
+	)
+	tools=[query_builder, authority_search, precedent, summary]
+	tool_by_name={tool.name: tool for tool in tools}
+	tool_calls=[{"name": "legal_case_summary_generation", "args": {"query": "summarize matter"}, "id": "call-final"}]
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(query="summarize matter", filters={}, metadata={}),
+		policy=SimpleNamespace(max_tool_calls=5),
+		memory={},
+	)
+
+	updated, inserted, warnings=client.materialization._auto_materialize_missing_providers(
+		tool_calls, tools, tool_by_name, mcp_context)
+
+	assert inserted == ["precedent_research", "legal_authority_search", "legal_research_query_builder"]
+	assert [call["name"] for call in updated] == [
+		"legal_research_query_builder",
+		"legal_authority_search",
+		"precedent_research",
+		"legal_case_summary_generation",
+	]
+	assert [warning["code"] for warning in warnings] == ["AUTO_MATERIALIZATION_APPLIED"]
+
+
+def test_template_tool_artifact_source_paths_match_structured_result_contract():
+	result={
+		"success": True,
+		"data": {
+			"structured_data": {
+				"primary_query": "specific performance limitation",
+				"research_results": {
+					"key_precedents": [{"title": "A v B"}],
+					"risk_notes": [],
+				},
+				"matter_ai_summary": {
+					"summary_sections": {"case_overview": "Dispute summary"},
+					"research_results": {"key_precedents": [{"title": "A v B"}]},
+				},
+			}
+		},
+	}
+	contracts=[
+		(
+			"legal_research_query_builder",
+			{
+				"provides": ["legal_research_query"],
+				"output_artifacts": {
+					"legal_research_query": {
+						"source_path": "data.structured_data",
+						"schema_version": "legal_research_query.v1",
+					}
+				},
+			},
+			"legal_research_query",
+			"primary_query",
+		),
+		(
+			"precedent_research",
+			{
+				"provides": ["research_results"],
+				"output_artifacts": {
+					"research_results": {
+						"source_path": "data.structured_data.research_results",
+						"schema_version": "research_results.v1",
+					}
+				},
+			},
+			"research_results",
+			"key_precedents",
+		),
+		(
+			"legal_case_summary_generation",
+			{
+				"provides": ["matter_ai_summary"],
+				"output_artifacts": {
+					"matter_ai_summary": {
+						"source_path": "data.structured_data.matter_ai_summary",
+						"schema_version": "matter_ai_summary.v1",
+					}
+				},
+			},
+			"matter_ai_summary",
+			"summary_sections",
+		),
+	]
+
+	for tool_name, metadata, artifact_type, expected_key in contracts:
+		artifacts=build_artifacts_from_result(
+			tool_name=tool_name,
+			tool_metadata=metadata,
+			result_content=json.dumps(result),
+		)
+
+		assert len(artifacts) == 1
+		assert artifacts[0].artifact_type == artifact_type
+		assert expected_key in artifacts[0].payload
+
+
+@pytest.mark.asyncio
+async def test_request_metadata_context_artifact_injects_into_declared_tool_arg():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_EchoToolExecutor()
+	tool=SimpleNamespace(
+		name="legal_research_query_builder",
+		metadata={"mcp_tool": {
+			"input_contract": {"accepted_context": {
+				"matter_brief": {
+					"source": "request_metadata",
+					"target_arg": "matter_brief",
+					"required": True,
+				}
+			}},
+			"input_schema": {"properties": {"query": {}, "matter_brief": {}}},
+		}},
+	)
+	matter_brief={"matter_id": "matter-1", "facts": ["Specific performance dispute"]}
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(
+			user_id="user-123",
+			idempotency_key=None,
+			query="build research query",
+			filters={},
+			metadata={"matter_brief": matter_brief},
+		),
+		context_strategy=ContextStrategyTrace(),
+		session_id="sess-123",
+		conversation_id="conv-123",
+		langchain_config=None,
+	)
+
+	await client.execution._execute_selected_tools(
+		tool_calls=[{"name": "legal_research_query_builder", "args": {"query": "build research query"}, "id": "call-1"}],
+		tools=[tool],
+		mcp_context=mcp_context,
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	executed_call=client.tool_executor.calls[0][0][0]
+	assert executed_call["args"]["matter_brief"] == matter_brief
+	assert executed_call["args"]["_artifact_context_meta"]["matter_brief"]["producer_tool"] == "request_metadata"
+
+
+@pytest.mark.asyncio
+async def test_required_request_metadata_context_artifact_blocks_when_missing():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_RecordingToolExecutor()
+	tool=SimpleNamespace(
+		name="legal_research_query_builder",
+		metadata={"mcp_tool": {
+			"input_contract": {"accepted_context": {
+				"matter_brief": {
+					"source": "request_metadata",
+					"target_arg": "matter_brief",
+					"required": True,
+				}
+			}},
+			"input_schema": {"properties": {"query": {}, "matter_brief": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(
+			user_id="user-123",
+			idempotency_key=None,
+			query="build research query",
+			filters={},
+			metadata={},
+		),
+		context_strategy=ContextStrategyTrace(),
+		session_id="sess-123",
+		conversation_id="conv-123",
+		langchain_config=None,
+	)
+
+	results, _, warnings=await client.execution._execute_selected_tools(
+		tool_calls=[{"name": "legal_research_query_builder", "args": {"query": "build research query"}, "id": "call-1"}],
+		tools=[tool],
+		mcp_context=mcp_context,
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert client.tool_executor.calls == []
+	assert warnings[-1]["code"] == "TOOL_REQUIRED_ARTIFACT_MISSING"
+	payload=json.loads(results[0].content)
+	assert payload["missing_artifacts"] == ["matter_brief"]
+
+
+@pytest.mark.asyncio
+async def test_required_non_evidence_artifact_min_items_blocks_consumer_when_insufficient():
+	client=_client_for_preparation_tests()
+	client.tool_execution_timeout_seconds=5.0
+	client.tool_executor=_AuthorityGraphToolExecutor(authority_count=1)
+	provider=SimpleNamespace(
+		name="legal_authority_search",
+		metadata={"mcp_tool": {
+			"provides": ["authority_results"],
+			"output_artifacts": {
+				"authority_results": {"source_path": "data", "schema_version": "authority_results.v1"}
+			},
+			"input_schema": {"properties": {"legal_research_query": {}}},
+		}},
+	)
+	consumer=SimpleNamespace(
+		name="precedent_research",
+		metadata={"mcp_tool": {
+			"requires": ["authority_results"],
+			"input_contract": {"accepted_context": {
+				"authority_results": {
+					"target_arg": "authority_results",
+					"min_items": 2,
+					"item_count_path": "results",
+					"on_insufficient": "block",
+				}
+			}},
+			"input_schema": {"properties": {"query": {}, "authority_results": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		request=SimpleNamespace(user_id="user-123", idempotency_key=None, filters={}),
+		context_strategy=ContextStrategyTrace(),
+		session_id="sess-123",
+		conversation_id="conv-123",
+		langchain_config=None,
+	)
+
+	results, _, warnings=await client.execution._execute_selected_tools(
+		tool_calls=[
+			{"name": "legal_authority_search", "args": {"legal_research_query": {"primary_query": "lease"}}, "id": "call-search"},
+			{"name": "precedent_research", "args": {"query": "analyze authorities"}, "id": "call-precedent"},
+		],
+		tools=[provider, consumer],
+		mcp_context=mcp_context,
+		business_id="biz-123",
+		deadline=time.monotonic() + 10,
+	)
+
+	assert len(client.tool_executor.calls) == 1
+	assert client.tool_executor.calls[0][0][0]["name"] == "legal_authority_search"
+	assert warnings[-1]["code"] == "ARTIFACT_INSUFFICIENT"
+	payload=json.loads(results[1].content)
+	assert payload["error_code"] == "ARTIFACT_INSUFFICIENT"
+	assert payload["missing_artifacts"] == ["authority_results"]
 
 
 def test_optional_evidence_tool_materializes_with_trusted_scope():

@@ -45,7 +45,7 @@ def metadata_with_execution_policy(body: StructuredExtractionRequest) -> dict[st
     policy.setdefault("max_response_tokens", effective_budget)
     if body.active_tools:
         policy.setdefault("allowed_tools", list(body.active_tools))
-        policy.setdefault("max_tool_calls", max(2, len(body.active_tools) + 1))
+        policy.setdefault("max_tool_calls", max(5, len(body.active_tools) + 4))
     metadata["execution_policy"] = policy
     metadata["token_budget"] = body.token_budget
     metadata["effective_token_budget"] = effective_budget

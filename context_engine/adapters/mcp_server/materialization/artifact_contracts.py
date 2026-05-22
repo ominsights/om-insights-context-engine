@@ -19,6 +19,20 @@ def accepted_context_contract(tool_metadata: dict[str, Any], artifact_type: str)
 	return {}
 
 
+def required_context_artifacts(tool_metadata: dict[str, Any]) -> List[str]:
+	"""Return accepted context artifacts declared as hard requirements."""
+	required = set(required_artifacts(tool_metadata))
+	artifacts = []
+	for artifact_type in accepted_context_artifacts(tool_metadata):
+		if artifact_type in required:
+			continue
+		contract = accepted_context_contract(tool_metadata, artifact_type)
+		mode = str(contract.get("mode") or contract.get("requirement") or "").strip().lower()
+		if bool(contract.get("required")) or mode == "required":
+			artifacts.append(artifact_type)
+	return artifacts
+
+
 def required_artifacts(tool_metadata: dict[str, Any]) -> List[str]:
 	return [artifact for artifact in _as_list(tool_metadata.get("requires")) if artifact not in _INTRINSIC_CONTEXT_ARTIFACTS]
 

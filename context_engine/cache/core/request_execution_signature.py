@@ -12,6 +12,7 @@ _RESPONSE_POLICY_KEYS=frozenset({
 	"allowed_tools",
 	"blocked_tools",
 	"max_tool_calls",
+	"tool_stage_deadline_seconds",
 	"require_tool",
 	"must_cite",
 	"max_response_tokens",
