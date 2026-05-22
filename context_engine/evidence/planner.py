@@ -534,14 +534,11 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 
 	def _providers_by_artifact(self, tools: list[Any], mcp_context: Any) -> dict[str, list[dict[str, Any]]]:
 		policy = getattr(mcp_context, "policy", None)
-		allowed = set(policy.allowed_tools) if getattr(policy, "allowed_tools", None) is not None else None
 		blocked = set(getattr(policy, "blocked_tools", None) or [])
 		providers: dict[str, list[dict[str, Any]]] = {}
 		for tool in tools:
 			name = str(getattr(tool, "name", "") or "").strip()
 			if not name:
-				continue
-			if allowed is not None and name not in allowed:
 				continue
 			if name in blocked:
 				continue

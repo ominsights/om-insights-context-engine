@@ -33,6 +33,15 @@ class ExecutionPolicy(BaseModel):
             "workflows that are not constrained by the browser-visible query SLA."
         ),
     )
+    tool_execution_timeout_seconds: Optional[float] = Field(
+        None,
+        ge=1,
+        le=120,
+        description=(
+            "Optional per-tool MCP execution timeout for async workflows. "
+            "Browser-visible query paths should rely on service defaults."
+        ),
+    )
     require_tool: bool = Field(
         True, description="False = allow pure-LLM response with no tool calls. "
                           "Seed field — selector prompt always requests tools. "

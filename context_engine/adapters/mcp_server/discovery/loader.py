@@ -252,9 +252,14 @@ class MCPToolLoader(ToolLoader):
 		model_name=f"{tool_name.title().replace('_', '')}Args"
 		return create_model(model_name, **fields)
 
-	def _json_type_to_python(self, json_type: str) -> type:
+	def _json_type_to_python(self, json_type: Any) -> Any:
 		"""Convert JSON Schema type to Python type."""
 		type_map={"string": str, "integer": int, "number": float, "boolean": bool, "array": list, "object": dict}
+		if isinstance(json_type, list):
+			non_null_types=[item for item in json_type if item != "null"]
+			if len(non_null_types) == 1:
+				return type_map.get(non_null_types[0], Any)
+			return Any
 		return type_map.get(json_type, str)
 
 	def _format_result(self, result: Any) -> str:

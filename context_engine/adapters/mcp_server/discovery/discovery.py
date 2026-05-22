@@ -4,6 +4,7 @@ import asyncio
 
 from context_engine.adapters.mcp_server.models import BusinessContext
 from context_engine.adapters.mcp_server.delegates import ToolStageDelegate
+from context_engine.adapters.mcp_server.materialization.artifact_contracts import provided_artifacts, required_artifacts
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-client")
@@ -64,18 +65,87 @@ class ToolDiscovery(ToolStageDelegate):
 
 		return tools, None
 
-	@staticmethod
-	def _filter_tools_by_policy(tools: list, policy) -> list:
+	def _filter_tools_by_policy(self, tools: list, policy) -> list:
 		if not policy:
 			return tools
 		filtered = tools
-		if policy.allowed_tools is not None:
-			allowed = set(policy.allowed_tools)
-			filtered = [t for t in filtered if getattr(t, "name", "") in allowed]
 		if policy.blocked_tools:
 			blocked = set(policy.blocked_tools)
 			filtered = [t for t in filtered if getattr(t, "name", "") not in blocked]
+		if policy.allowed_tools is not None:
+			allowed_names = self._expand_allowed_tools_with_required_providers(
+				filtered,
+				set(policy.allowed_tools),
+			)
+			filtered = [t for t in filtered if getattr(t, "name", "") in allowed_names]
 		return filtered
+
+	def _expand_allowed_tools_with_required_providers(self, tools: list, allowed_identifiers: set[str]) -> set[str]:
+		"""Keep explicitly allowed tools plus safe providers needed for their artifact DAG."""
+		included = {
+			str(getattr(tool, "name", "") or "").strip()
+			for tool in tools
+			if self._tool_identifiers(tool) & allowed_identifiers
+		}
+		included.discard("")
+		if not included:
+			return set()
+
+		while True:
+			provided = self._provided_artifacts_for_names(tools, included)
+			missing = set()
+			for tool in tools:
+				name = str(getattr(tool, "name", "") or "").strip()
+				if name not in included:
+					continue
+				for artifact_type in required_artifacts(self._tool_metadata(tool)):
+					if artifact_type not in provided:
+						missing.add(artifact_type)
+			candidates = [
+				self._provider_tool_for_artifact(tools, artifact_type, included)
+				for artifact_type in sorted(missing)
+			]
+			candidates = [candidate for candidate in candidates if candidate is not None]
+			if not candidates:
+				break
+			before = len(included)
+			for candidate in candidates:
+				name = str(getattr(candidate, "name", "") or "").strip()
+				if name:
+					included.add(name)
+			if len(included) == before:
+				break
+		return included
+
+	def _provided_artifacts_for_names(self, tools: list, names: set[str]) -> set[str]:
+		provided: set[str] = set()
+		for tool in tools:
+			name = str(getattr(tool, "name", "") or "").strip()
+			if name not in names:
+				continue
+			provided.update(provided_artifacts(self._tool_metadata(tool)))
+		return provided
+
+	def _provider_tool_for_artifact(self, tools: list, artifact_type: str, included_names: set[str]):
+		candidates = []
+		allowed_side_effects = getattr(self, "auto_materialization_allowed_side_effects", {"none", "read"})
+		for tool in tools:
+			name = str(getattr(tool, "name", "") or "").strip()
+			if not name or name in included_names:
+				continue
+			metadata = self._tool_metadata(tool)
+			visibility = str(metadata.get("selection_visibility") or "auto_selectable").lower()
+			if visibility in {"explicit_only", "hidden"}:
+				continue
+			side_effect = str(metadata.get("side_effect", "") or "").lower()
+			if not side_effect or side_effect not in allowed_side_effects:
+				continue
+			if artifact_type in provided_artifacts(metadata):
+				candidates.append(tool)
+		if not candidates:
+			return None
+		candidates.sort(key=lambda candidate: len(required_artifacts(self._tool_metadata(candidate))))
+		return candidates[0]
 
 	async def _load_tools_with_reconnect(self, *, business_context: BusinessContext, use_cache: bool,
 										 deadline: float, discovery_timeout: float,

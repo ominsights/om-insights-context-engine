@@ -358,6 +358,18 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 			return None
 		return min(float(cap_seconds), remaining)
 
+	def _tool_execution_timeout_seconds_for_policy(self, policy: Any) -> float:
+		override = getattr(policy, "tool_execution_timeout_seconds", None) if policy else None
+		if override is None:
+			return self.tool_execution_timeout_seconds
+		try:
+			parsed = float(override)
+		except (TypeError, ValueError):
+			return self.tool_execution_timeout_seconds
+		if parsed < 1:
+			return self.tool_execution_timeout_seconds
+		return min(parsed, 120.0)
+
 	def _deadline_seconds_for_policy(self, policy: Any) -> float:
 		override = getattr(policy, "tool_stage_deadline_seconds", None) if policy else None
 		if override is None:

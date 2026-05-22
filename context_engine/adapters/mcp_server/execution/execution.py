@@ -149,7 +149,12 @@ class ToolExecution(ToolStageDelegate):
 
     async def _execute_selected_tools(self, *, tool_calls: list[dict], tools: list, mcp_context,
                                       business_id: str, deadline: float) -> tuple[list, list[dict], list[dict]]:
-        execution_timeout = self._bounded_timeout(deadline, self.tool_execution_timeout_seconds, min_required=1.0)
+        policy = getattr(mcp_context, "policy", None)
+        execution_timeout = self._bounded_timeout(
+            deadline,
+            self._tool_execution_timeout_seconds_for_policy(policy),
+            min_required=1.0,
+        )
         if tool_calls and execution_timeout is None:
             return [], tool_calls, [self._stage_warning("TOOL_EXECUTION_SKIPPED",
                 "Tool execution skipped because the request deadline was nearly exhausted", "tool_execution")]
@@ -317,7 +322,12 @@ class ToolExecution(ToolStageDelegate):
             for call in ready:
                 admissions.extend(self._admit_artifacts_into_call(call, tool_by_name.get(call.get("name")), board))
 
-            phase_timeout = self._bounded_timeout(deadline, self.tool_execution_timeout_seconds, min_required=1.0)
+            policy = getattr(mcp_context, "policy", None)
+            phase_timeout = self._bounded_timeout(
+                deadline,
+                self._tool_execution_timeout_seconds_for_policy(policy),
+                min_required=1.0,
+            )
             if phase_timeout is None:
                 warnings.append({
                     "code": "TOOL_EXECUTION_SKIPPED",

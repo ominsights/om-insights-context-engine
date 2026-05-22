@@ -41,3 +41,20 @@ async def test_project_id_survives_structured_tool_ainvoke_for_document_search_c
 	})
 
 	assert seen["project_id"] == "project-1"
+
+
+def test_tool_loader_accepts_json_schema_union_type_for_artifact_inputs():
+	loader=object.__new__(MCPToolLoader)
+	args_model=loader._build_args_model("legal_authority_search", {
+		"type": "object",
+		"properties": {
+			"legal_research_query": {
+				"type": ["object", "string"],
+				"description": "Structured legal_research_query artifact or fallback text.",
+			},
+		},
+	})
+
+	assert "legal_research_query" in args_model.model_fields
+	args_model(legal_research_query={"primary_query": "Section 5 Limitation Act"})
+	args_model(legal_research_query="Section 5 Limitation Act")
