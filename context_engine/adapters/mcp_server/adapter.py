@@ -8,7 +8,7 @@ story-named subpackages; this file remains the public coordinator.
 
 import asyncio
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from context_engine.adapters.mcp_server.protocols import (ToolLoader, ToolSelector, ToolExecutor, PostProcessor,
 															 Tracer, MCPTransport, LLMClient, EvidencePlannerProtocol)
@@ -51,7 +51,7 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 				 retrieval_tool_categories: Optional[list[str]] = None,
 				 retrieval_tool_fallbacks: Optional[list[str]] = None,
 				 auto_materialization_enabled: bool = True,
-				 auto_materialization_max_insertions: int = 1,
+				 auto_materialization_max_insertions: int = 4,
 				 auto_materialization_allowed_side_effects: Optional[list[str]] = None, ) -> None:
 		self.transport = transport
 		self.language_model_client = language_model_client
@@ -75,7 +75,8 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 			name for name in self._normalize_list(retrieval_tool_fallbacks, default=[]) if name
 		]
 		self.auto_materialization_enabled = bool(auto_materialization_enabled)
-		self.auto_materialization_max_insertions = max(0, int(auto_materialization_max_insertions or 1))
+		insertions = 4 if auto_materialization_max_insertions is None else auto_materialization_max_insertions
+		self.auto_materialization_max_insertions = max(0, int(insertions))
 		self.auto_materialization_allowed_side_effects = {
 			s.lower() for s in self._normalize_list(auto_materialization_allowed_side_effects, default=["none", "read"]) if s
 		}
@@ -149,7 +150,8 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 		request_filters = request_values["request_filters"]
 		active_tools = request_values["active_tools"]
 		warnings = []
-		deadline = time.monotonic() + self.request_deadline_seconds
+		policy = getattr(mcp_context, "policy", None)
+		deadline = time.monotonic() + self._deadline_seconds_for_policy(policy)
 
 		if self.tracer:
 			trace_span = self.tracer.start(
@@ -162,7 +164,6 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 
 		try:
 			async with self.transport:
-				policy = getattr(mcp_context, "policy", None)
 				context_strategy = getattr(mcp_context, "context_strategy", None)
 				tools, early_result = await self.discovery.discover_available_tools(
 					business_id=business_id,
@@ -356,6 +357,18 @@ class MCPServerToolStageAdapter(ToolExecutorProtocol):
 		if remaining < min_required:
 			return None
 		return min(float(cap_seconds), remaining)
+
+	def _deadline_seconds_for_policy(self, policy: Any) -> float:
+		override = getattr(policy, "tool_stage_deadline_seconds", None) if policy else None
+		if override is None:
+			return self.request_deadline_seconds
+		try:
+			parsed = float(override)
+		except (TypeError, ValueError):
+			return self.request_deadline_seconds
+		if parsed < 1:
+			return self.request_deadline_seconds
+		return min(parsed, 120.0)
 
 	@staticmethod
 	def _tool_metadata(tool) -> dict:

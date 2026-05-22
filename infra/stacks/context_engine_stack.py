@@ -87,6 +87,9 @@ class ContextEngineStack(Stack):
         internal_service_api_key_secret = secretsmanager.Secret.from_secret_name_v2(
             self, "InternalServiceApiKeySecret", "ominsights/prod/internal-service-api-key"
         )
+        indian_kanoon_api_token_secret = secretsmanager.Secret.from_secret_name_v2(
+            self, "IndianKanoonApiTokenSecret", "ominsights/prod/legal/indian-kanoon-api-token"
+        )
 
         vpc = ec2.Vpc.from_vpc_attributes(
             self,
@@ -139,7 +142,13 @@ class ContextEngineStack(Stack):
         execution_role.add_managed_policy(
             iam.ManagedPolicy.from_aws_managed_policy_name("service-role/AmazonECSTaskExecutionRolePolicy")
         )
-        for secret in (mongodb_secret, openai_secret, ce_api_key_secret, internal_service_api_key_secret):
+        for secret in (
+            mongodb_secret,
+            openai_secret,
+            ce_api_key_secret,
+            internal_service_api_key_secret,
+            indian_kanoon_api_token_secret,
+        ):
             secret.grant_read(execution_role)
 
         task_def = ecs.FargateTaskDefinition(
@@ -218,6 +227,7 @@ class ContextEngineStack(Stack):
                 "MCP_PORT": "8001",
                 "MCP_LLM_PROVIDER": mcp_llm_provider,
                 "MCP_OPENAI_MODEL": mcp_openai_model,
+                "MCP_LEGAL_AUTHORITY_PROVIDER": "indian_kanoon",
                 "EMBEDDING_PROVIDER": mcp_embedding_provider,
                 "OPENAI_EMBEDDING_MODEL": mcp_embedding_model,
                 "EMBEDDING_MODEL_ID": mcp_embedding_model,
@@ -232,6 +242,9 @@ class ContextEngineStack(Stack):
                 "OPENAI_API_KEY": ecs.Secret.from_secrets_manager(openai_secret, field="value"),
                 "INTERNAL_SERVICE_API_KEY": ecs.Secret.from_secrets_manager(
                     internal_service_api_key_secret, field="value"
+                ),
+                "MCP_INDIAN_KANOON_API_TOKEN": ecs.Secret.from_secrets_manager(
+                    indian_kanoon_api_token_secret, field="value"
                 ),
             },
             logging=ecs.LogDrivers.aws_logs(stream_prefix="mcp"),

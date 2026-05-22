@@ -26,6 +26,13 @@ class ExecutionPolicy(BaseModel):
         None, description="Tool blacklist. Takes precedence over allowed_tools.")
     max_tool_calls: int = Field(
         3, ge=1, le=10, description="Cap on tool invocations after LLM selection.")
+    tool_stage_deadline_seconds: Optional[float] = Field(
+        None,
+        description=(
+            "Optional per-request MCP tool-stage deadline. Use only for async "
+            "workflows that are not constrained by the browser-visible query SLA."
+        ),
+    )
     require_tool: bool = Field(
         True, description="False = allow pure-LLM response with no tool calls. "
                           "Seed field — selector prompt always requests tools. "

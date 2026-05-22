@@ -77,6 +77,7 @@ def find_provider_tool(
 	*,
 	exclude_names: set[str],
 	available_artifact_types: set[str],
+	allow_unresolved_requirements: bool = False,
 ):
 	"""
 	Find the best available tool that provides the given artifact type.
@@ -96,7 +97,7 @@ def find_provider_tool(
 		if artifact_type not in provided_artifacts(metadata):
 			continue
 		provider_requirements = set(required_artifacts(metadata))
-		if not provider_requirements.issubset(available_artifact_types):
+		if not allow_unresolved_requirements and not provider_requirements.issubset(available_artifact_types):
 			continue
 		side_effect = str(metadata.get("side_effect", "") or "").lower()
 		if not side_effect or side_effect not in client.auto_materialization_allowed_side_effects:

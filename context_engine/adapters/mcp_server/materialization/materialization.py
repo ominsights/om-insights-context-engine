@@ -46,61 +46,87 @@ def auto_materialize_missing_providers(
 		return tool_calls, auto_inserted, warnings
 
 	selected_names = {call.get("name") for call in tool_calls}
-	provided_types = _provided_artifact_types(client, tool_calls, tool_by_name)
-	missing_types = _missing_artifact_types(client, tool_calls, tool_by_name, provided_types, mcp_context)
-	if getattr(mcp_context, "evidence_plan", None):
-		missing_types = {artifact_type for artifact_type in missing_types if artifact_type != "evidence_chunks"}
-	if not missing_types:
-		return tool_calls, auto_inserted, warnings
-
 	request = getattr(mcp_context, "request", None)
 	query = str(getattr(request, "query", "") or "")
 	has_scope = has_concrete_evidence_scope(request, mcp_context)
 	has_document_intent = has_explicit_document_intent(query)
+	reported_missing: set[str] = set()
+	reported_unscoped_evidence = False
 
-	for missing_type in sorted(missing_types):
-		if len(auto_inserted) >= max_insertions:
+	while len(auto_inserted) < max_insertions:
+		provided_types = _provided_artifact_types(client, tool_calls, tool_by_name)
+		missing_types = _missing_artifact_types(client, tool_calls, tool_by_name, provided_types, mcp_context)
+		if getattr(mcp_context, "evidence_plan", None):
+			missing_types = {artifact_type for artifact_type in missing_types if artifact_type != "evidence_chunks"}
+		if not missing_types:
 			break
-		if missing_type == "evidence_chunks" and not has_scope:
-			_record_unscoped_evidence_consumers(
-				client,
-				tool_calls,
-				tool_by_name,
-				mcp_context,
-				has_document_intent=has_document_intent,
-				warnings=warnings,
+
+		inserted_this_round = False
+		for missing_type in sorted(missing_types):
+			if len(auto_inserted) >= max_insertions:
+				break
+			if missing_type == "evidence_chunks" and not has_scope:
+				if not reported_unscoped_evidence:
+					_record_unscoped_evidence_consumers(
+						client,
+						tool_calls,
+						tool_by_name,
+						mcp_context,
+						has_document_intent=has_document_intent,
+						warnings=warnings,
+					)
+					reported_unscoped_evidence = True
+				continue
+
+			provider = client._find_provider_tool(
+				missing_type,
+				tools,
+				exclude_names=selected_names,
+				available_artifact_types=provided_types,
+				allow_unresolved_requirements=True,
 			)
-			continue
+			if not provider:
+				if missing_type not in reported_missing:
+					_record_missing_provider(client, tool_calls, tool_by_name, mcp_context, missing_type, warnings)
+					reported_missing.add(missing_type)
+				continue
 
-		provider = client._find_provider_tool(
-			missing_type,
-			tools,
-			exclude_names=selected_names,
-			available_artifact_types=provided_types,
-		)
-		if not provider:
-			_record_missing_provider(client, tool_calls, tool_by_name, mcp_context, missing_type, warnings)
-			continue
+			provider_name = getattr(provider, "name", "")
+			base_args = client._auto_materialization_base_args(mcp_context, tool_calls, provider)
+			mark_optional_materialization_consumers(client, tool_calls, tool_by_name, missing_type, has_scope=has_scope)
 
-		provider_name = getattr(provider, "name", "")
-		base_args = client._auto_materialization_base_args(mcp_context, tool_calls, provider)
-		mark_optional_materialization_consumers(client, tool_calls, tool_by_name, missing_type, has_scope=has_scope)
+			auto_call = {
+				"name": provider_name,
+				"args": dict(base_args),
+				"id": str(uuid.uuid4()),
+			}
+			tool_calls = [auto_call] + tool_calls
+			selected_names.add(provider_name)
+			auto_inserted.append(provider_name)
+			inserted_this_round = True
 
-		auto_call = {
-			"name": provider_name,
-			"args": dict(base_args),
-			"id": str(uuid.uuid4()),
-		}
-		tool_calls = [auto_call] + tool_calls
-		selected_names.add(provider_name)
-		for art_type in provided_artifacts(client._tool_metadata(provider)):
-			provided_types.add(art_type)
-		auto_inserted.append(provider_name)
+			logger.info(
+				f"Auto-materialized provider tool '{provider_name}' for artifact '{missing_type}'",
+				extra={"provider_tool": provider_name, "missing_artifact": missing_type},
+			)
+			break
 
-		logger.info(
-			f"Auto-materialized provider tool '{provider_name}' for artifact '{missing_type}'",
-			extra={"provider_tool": provider_name, "missing_artifact": missing_type},
-		)
+		if not inserted_this_round:
+			break
+
+	if len(auto_inserted) >= max_insertions:
+		provided_types = _provided_artifact_types(client, tool_calls, tool_by_name)
+		remaining_missing = _missing_artifact_types(client, tool_calls, tool_by_name, provided_types, mcp_context)
+		if getattr(mcp_context, "evidence_plan", None):
+			remaining_missing = {artifact_type for artifact_type in remaining_missing if artifact_type != "evidence_chunks"}
+		if remaining_missing:
+			warnings.append({
+				"code": "AUTO_MATERIALIZATION_POLICY_CAP",
+				"message": "Auto-materialization stopped before all required artifacts were provided because the insertion cap was reached",
+				"stage": "tool_execution",
+				"severity": "warning",
+				"missing_artifacts": sorted(remaining_missing),
+			})
 
 	if auto_inserted:
 		warnings.append({
@@ -249,6 +275,7 @@ class ArtifactMaterialization(ToolStageDelegate):
 	def _find_provider_tool(
 		self, artifact_type: str, tools: list,
 		*, exclude_names: set[str], available_artifact_types: set[str],
+		allow_unresolved_requirements: bool = False,
 	):
 		return find_provider_tool(
 			self,
@@ -256,4 +283,5 @@ class ArtifactMaterialization(ToolStageDelegate):
 			tools,
 			exclude_names=exclude_names,
 			available_artifact_types=available_artifact_types,
+			allow_unresolved_requirements=allow_unresolved_requirements,
 		)

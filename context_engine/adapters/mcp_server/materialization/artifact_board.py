@@ -14,7 +14,11 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from context_engine.adapters.mcp_server.materialization.artifact_contracts import provided_artifacts
+from context_engine.adapters.mcp_server.materialization.artifact_contracts import (
+	accepted_context_contract,
+	admissible_context_artifacts,
+	provided_artifacts,
+)
 from context_engine.adapters.mcp_server.postprocessing.tool_result_prompt_safety import sanitize_artifact_payload_for_prompt
 from shared_layer.utils import estimate_payload_tokens
 
@@ -220,6 +224,65 @@ def build_artifacts_from_result(*, tool_name: str, tool_metadata: Dict[str, Any]
 				"source_path", "schema_version", "rank_by", "confidence", "secret", "promptable", "cacheable"}},
 		))
 	return artifacts
+
+
+def build_request_context_artifacts(*, request: Any, tool_calls: list[dict], tool_by_name: dict) -> List[ToolArtifact]:
+	"""Seed request-scoped context artifacts explicitly declared by selected tools."""
+	if request is None:
+		return []
+	artifacts: List[ToolArtifact] = []
+	seen: set[str] = set()
+	for call in tool_calls:
+		tool = tool_by_name.get(call.get("name"))
+		metadata = _tool_metadata(tool)
+		for artifact_type in admissible_context_artifacts(metadata):
+			contract = accepted_context_contract(metadata, artifact_type)
+			if str(contract.get("source") or "").strip().lower() != "request_metadata":
+				continue
+			if artifact_type in seen:
+				continue
+			payload = _request_context_payload(request, artifact_type, contract)
+			if payload in (None, "", [], {}):
+				continue
+			seen.add(artifact_type)
+			artifacts.append(ToolArtifact(
+				artifact_type=artifact_type,
+				producer_tool="request_metadata",
+				payload=payload,
+				schema_version=str(contract.get("schema_version") or f"{artifact_type}.request.v1"),
+				rank_by=contract.get("rank_by"),
+				secret=bool(contract.get("secret", False)),
+				promptable=bool(contract.get("promptable", True)),
+				cacheable=False,
+				metadata={"source": "request_metadata"},
+			))
+	return artifacts
+
+
+def _request_context_payload(request: Any, artifact_type: str, contract: dict[str, Any]) -> Any:
+	metadata = getattr(request, "metadata", None) or {}
+	filters = getattr(request, "filters", None) or {}
+	envelope = {
+		"metadata": metadata,
+		"filters": filters,
+		"query": getattr(request, "query", None),
+		"business_id": getattr(request, "business_id", None),
+		"user_id": getattr(request, "user_id", None),
+	}
+	metadata_path = contract.get("metadata_path")
+	if metadata_path:
+		return get_path(metadata, str(metadata_path))
+	source_path = contract.get("source_path")
+	if source_path:
+		return get_path(envelope, str(source_path))
+	return metadata.get(artifact_type) if isinstance(metadata, dict) else None
+
+
+def _tool_metadata(tool: Any) -> Dict[str, Any]:
+	metadata = getattr(tool, "metadata", None) or {}
+	if isinstance(metadata, dict):
+		return metadata.get("mcp_tool", {}) or {}
+	return {}
 
 
 def _default_payload(parsed: Any) -> Any:

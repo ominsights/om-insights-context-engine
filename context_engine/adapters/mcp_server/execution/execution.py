@@ -8,12 +8,18 @@ from langchain_core.messages import ToolMessage
 from context_engine.adapters.mcp_server.delegates import ToolStageDelegate
 from context_engine.scope import has_concrete_evidence_scope
 
-from ..materialization.artifact_board import ArtifactBoard, build_artifacts_from_result
+from ..materialization.artifact_board import (
+    ArtifactBoard,
+    build_artifacts_from_result,
+    build_request_context_artifacts,
+    get_path,
+)
 from ..materialization.artifact_contracts import (
     accepted_context_contract,
     admissible_context_artifacts,
     provided_artifacts,
     required_artifacts,
+    required_context_artifacts,
 )
 
 _PRECONDITION_BLOCKED_ERROR_CODES = {
@@ -34,6 +40,21 @@ _LATENCY_THRESHOLDS_MS = {
     "slow": (25000, 30000),
     "default": (25000, 30000),
 }
+
+
+def _positive_int(value) -> int | None:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _tool_metadata(tool) -> dict:
+    metadata = getattr(tool, "metadata", None) or {}
+    if isinstance(metadata, dict):
+        return metadata.get("mcp_tool", {}) or {}
+    return {}
 
 
 class ToolExecution(ToolStageDelegate):
@@ -219,7 +240,15 @@ class ToolExecution(ToolStageDelegate):
             auto_calls = [c for c in tool_calls if c.get("name") in set(auto_inserted)]
             self._apply_result_budget_hints(auto_calls, tools, mcp_context)
 
+        self._apply_declared_artifact_requirements(tool_calls, tool_by_name)
+
         board = ArtifactBoard()
+        for artifact in build_request_context_artifacts(
+            request=getattr(mcp_context, "request", None),
+            tool_calls=tool_calls,
+            tool_by_name=tool_by_name,
+        ):
+            board.add(artifact)
         pending = []
         original_order = [call.get("id") for call in tool_calls]
         results_by_id = {}
@@ -334,7 +363,7 @@ class ToolExecution(ToolStageDelegate):
         for call in pending:
             metadata = self._tool_metadata(tool_by_name.get(call.get("name")))
             wait_for = [
-                *required_artifacts(metadata),
+                *self._hard_required_artifacts(metadata),
                 *(call.get("_optional_materialized_artifacts") or []),
             ]
             missing = [artifact_type for artifact_type in wait_for if not self._artifact_satisfies_wait(call, artifact_type, board)]
@@ -342,7 +371,7 @@ class ToolExecution(ToolStageDelegate):
                 ready.append(call)
                 continue
             required_missing = [
-                artifact_type for artifact_type in required_artifacts(metadata)
+                artifact_type for artifact_type in self._hard_required_artifacts(metadata)
                 if not self._artifact_satisfies_wait(call, artifact_type, board)
             ]
             other_pending_can_provide = any(
@@ -367,7 +396,7 @@ class ToolExecution(ToolStageDelegate):
             metadata = self._tool_metadata(tool_by_name.get(call.get("name")))
             missing = []
             insufficient = []
-            for artifact_type in required_artifacts(metadata):
+            for artifact_type in self._hard_required_artifacts(metadata):
                 if not board.has(artifact_type):
                     missing.append(artifact_type)
                     continue
@@ -385,6 +414,11 @@ class ToolExecution(ToolStageDelegate):
     @staticmethod
     def _required_artifact_block_response(missing: list[str], mcp_context, call: dict | None = None) -> tuple[str, str]:
         if call and set(call.get("_insufficient_required_artifacts") or []) & set(missing):
+            if "evidence_chunks" not in missing:
+                return (
+                    "ARTIFACT_INSUFFICIENT",
+                    "This tool requires a richer upstream artifact than the provider produced.",
+                )
             return (
                 "EVIDENCE_INSUFFICIENT",
                 "This tool requires more evidence than the selected scope produced.",
@@ -403,7 +437,7 @@ class ToolExecution(ToolStageDelegate):
                 str(getattr(plan, "status", "evidence_unavailable")).upper(),
                 "This tool requires evidence, but CE could not produce a valid evidence plan for the selected scope.",
             )
-        return "TOOL_REQUIRED_ARTIFACT_MISSING", "This tool was blocked because required evidence was unavailable."
+        return "TOOL_REQUIRED_ARTIFACT_MISSING", "This tool was blocked because required context or artifacts were unavailable."
 
     def _evidence_provider_block_reason(self, call: dict, tool_by_name: dict, mcp_context) -> str | None:
         metadata = self._tool_metadata(tool_by_name.get(call.get("name")))
@@ -469,7 +503,7 @@ class ToolExecution(ToolStageDelegate):
                 "token_estimate": admitted.token_estimate,
                 "truncated": admission.truncated,
             }
-            requirement = self._evidence_requirement(call, artifact_type)
+            requirement = self._artifact_requirement(call, artifact_type)
             if requirement:
                 call["args"]["_artifact_context_meta"][artifact_type]["sufficiency"] = {
                     "min_items": requirement["min_items"],
@@ -485,22 +519,35 @@ class ToolExecution(ToolStageDelegate):
             return False
         if self._artifact_meets_min_items(call, artifact_type, board):
             return True
-        requirement = self._evidence_requirement(call, artifact_type)
+        requirement = self._artifact_requirement(call, artifact_type)
         return bool(requirement and requirement["on_insufficient"] == "degrade")
 
     def _artifact_meets_min_items(self, call: dict, artifact_type: str, board: ArtifactBoard) -> bool:
-        requirement = self._evidence_requirement(call, artifact_type)
+        requirement = self._artifact_requirement(call, artifact_type)
         if not requirement:
             return True
         artifact = board.best(artifact_type)
         if not artifact:
             return False
-        item_count = artifact.item_count()
+        item_count_path = requirement.get("item_count_path")
+        if item_count_path:
+            value = get_path(artifact.payload, str(item_count_path))
+            if isinstance(value, list):
+                item_count = len(value)
+            elif isinstance(value, dict):
+                item_count = len(value)
+            else:
+                item_count = 0
+        else:
+            item_count = artifact.item_count()
         return item_count is None or item_count >= requirement["min_items"]
 
     @staticmethod
-    def _evidence_requirement(call: dict, artifact_type: str) -> dict | None:
-        requirements = ((call.get("_evidence_plan_requirements") or {}).get(artifact_type) or [])
+    def _artifact_requirement(call: dict, artifact_type: str) -> dict | None:
+        requirements = list(((call.get("_evidence_plan_requirements") or {}).get(artifact_type) or []))
+        declared = (call.get("_artifact_context_requirements") or {}).get(artifact_type)
+        if declared:
+            requirements.append(declared)
         if not requirements:
             return None
         rank = {"degrade": 0, "clarify": 1, "block": 2}
@@ -513,7 +560,39 @@ class ToolExecution(ToolStageDelegate):
             "min_items": max(int(item.get("min_items") or 0) for item in requirements),
             "requires_citations": any(bool(item.get("requires_citations")) for item in requirements),
             "on_insufficient": on_insufficient if on_insufficient in rank else "degrade",
+            "item_count_path": next(
+                (item.get("item_count_path") for item in requirements if item.get("item_count_path")),
+                None,
+            ),
         }
+
+    @staticmethod
+    def _hard_required_artifacts(metadata: dict) -> list[str]:
+        """Return tool-produced and request-scoped context artifacts that must exist before execution."""
+        return list(dict.fromkeys([*required_artifacts(metadata), *required_context_artifacts(metadata)]))
+
+    @staticmethod
+    def _apply_declared_artifact_requirements(tool_calls: list[dict], tool_by_name: dict) -> None:
+        """Attach generic sufficiency requirements declared in tool input contracts."""
+        for call in tool_calls:
+            tool = tool_by_name.get(call.get("name"))
+            metadata = _tool_metadata(tool)
+            requirements: dict[str, dict] = {}
+            for artifact_type in admissible_context_artifacts(metadata):
+                contract = accepted_context_contract(metadata, artifact_type)
+                min_items = _positive_int(contract.get("min_items"))
+                on_insufficient = str(contract.get("on_insufficient") or "degrade").strip().lower()
+                requires_citations = bool(contract.get("requires_citations", False))
+                if not min_items and on_insufficient == "degrade" and not requires_citations:
+                    continue
+                requirements[artifact_type] = {
+                    "min_items": min_items or 0,
+                    "requires_citations": requires_citations,
+                    "on_insufficient": on_insufficient if on_insufficient in {"degrade", "clarify", "block"} else "degrade",
+                    "item_count_path": contract.get("item_count_path"),
+                }
+            if requirements:
+                call["_artifact_context_requirements"] = requirements
 
     def _mark_artifact_trace(self, mcp_context, board: ArtifactBoard, admissions: list, phase_count: int) -> None:
         strategy = getattr(mcp_context, "context_strategy", None)
