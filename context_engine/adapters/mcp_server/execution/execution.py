@@ -286,6 +286,17 @@ class ToolExecution(ToolStageDelegate):
         while pending:
             ready, deferred = self._partition_ready_tool_calls(pending, tool_by_name, board)
             if not ready:
+                if self._has_required_dependency_cycle(deferred, tool_by_name, board):
+                    warnings.append({
+                        "code": "TOOL_ARTIFACT_GRAPH_CYCLE",
+                        "message": (
+                            "Tool artifact dependencies could not be ordered because required artifacts "
+                            "formed a cycle; affected tools were blocked instead of executing without inputs"
+                        ),
+                        "stage": "tool_execution",
+                        "severity": "warning",
+                        "tool_names": [call.get("name") for call in deferred if call.get("name")],
+                    })
                 blocked, deferred = self._pop_unsatisfied_required_calls(deferred, tool_by_name, board)
                 for call, missing in blocked:
                     error_code, blocked_message = self._required_artifact_block_response(missing, mcp_context, call)
@@ -398,6 +409,31 @@ class ToolExecution(ToolStageDelegate):
                 # Optional context can be absent; hard requirements are blocked above.
                 ready.append(call)
         return ready, deferred
+
+    def _has_required_dependency_cycle(self, pending: list[dict], tool_by_name: dict, board: ArtifactBoard) -> bool:
+        if not pending:
+            return False
+        provider_types_by_call = {
+            id(call): set(provided_artifacts(self._tool_metadata(tool_by_name.get(call.get("name")))))
+            for call in pending
+        }
+        for call in pending:
+            metadata = self._tool_metadata(tool_by_name.get(call.get("name")))
+            missing_required = [
+                artifact_type
+                for artifact_type in self._hard_required_artifacts(metadata)
+                if not self._artifact_satisfies_wait(call, artifact_type, board)
+            ]
+            if not missing_required:
+                return False
+            for artifact_type in missing_required:
+                if not any(
+                    artifact_type in provided
+                    for other_id, provided in provider_types_by_call.items()
+                    if other_id != id(call)
+                ):
+                    return False
+        return True
 
     def _pop_unsatisfied_required_calls(self, pending: list[dict], tool_by_name: dict, board: ArtifactBoard) -> tuple[list[tuple[dict, list[str]]], list[dict]]:
         blocked: list[tuple[dict, list[str]]] = []

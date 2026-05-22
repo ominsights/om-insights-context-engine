@@ -41,6 +41,13 @@ def auto_materialize_missing_providers(
 	if not client.auto_materialization_enabled or client.auto_materialization_max_insertions < 1:
 		return tool_calls, auto_inserted, warnings
 
+	provided_types = _provided_artifact_types(client, tool_calls, tool_by_name)
+	missing_types = _missing_artifact_types(client, tool_calls, tool_by_name, provided_types, mcp_context)
+	if getattr(mcp_context, "evidence_plan", None):
+		missing_types = {artifact_type for artifact_type in missing_types if artifact_type != "evidence_chunks"}
+	if not missing_types:
+		return tool_calls, auto_inserted, warnings
+
 	max_insertions = _remaining_auto_materialization_slots(client, mcp_context, len(tool_calls), warnings)
 	if max_insertions <= 0:
 		return tool_calls, auto_inserted, warnings
