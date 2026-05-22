@@ -45,7 +45,7 @@ class PersistenceCoordinator(PersistenceCoordinatorProtocol):
 	This separation enables:
 	- Clear separation of concerns (read vs write)
 	- Parallel execution of independent persistence operations
-	- Easy testing (mock writes without worrying about reads)
+- Easy testing (write collaborators can be isolated from read collaborators)
 	- Future extensibility (add more persistence targets without touching loading)
 
 	Key features:

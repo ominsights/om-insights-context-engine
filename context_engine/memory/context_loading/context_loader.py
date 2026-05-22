@@ -44,7 +44,7 @@ class ContextLoader(ContextLoaderProtocol):
 
 	This separation enables:
 	- Clear separation of concerns (read vs write)
-	- Easy testing (mock reads without worrying about writes)
+- Easy testing (read collaborators can be isolated from write collaborators)
 	- Future extensibility (add more context sources without touching persistence)
 
 	SESSION RESTORATION:

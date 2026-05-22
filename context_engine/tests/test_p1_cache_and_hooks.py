@@ -658,6 +658,21 @@ async def test_cache_interceptor_bypasses_cache_when_session_identity_missing():
 
 
 @pytest.mark.asyncio
+async def test_cache_interceptor_bypasses_cache_from_execution_policy_skip_cache():
+    service = _Service(response="Fresh enrichment answer")
+    cache = _SemanticHitResponseCache()
+    interceptor = CacheInterceptor(service=service, tiered_cache=cache, enabled=True)
+    request = _request(metadata={"execution_policy": {"skip_cache": True}})
+
+    result = await interceptor.process_request(request, trace_id="trace-skip-cache")
+
+    assert len(service.calls) == 1
+    assert cache.get_calls == []
+    assert result.public.cache.hit is False
+    assert result.public.execution_warnings[0]["code"] == "CACHE_BYPASSED"
+
+
+@pytest.mark.asyncio
 async def test_cache_interceptor_routes_semantic_hit_to_semantic_processor():
     primary = _Service(response="Primary answer", recipe_name="conversational_query")
     semantic = _Service(
