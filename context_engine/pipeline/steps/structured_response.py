@@ -136,6 +136,71 @@ class StructuredToolResultExtractor:
             "error": "Structured tool envelope had no object data",
         }
 
+    @classmethod
+    def returnable_artifacts_from_tool_messages(
+        cls,
+        *,
+        tool_messages: Sequence[Any],
+        context_strategy: Any,
+        requested_artifacts: Sequence[str],
+    ) -> dict[str, Any]:
+        """Extract caller-requested intermediate artifacts from executed tools.
+
+        CE does not know Legal or any other vertical semantics. It uses the
+        request-local artifact trace to identify which tool produced each
+        artifact, then reads that tool's structured MCP result. This keeps the
+        generic artifact-chain contract useful for async workflows that need to
+        persist more than the final selected tool output.
+        """
+        requested = {str(item).strip() for item in requested_artifacts if str(item).strip()}
+        if not requested:
+            return {}
+        actual = getattr(context_strategy, "actual", None)
+        traced_artifacts = list(getattr(actual, "tool_artifacts", []) or [])
+        messages_by_name = {
+            str(getattr(message, "name", "") or "").strip(): message
+            for message in tool_messages or []
+            if str(getattr(message, "name", "") or "").strip()
+        }
+        outputs: dict[str, Any] = {}
+        for trace in traced_artifacts:
+            if not isinstance(trace, dict):
+                continue
+            artifact_type = str(trace.get("artifact_type") or "").strip()
+            if artifact_type not in requested or artifact_type in outputs:
+                continue
+            producer_tool = str(trace.get("producer_tool") or "").strip()
+            message = messages_by_name.get(producer_tool)
+            if message is None:
+                continue
+            structured = cls.structured_payload_from_tool_message(message)
+            if not isinstance(structured, dict):
+                continue
+            if artifact_type in structured:
+                outputs[artifact_type] = structured[artifact_type]
+            else:
+                outputs[artifact_type] = structured
+        return outputs
+
+    @classmethod
+    def structured_payload_from_tool_message(cls, message: Any) -> dict[str, Any] | None:
+        payload = cls.parse_tool_message_payload(getattr(message, "content", None))
+        if not isinstance(payload, dict):
+            return None
+        payload = cls.unwrap_tool_result_envelope(payload)
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            return None
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        structured = data.get("structured_data")
+        if isinstance(structured, dict):
+            return structured
+        response_text = data.get("response")
+        try:
+            parsed = json.loads(str(response_text or "").strip())
+        except (TypeError, json.JSONDecodeError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     @staticmethod
     def parse_tool_message_payload(content: Any) -> Any:
         if isinstance(content, (dict, list)):
@@ -213,8 +278,19 @@ def build_structured_response(
             active_tools,
         )
     )
-    response_text = json.dumps(structured_data, ensure_ascii=False, default=str)
     context_strategy = getattr(pre_llm_result.mcp_context, "context_strategy", None)
+    requested_artifacts = _requested_return_artifacts(request)
+    if requested_artifacts:
+        artifact_outputs = StructuredToolResultExtractor.returnable_artifacts_from_tool_messages(
+            tool_messages=tool_messages,
+            context_strategy=context_strategy,
+            requested_artifacts=requested_artifacts,
+        )
+        if artifact_outputs:
+            structured_data = dict(structured_data)
+            structured_data["artifact_outputs"] = artifact_outputs
+    response_text = json.dumps(structured_data, ensure_ascii=False, default=str)
+
     if model_name and context_strategy and hasattr(context_strategy, "mark_actual"):
         context_strategy.mark_actual(llm_model_label=model_name)
 
@@ -243,3 +319,29 @@ def _strategy_to_dict(strategy: Any) -> dict[str, Any]:
     if hasattr(strategy, "model_dump"):
         return strategy.model_dump()
     return ContextStrategyTrace().to_response_dict()
+
+
+def _requested_return_artifacts(request: Request) -> list[str]:
+    """Return explicitly requested intermediate artifacts for raw-json workflows.
+
+    Structured extraction usually returns the selected tool's payload only. Some
+    async workflows also need an upstream artifact as durable product state. The
+    caller must opt in through metadata so normal responses do not become bulky.
+    """
+    metadata = getattr(request, "metadata", None)
+    if not isinstance(metadata, dict):
+        return []
+    policy = metadata.get("execution_policy")
+    raw = None
+    if isinstance(policy, dict):
+        raw = policy.get("return_artifacts")
+    if raw is None:
+        raw = metadata.get("return_artifacts")
+    if not isinstance(raw, list):
+        return []
+    result: list[str] = []
+    for item in raw:
+        artifact_type = str(item or "").strip()
+        if artifact_type and artifact_type not in result:
+            result.append(artifact_type)
+    return result[:8]

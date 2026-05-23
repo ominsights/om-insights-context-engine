@@ -365,7 +365,96 @@ def _limit_tokens(payload: Any, max_tokens: int, rank_by: Optional[str], prefer:
 				next_payload=copy.deepcopy(payload)
 				next_payload[key], truncated=_limit_tokens(value, max_tokens, rank_by, prefer)
 				return next_payload, truncated
+		return _compact_structured_mapping(payload, max_tokens), True
+	if isinstance(payload, tuple):
+		limited, truncated=_limit_tokens(list(payload), max_tokens, rank_by, prefer)
+		return tuple(limited) if isinstance(limited, list) else limited, truncated
 	return _truncate_scalar(payload, max_tokens), True
+
+
+def _compact_structured_mapping(payload: Dict[str, Any], max_tokens: int) -> Dict[str, Any]:
+	"""Compact a mapping while preserving the object type promised to MCP schemas."""
+	compacted=copy.deepcopy(payload)
+	# Preserve structure first: reduce large arrays, then long strings. This keeps
+	# request-metadata artifacts such as matter_brief valid for object-typed schemas.
+	for _ in range(64):
+		if estimate_payload_tokens(compacted, json_serialize=True) <= max_tokens:
+			return compacted
+		if _halve_largest_list(compacted):
+			continue
+		if _halve_largest_string(compacted, min_chars=160):
+			continue
+		break
+	return compacted
+
+
+def _halve_largest_list(payload: Any) -> bool:
+	path: list[Any] = []
+	longest_len = 1
+
+	def visit(node: Any, current: list[Any]) -> None:
+		nonlocal path, longest_len
+		if isinstance(node, list):
+			if len(node) > longest_len:
+				longest_len=len(node)
+				path=list(current)
+			for index, item in enumerate(node):
+				visit(item, [*current, index])
+		elif isinstance(node, dict):
+			for key, value in node.items():
+				visit(value, [*current, key])
+
+	visit(payload, [])
+	if not path:
+		return False
+	target=_get_mutable_path(payload, path)
+	if not isinstance(target, list) or len(target) <= 1:
+		return False
+	del target[max(1, len(target) // 2):]
+	return True
+
+
+def _halve_largest_string(payload: Any, *, min_chars: int) -> bool:
+	path: list[Any] = []
+	longest_len = min_chars
+
+	def visit(node: Any, current: list[Any]) -> None:
+		nonlocal path, longest_len
+		if isinstance(node, str):
+			if len(node) > longest_len:
+				longest_len=len(node)
+				path=list(current)
+		elif isinstance(node, list):
+			for index, item in enumerate(node):
+				visit(item, [*current, index])
+		elif isinstance(node, dict):
+			for key, value in node.items():
+				visit(value, [*current, key])
+
+	visit(payload, [])
+	if not path:
+		return False
+	parent=_get_mutable_path(payload, path[:-1])
+	key=path[-1]
+	if isinstance(parent, dict) and isinstance(parent.get(key), str):
+		parent[key]=parent[key][:max(min_chars, len(parent[key]) // 2)]
+		return True
+	if isinstance(parent, list) and isinstance(key, int) and isinstance(parent[key], str):
+		parent[key]=parent[key][:max(min_chars, len(parent[key]) // 2)]
+		return True
+	return False
+
+
+def _get_mutable_path(payload: Any, path: list[Any]) -> Any:
+	current=payload
+	for key in path:
+		if isinstance(current, dict):
+			current=current.get(key)
+		elif isinstance(current, list) and isinstance(key, int):
+			current=current[key]
+		else:
+			return None
+	return current
 
 
 def _truncate_scalar(payload: Any, max_tokens: int) -> Any:
