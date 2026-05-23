@@ -4,7 +4,11 @@ import asyncio
 
 from context_engine.adapters.mcp_server.models import BusinessContext
 from context_engine.adapters.mcp_server.delegates import ToolStageDelegate
-from context_engine.adapters.mcp_server.materialization.artifact_contracts import provided_artifacts, required_artifacts
+from context_engine.adapters.mcp_server.materialization.artifact_contracts import (
+	optional_materialization_artifacts,
+	provided_artifacts,
+	required_artifacts,
+)
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("mcp-client")
@@ -98,7 +102,12 @@ class ToolDiscovery(ToolStageDelegate):
 				name = str(getattr(tool, "name", "") or "").strip()
 				if name not in included:
 					continue
-				for artifact_type in required_artifacts(self._tool_metadata(tool)):
+				metadata = self._tool_metadata(tool)
+				candidate_artifacts = [
+					*required_artifacts(metadata),
+					*optional_materialization_artifacts(metadata, scoped=True),
+				]
+				for artifact_type in candidate_artifacts:
 					if artifact_type not in provided:
 						missing.add(artifact_type)
 			candidates = [

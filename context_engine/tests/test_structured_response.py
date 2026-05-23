@@ -20,6 +20,7 @@ from context_engine.pipeline.recipes.structured_extraction import (
     StructuredExtractionRecipe,
 )
 from context_engine.pipeline.steps.structured_response import (
+    build_structured_response,
     StructuredToolResultExtractor,
 )
 
@@ -159,6 +160,85 @@ def test_structured_response_unwraps_tool_result_envelope():
     assert structured["candidates"][0]["description"] == "Pay costs"
     assert model_name == "gpt-4.1"
     assert tokens == 321
+
+
+def test_structured_response_returns_requested_intermediate_artifacts():
+    research_payload = {
+        "success": True,
+        "data": {
+            "structured_data": {
+                "status": "completed",
+                "research_results": {
+                    "key_precedents": [{"title": "A v B", "document_id": "ik-1"}]
+                },
+            },
+            "model": "gpt-4.1-mini",
+            "tokens_used": 50,
+        },
+    }
+    summary_payload = {
+        "success": True,
+        "data": {
+            "structured_data": {
+                "status": "completed",
+                "matter_ai_summary": {
+                    "summary_sections": {"case_overview": "Brief summary"}
+                },
+            },
+            "model": "gpt-4.1-mini",
+            "tokens_used": 75,
+        },
+    }
+    messages = [
+        ToolMessage(
+            content=json.dumps(research_payload),
+            tool_call_id="call-research",
+            name="precedent_research",
+        ),
+        ToolMessage(
+            content=json.dumps(summary_payload),
+            tool_call_id="call-summary",
+            name="legal_case_summary_generation",
+        ),
+    ]
+    strategy = ContextStrategyTrace()
+    strategy.actual.tool_artifacts = [
+        {
+            "artifact_type": "research_results",
+            "producer_tool": "precedent_research",
+            "schema_version": "research_results.v1",
+        }
+    ]
+    request = Request(
+        request_id="extract-1",
+        business_id="business-1",
+        query="Generate summary",
+        response_mode="raw_json",
+        active_tools=["legal_case_summary_generation"],
+        metadata={
+            "execution_policy": {
+                "return_artifacts": ["research_results"],
+            }
+        },
+    )
+    pre_llm_result = PreLLMResult(
+        final_messages=messages,
+        mcp_context=SimpleNamespace(context_strategy=strategy),
+        langchain_memory=None,
+        debug_logs=[],
+    )
+
+    public = build_structured_response(
+        request=request,
+        tracker=_Tracker(),
+        pre_llm_result=pre_llm_result,
+        tool_messages=messages,
+    )
+
+    assert public.structured_data["matter_ai_summary"]["summary_sections"]["case_overview"] == "Brief summary"
+    assert public.structured_data["artifact_outputs"]["research_results"]["key_precedents"][0]["document_id"] == "ik-1"
+    response_payload = json.loads(public.response)
+    assert response_payload["artifact_outputs"]["research_results"]["key_precedents"][0]["document_id"] == "ik-1"
 
 
 @pytest.mark.asyncio

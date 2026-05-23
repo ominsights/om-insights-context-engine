@@ -9,7 +9,10 @@ from langchain_core.messages import ToolMessage
 from context_engine.adapters.mcp_server.adapter import MCPServerToolStageAdapter
 from context_engine.adapters.mcp_server.execution.execution import ToolExecution
 from context_engine.adapters.mcp_server.execution.invoker import ToolInvoker
-from context_engine.adapters.mcp_server.materialization.artifact_board import build_artifacts_from_result
+from context_engine.adapters.mcp_server.materialization.artifact_board import (
+	build_artifacts_from_result,
+	ToolArtifact,
+)
 from context_engine.adapters.mcp_server.selection.selection import ToolSelection
 from context_engine.evidence.models import EvidenceBudget, EvidencePlan, EvidencePlanNode, EvidenceScope
 from context_engine.models.context_strategy import ContextStrategyTrace
@@ -184,6 +187,42 @@ def test_adapter_honors_explicit_zero_auto_materialization_cap():
 	)
 
 	assert client.auto_materialization_max_insertions == 0
+
+
+def test_artifact_token_compaction_preserves_object_artifact_type():
+	artifact=ToolArtifact(
+		artifact_type="matter_brief",
+		producer_tool="request_metadata",
+		payload={
+			"schema_version": "matter_brief.v1",
+			"matter": {"title": "A v B", "court": "Civil Court"},
+			"timeline_events": [
+				{
+					"event_date": f"2026-01-{index:02d}",
+					"business_text": "Long procedural note " * 40,
+				}
+				for index in range(1, 25)
+			],
+			"source_ref_guide": {
+				"timeline_refs": [
+					{"ref": f"business_on_date:2026-01-{index:02d}", "value_excerpt": "Evidence " * 60}
+					for index in range(1, 25)
+				]
+			},
+		},
+		schema_version="matter_brief.request.v1",
+	)
+
+	admitted, admission=artifact.admit_for(
+		consumer_tool="legal_research_query_builder",
+		artifact_type="matter_brief",
+		contract={"target_arg": "matter_brief", "max_tokens": 300},
+	)
+
+	assert admission.truncated is True
+	assert isinstance(admitted.payload, dict)
+	assert admitted.payload["schema_version"] == "matter_brief.v1"
+	assert isinstance(admitted.payload["matter"], dict)
 
 
 def test_execution_policy_can_extend_mcp_tool_stage_deadline_for_async_workflows():
@@ -1569,6 +1608,37 @@ def test_policy_allowed_tools_keeps_transitive_artifact_providers():
 		"precedent_research",
 		"legal_case_summary_generation",
 	}
+
+
+def test_policy_allowed_tools_keeps_safe_optional_context_providers_available():
+	client=_client_for_preparation_tests()
+	document_search=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"selection_visibility": "auto_selectable",
+			"provides": ["evidence_chunks"],
+		}},
+	)
+	enrichment=SimpleNamespace(
+		name="legal_case_summary_enrichment",
+		metadata={"mcp_tool": {
+			"side_effect": "read",
+			"selection_visibility": "explicit_only",
+			"input_contract": {"accepted_context": {
+				"evidence_chunks": {"mode": "optional_when_scoped", "target_arg": "evidence_chunks"}
+			}},
+		}},
+	)
+	unrelated=SimpleNamespace(
+		name="legal_risk_analyzer",
+		metadata={"mcp_tool": {"side_effect": "read", "provides": ["risk_results"]}},
+	)
+	policy=SimpleNamespace(allowed_tools=["legal_case_summary_enrichment"], blocked_tools=None)
+
+	filtered=client.discovery._filter_tools_by_policy([document_search, enrichment, unrelated], policy)
+
+	assert {tool.name for tool in filtered} == {"document_search", "legal_case_summary_enrichment"}
 
 
 def test_template_tool_artifact_source_paths_match_structured_result_contract():
