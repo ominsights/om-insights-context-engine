@@ -195,6 +195,8 @@ class StructuredToolResultExtractor:
         if isinstance(structured, dict):
             return structured
         response_text = data.get("response")
+        if response_text is None and data:
+            return data
         try:
             parsed = json.loads(str(response_text or "").strip())
         except (TypeError, json.JSONDecodeError):

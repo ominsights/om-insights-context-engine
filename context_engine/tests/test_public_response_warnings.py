@@ -75,3 +75,57 @@ def test_public_response_excludes_context_blocked_tools_from_tools_used():
 	)
 
 	assert response.tools_used == []
+
+
+def test_public_response_marks_model_only_answer_basis_for_general_scope():
+	request=Request(
+		request_id="req-123",
+		business_id="biz-123",
+		query="What is limitation?",
+		metadata={"scope_mode": "general"},
+	)
+	tracker=SimpleNamespace(context=SimpleNamespace(stage_metadata={}, trace_id="trace-123"), warnings=[])
+	context_strategy={"actual": {"scope_mode": "general"}}
+
+	response=build_public_response(
+		request=request,
+		tracker=tracker,
+		response_text="A limitation period is...",
+		response_mode="auto",
+		context_strategy=context_strategy,
+		debug_logs=[],
+		tool_results=[],
+		combined_token_usage={},
+	)
+
+	assert response.context_strategy["actual"]["answer_basis"] == "model"
+
+
+def test_public_response_marks_workspace_document_answer_basis_when_sources_exist():
+	request=Request(
+		request_id="req-123",
+		business_id="biz-123",
+		query="Search workspace docs",
+		metadata={"scope_mode": "workspace_search"},
+	)
+	tracker=SimpleNamespace(context=SimpleNamespace(stage_metadata={}, trace_id="trace-123"), warnings=[])
+	context_strategy={"actual": {"scope_mode": "workspace_search"}}
+
+	response=build_public_response(
+		request=request,
+		tracker=tracker,
+		response_text="Found it.",
+		response_mode="auto",
+		context_strategy=context_strategy,
+		debug_logs=[],
+		tool_results=[
+			ToolMessage(
+				name="document_search",
+				tool_call_id="call-1",
+				content='{"success": true, "sources": [{"kind": "document", "source_id": "doc-1", "label": "Doc.pdf", "tool": "document_search"}]}',
+			)
+		],
+		combined_token_usage={},
+	)
+
+	assert response.context_strategy["actual"]["answer_basis"] == "workspace_documents"

@@ -3,6 +3,7 @@
 from context_engine.adapters.mcp_server.delegates import ToolStageDelegate
 
 from .budget_hints import apply_result_budget_hints, request_token_budget
+from .broad_document_search_policy import enforce_broad_document_search_policy
 from .dedupe import collapse_duplicate_read_only_calls, dedupe_identical_tool_calls
 from .evidence_provider import (
 	find_scoped_evidence_provider_tool,
@@ -44,6 +45,15 @@ def prepare_tool_calls(
 	tool_calls = client._prefer_evidence_provider_for_multi_document_overview(
 		query, tool_calls, tools, active_tools, mcp_context, business_id
 	)
+	tool_calls, broad_search_warnings = client._enforce_broad_document_search_policy(
+		query=query,
+		tool_calls=tool_calls,
+		tool_by_name=tool_by_name,
+		active_tools=active_tools,
+		mcp_context=mcp_context,
+		request_filters=request_filters,
+	)
+	warnings.extend(broad_search_warnings)
 	client._log_selected_tools(tool_calls, active_tools, request_filters, business_id)
 	tool_calls = client._cap_tool_calls_by_policy(tool_calls, policy, business_id)
 	client._inject_request_filters(tool_calls, tool_by_name, request_filters)
@@ -113,6 +123,26 @@ class ToolPreparation(ToolStageDelegate):
 
 	def _find_scoped_evidence_provider_tool(self, tools: list):
 		return find_scoped_evidence_provider_tool(self, tools)
+
+	def _enforce_broad_document_search_policy(
+		self,
+		*,
+		query: str,
+		tool_calls: list[dict],
+		tool_by_name: dict,
+		active_tools,
+		mcp_context,
+		request_filters: dict | None = None,
+	) -> tuple[list[dict], list[dict]]:
+		return enforce_broad_document_search_policy(
+			self,
+			query=query,
+			tool_calls=tool_calls,
+			tool_by_name=tool_by_name,
+			active_tools=active_tools,
+			mcp_context=mcp_context,
+			request_filters=request_filters,
+		)
 
 	@staticmethod
 	def _log_selected_tools(tool_calls: list[dict], active_tools, request_filters: dict, business_id: str) -> None:

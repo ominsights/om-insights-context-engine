@@ -114,6 +114,16 @@ class ContextStrategyActual(BaseModel):
 	scope_age_turns: Optional[int]=None
 	scope_ledger_size: int=0
 	scope_candidates: List[Dict[str, Any]]=Field(default_factory=list)
+	scope_mode: Optional[str]=None
+	scope_source: Optional[str]=None
+	answer_basis: Optional[str]=None
+	record_scope_domain: Optional[str]=None
+	record_scope_kind: Optional[str]=None
+	record_scope_id: Optional[str]=None
+	document_count: int=0
+	document_intent_without_scope: bool=False
+	workspace_search_intent: bool=False
+	broad_document_search_allowed: bool=False
 	llm_tier: Optional[str]=None
 	llm_model_label: Optional[str]=None
 	llm_timeout_seconds: Optional[float]=None

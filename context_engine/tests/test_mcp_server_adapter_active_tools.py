@@ -469,6 +469,8 @@ def test_prepare_tool_calls_inserts_retrieval_for_empty_selection_with_document_
 		metadata={"mcp_tool": {
 			"category": "search",
 			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"contract_role": "evidence_provider",
 			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
 		}},
 	)
@@ -698,6 +700,8 @@ async def test_select_tools_uses_llm_selector_for_scoped_fact_lookup():
 		metadata={"mcp_tool": {
 			"category": "search",
 			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"contract_role": "evidence_provider",
 			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
 		}},
 	)
@@ -1017,6 +1021,78 @@ def test_prepare_tool_calls_does_not_treat_filename_provenance_as_scope():
 	assert "document_ids" not in prepared[0]["args"]
 
 
+def test_prepare_tool_calls_allows_workspace_search_intent():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"contract_role": "evidence_provider",
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=ContextStrategyTrace(query_type="factual"),
+		request=SimpleNamespace(filters={}, metadata={"scope_mode": "workspace_search", "workspace_search_intent": True}),
+		memory={},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="search all workspace documents for limitation periods",
+		tool_calls=[{"name": "document_search", "args": {"query": "limitation periods"}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={"document_search": tool},
+		active_tools=None,
+		request_filters={},
+		policy=None,
+		context_strategy=mcp_context.context_strategy,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert warnings == []
+	assert [call["name"] for call in prepared] == ["document_search"]
+	assert mcp_context.context_strategy.actual.broad_document_search_allowed is True
+
+
+def test_prepare_tool_calls_empty_record_never_falls_back_to_broad_search():
+	client=_client_for_preparation_tests()
+	tool=SimpleNamespace(
+		name="document_search",
+		metadata={"mcp_tool": {
+			"category": "search",
+			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"contract_role": "evidence_provider",
+			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
+		}},
+	)
+	mcp_context=SimpleNamespace(
+		context_strategy=ContextStrategyTrace(query_type="factual"),
+		request=SimpleNamespace(filters={"document_ids": []}, metadata={"scope_mode": "empty_record"}),
+		memory={},
+	)
+
+	prepared, warnings=client.preparation._prepare_tool_calls(
+		query="summarize this record",
+		tool_calls=[{"name": "document_search", "args": {"query": "summarize this record"}, "id": "call-1"}],
+		tools=[tool],
+		tool_by_name={"document_search": tool},
+		active_tools=["document_search"],
+		request_filters={"document_ids": []},
+		policy=None,
+		context_strategy=mcp_context.context_strategy,
+		mcp_context=mcp_context,
+		business_id="biz-123",
+	)
+
+	assert prepared == []
+	assert warnings[0]["code"] == "RECORD_SCOPE_EMPTY"
+	assert "document_search" in mcp_context.context_strategy.actual.blocked_tools
+
+
 def test_prepare_tool_calls_does_not_inject_passive_uploaded_document_inventory():
 	client=_client_for_preparation_tests()
 	tool=SimpleNamespace(
@@ -1024,6 +1100,8 @@ def test_prepare_tool_calls_does_not_inject_passive_uploaded_document_inventory(
 		metadata={"mcp_tool": {
 			"category": "search",
 			"side_effect": "read",
+			"provides": ["evidence_chunks"],
+			"contract_role": "evidence_provider",
 			"input_schema": {"properties": {"query": {}, "document_ids": {}}},
 		}},
 	)
@@ -1046,8 +1124,8 @@ def test_prepare_tool_calls_does_not_inject_passive_uploaded_document_inventory(
 		business_id="biz-123",
 	)
 
-	assert warnings == []
-	assert "document_ids" not in prepared[0]["args"]
+	assert prepared == []
+	assert warnings[0]["code"] == "BROAD_DOCUMENT_SEARCH_NOT_REQUESTED"
 
 
 def test_prepare_tool_calls_preserves_metadata_artifact_consumer_for_multi_document_overview():

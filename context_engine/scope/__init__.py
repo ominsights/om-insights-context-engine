@@ -20,6 +20,22 @@ from context_engine.scope.evidence_scope import (
     request_filters,
     trusted_document_filenames,
 )
+from context_engine.scope.request_scope_mode import (
+    SCOPE_MODE_CONTINUED,
+    SCOPE_MODE_DOCUMENT,
+    SCOPE_MODE_EMPTY_RECORD,
+    SCOPE_MODE_GENERAL,
+    SCOPE_MODE_RECORD,
+    SCOPE_MODE_WORKSPACE_SEARCH,
+    bounded_record_context_line,
+    broad_document_search_allowed,
+    document_count_for_scope,
+    document_intent_without_scope,
+    record_scope_identity,
+    request_metadata,
+    request_scope_mode,
+    workspace_search_intent,
+)
 
 __all__ = [
     "ScopeContinuityResolver",
@@ -38,4 +54,18 @@ __all__ = [
     "has_concrete_evidence_scope",
     "trusted_document_filenames",
     "has_explicit_document_intent",
+    "SCOPE_MODE_CONTINUED",
+    "SCOPE_MODE_DOCUMENT",
+    "SCOPE_MODE_EMPTY_RECORD",
+    "SCOPE_MODE_GENERAL",
+    "SCOPE_MODE_RECORD",
+    "SCOPE_MODE_WORKSPACE_SEARCH",
+    "request_metadata",
+    "request_scope_mode",
+    "workspace_search_intent",
+    "document_count_for_scope",
+    "document_intent_without_scope",
+    "broad_document_search_allowed",
+    "record_scope_identity",
+    "bounded_record_context_line",
 ]
