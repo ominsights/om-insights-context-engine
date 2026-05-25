@@ -241,6 +241,94 @@ def test_structured_response_returns_requested_intermediate_artifacts():
     assert response_payload["artifact_outputs"]["research_results"]["key_precedents"][0]["document_id"] == "ik-1"
 
 
+def test_structured_response_returns_requested_native_tool_artifacts():
+    document_search_payload = {
+        "success": True,
+        "data": {
+            "query": "deadline risk",
+            "results": [
+                {
+                    "document_id": "doc-1",
+                    "chunk_id": "chunk-1",
+                    "excerpt": "The affidavit must be filed before the next date.",
+                }
+            ],
+        },
+    }
+    enrichment_payload = {
+        "success": True,
+        "data": {
+            "structured_data": {
+                "status": "completed",
+                "matter_ai_summary_patch": {
+                    "base_summary_id": "summary-1",
+                    "patch_operations": [],
+                    "preserved_sections": [],
+                    "change_log": [],
+                    "source_signal_hints": {
+                        "possible_obligations": [],
+                        "readiness_flags": [],
+                        "new_issue_candidates": [],
+                    },
+                    "warnings": [],
+                },
+            },
+            "model": "gpt-4.1-mini",
+            "tokens_used": 25,
+        },
+    }
+    messages = [
+        ToolMessage(
+            content=json.dumps(document_search_payload),
+            tool_call_id="call-document-search",
+            name="document_search",
+        ),
+        ToolMessage(
+            content=json.dumps(enrichment_payload),
+            tool_call_id="call-enrichment",
+            name="legal_case_summary_enrichment",
+        ),
+    ]
+    strategy = ContextStrategyTrace()
+    strategy.actual.tool_artifacts = [
+        {
+            "artifact_type": "evidence_chunks",
+            "producer_tool": "document_search",
+            "schema_version": "evidence_chunks.v1",
+        }
+    ]
+    request = Request(
+        request_id="extract-2",
+        business_id="business-1",
+        query="Enrich summary",
+        response_mode="raw_json",
+        active_tools=["legal_case_summary_enrichment"],
+        metadata={
+            "execution_policy": {
+                "return_artifacts": ["evidence_chunks"],
+            }
+        },
+    )
+    pre_llm_result = PreLLMResult(
+        final_messages=messages,
+        mcp_context=SimpleNamespace(context_strategy=strategy),
+        langchain_memory=None,
+        debug_logs=[],
+    )
+
+    public = build_structured_response(
+        request=request,
+        tracker=_Tracker(),
+        pre_llm_result=pre_llm_result,
+        tool_messages=messages,
+    )
+
+    evidence = public.structured_data["artifact_outputs"]["evidence_chunks"]
+    assert evidence["results"][0]["document_id"] == "doc-1"
+    response_payload = json.loads(public.response)
+    assert response_payload["artifact_outputs"]["evidence_chunks"]["results"][0]["chunk_id"] == "chunk-1"
+
+
 @pytest.mark.asyncio
 async def test_structured_extraction_recipe_returns_raw_json_response_from_tool_result():
     payload = {

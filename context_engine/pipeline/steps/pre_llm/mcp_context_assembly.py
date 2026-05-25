@@ -7,6 +7,16 @@ from context_engine.memory.context_loading.models import ParallelLoadResult
 from context_engine.models.context_strategy import ContextStrategyTrace
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
+from context_engine.scope import (
+    SCOPE_MODE_CONTINUED,
+    bounded_record_context_line,
+    broad_document_search_allowed,
+    document_count_for_scope,
+    document_intent_without_scope,
+    record_scope_identity,
+    request_scope_mode,
+    workspace_search_intent,
+)
 
 
 class MCPContextAssemblyStep(PipelineStepProtocol):
@@ -64,6 +74,19 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
                 if hasattr(context.scope_ledger, "to_meta")
                 else context.scope_ledger
             )
+        record_context_line = bounded_record_context_line(request)
+        if record_context_line:
+            mcp_context.memory["record_context"] = record_context_line
+        scope_decision_kind = (
+            getattr(context.scope_decision, "decision", None)
+            if context.scope_decision
+            else None
+        )
+        mode = (
+            SCOPE_MODE_CONTINUED
+            if scope_decision_kind in {"continued", "switch_back"}
+            else request_scope_mode(request)
+        )
         mcp_context.context_strategy.mark_actual(
             cross_session_loaded=bool(
                 mcp_context.memory.get("previous_session_context")
@@ -75,6 +98,13 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
                 getattr(request, "idempotency_key", None)
                 or (getattr(request, "metadata", None) or {}).get("idempotency_key")
             ),
+            scope_mode=mode,
+            scope_source=self._scope_source(mode, scope_decision_kind),
+            document_count=document_count_for_scope(request, mcp_context),
+            document_intent_without_scope=document_intent_without_scope(request, mcp_context),
+            workspace_search_intent=workspace_search_intent(request),
+            broad_document_search_allowed=broad_document_search_allowed(request, mcp_context),
+            **record_scope_identity(request),
         )
         if context.scope_validation:
             mcp_context.context_strategy.mark_actual(
@@ -125,3 +155,18 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
         ):
             total += len(getattr(kb_context, field, None) or [])
         return total
+
+    @staticmethod
+    def _scope_source(mode: str, scope_decision_kind: str | None) -> str:
+        """Name where this turn's evidence scope came from."""
+        if scope_decision_kind in {"continued", "switch_back"}:
+            return "scope_ledger"
+        if mode == "workspace_search":
+            return "workspace_search_intent"
+        if mode == "record":
+            return "record_scope"
+        if mode == "document":
+            return "document_selection"
+        if mode == "empty_record":
+            return "record_scope_empty"
+        return "none"

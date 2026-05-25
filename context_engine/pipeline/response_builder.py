@@ -119,6 +119,15 @@ def build_public_response(
     if blocked_tools:
         tools_used = [tool for tool in tools_used if tool not in blocked_tools]
     sources = extract_source_refs(tool_results)
+    actual = dict((context_strategy or {}).get("actual") or {})
+    answer_basis = _answer_basis(
+        scope_mode=str(actual.get("scope_mode") or ""),
+        tools_used=tools_used,
+        sources=sources,
+        blocked_tools=list(actual.get("blocked_tools") or []),
+    )
+    if context_strategy and isinstance(context_strategy.get("actual"), dict):
+        context_strategy["actual"] = {**context_strategy["actual"], "answer_basis": answer_basis}
     filters = getattr(request, "filters", None) or {}
     document_scoped = has_trusted_document_scope(request) or bool(
         filters.get("document_id")
@@ -156,3 +165,29 @@ def build_public_response(
         ],
         debug_logs=list(debug_logs or []),
     )
+
+
+def _answer_basis(
+    *,
+    scope_mode: str,
+    tools_used: Sequence[str],
+    sources: Sequence[Any],
+    blocked_tools: Sequence[str],
+) -> str:
+    """Classify what the public answer was based on for UI transparency."""
+    mode = scope_mode.strip().lower()
+    if mode == "empty_record":
+        return "no_linked_documents"
+    if sources:
+        if mode == "workspace_search":
+            return "workspace_documents"
+        if mode == "document":
+            return "selected_document"
+        if mode in {"record", "continued"}:
+            return "selected_record_documents"
+        return "documents"
+    if tools_used:
+        return "external_or_tool"
+    if blocked_tools and mode == "empty_record":
+        return "no_linked_documents"
+    return "model"
