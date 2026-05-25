@@ -123,41 +123,6 @@ def record_scope_identity(request: Any) -> dict[str, Any]:
     }
 
 
-def bounded_record_context_line(request: Any) -> str:
-    """Build a short prompt-visible record context line from BS-owned labels."""
-    metadata = request_metadata(request)
-    context = metadata.get("record_scope_context")
-    if not isinstance(context, dict):
-        return ""
-    label = _text_or_none(context.get("label") or context.get("title") or context.get("name"))
-    kind = _text_or_none(context.get("kind")) or _text_or_none((metadata.get("record_scope") or {}).get("kind"))
-    document_count = context.get("linked_document_count")
-    try:
-        document_count_text = str(max(0, int(document_count)))
-    except (TypeError, ValueError):
-        document_count_text = ""
-
-    parts = []
-    if kind and label:
-        parts.append(f'{kind.title()} "{label}"')
-    elif label:
-        parts.append(f'"{label}"')
-    elif kind:
-        parts.append(kind.title())
-    if document_count_text:
-        suffix = "linked document" if document_count_text == "1" else "linked documents"
-        parts.append(f"{document_count_text} {suffix}")
-    coverage = _text_or_none(context.get("coverage_label"))
-    if coverage:
-        parts.append(coverage)
-    if not parts:
-        return ""
-    line = "RECORD CONTEXT: " + " with ".join(parts[:2])
-    if len(parts) > 2:
-        line += f". {parts[2]}"
-    return line[:500]
-
-
 def _list_value(value: Any) -> list[Any]:
     if value is None:
         return []

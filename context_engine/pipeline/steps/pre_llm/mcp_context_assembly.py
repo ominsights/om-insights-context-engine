@@ -9,7 +9,6 @@ from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
 from context_engine.scope import (
     SCOPE_MODE_CONTINUED,
-    bounded_record_context_line,
     broad_document_search_allowed,
     document_count_for_scope,
     document_intent_without_scope,
@@ -74,9 +73,6 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
                 if hasattr(context.scope_ledger, "to_meta")
                 else context.scope_ledger
             )
-        record_context_line = bounded_record_context_line(request)
-        if record_context_line:
-            mcp_context.memory["record_context"] = record_context_line
         scope_decision_kind = (
             getattr(context.scope_decision, "decision", None)
             if context.scope_decision
