@@ -27,7 +27,6 @@ from context_engine.scope.request_scope_mode import (
     SCOPE_MODE_GENERAL,
     SCOPE_MODE_RECORD,
     SCOPE_MODE_WORKSPACE_SEARCH,
-    bounded_record_context_line,
     broad_document_search_allowed,
     document_count_for_scope,
     document_intent_without_scope,
@@ -67,5 +66,4 @@ __all__ = [
     "document_intent_without_scope",
     "broad_document_search_allowed",
     "record_scope_identity",
-    "bounded_record_context_line",
 ]
