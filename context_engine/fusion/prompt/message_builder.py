@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
 from context_engine.fusion.protocols import MessageBuilderProtocol
 from context_engine.fusion.prompt.prompt_composer import PromptComposer
+from context_engine.scope import record_context_has_sources
 from shared_layer.model.kb_contracts import ResolvedKBContext
 
 
@@ -85,6 +86,14 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 							"provide. For broad questions like 'help me with this' or 'tell me about "
 							"this', give an overview of the key topics, parties, dates, and "
 							"important details found in the retrieved content.")
+
+		if record_context_has_sources(mcp_context.request):
+			system_prompt+=("\n\nRECORD-SCOPED CONTEXT:\n"
+							"The user selected a business record. Use the record context in "
+							"REFERENCE MATERIALS for record facts, events, actions, and document "
+							"availability. Use linked-document tool evidence only when available. "
+							"If a requested fact is not present in the selected record context or "
+							"retrieved tool evidence, say it was not found in the selected record sources.")
 
 		if (getattr(mcp_context, "memory", None) or {}).get("previous_session_context"):
 			system_prompt+=("\n\nPREVIOUS-SESSION CONTEXT:\n"

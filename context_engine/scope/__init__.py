@@ -35,6 +35,14 @@ from context_engine.scope.request_scope_mode import (
     request_scope_mode,
     workspace_search_intent,
 )
+from context_engine.scope.record_context import (
+    record_context_has_non_document_sources,
+    record_context_has_sources,
+    record_context_payload,
+    record_context_resources,
+    record_context_source_blocks,
+    record_context_source_types,
+)
 
 __all__ = [
     "ScopeContinuityResolver",
@@ -66,4 +74,10 @@ __all__ = [
     "document_intent_without_scope",
     "broad_document_search_allowed",
     "record_scope_identity",
+    "record_context_payload",
+    "record_context_source_blocks",
+    "record_context_source_types",
+    "record_context_has_sources",
+    "record_context_has_non_document_sources",
+    "record_context_resources",
 ]

@@ -50,6 +50,7 @@ class RequestExecutionSignature:
 			"kb_entry_ids": _metadata_values(metadata, _KB_METADATA_KEYS),
 			"policy": policy_subset,
 			"preferences": getattr(request, "preferences", None) or {},
+			"record_context": getattr(request, "record_context", None) or {},
 			"region": getattr(request, "region", None),
 			"response_mode": getattr(request, "response_mode", None) or "auto",
 			"tier": getattr(request, "tier", None),

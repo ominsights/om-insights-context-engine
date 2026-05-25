@@ -9,6 +9,7 @@ from context_engine.fusion.protocols import PromptBuilderProtocol
 from context_engine.fusion.prompt.message_builder import DefaultMessageBuilder
 from context_engine.fusion.optimization.smart_context_manager import SmartContextManager
 from context_engine.models.mcp_context import MCPContext
+from context_engine.scope import record_context_resources
 from shared_layer.logging import log_operation, StructuredLogger
 
 logger=StructuredLogger.get_logger("prompt-builder")
@@ -58,6 +59,8 @@ class PromptBuilder(PromptBuilderProtocol):
 		SmartContextManager so they are honestly budgeted.
 		"""
 		items: List[Dict[str, Any]]=[]
+
+		items.extend(record_context_resources(mcp_context.request))
 
 		for key, value in (mcp_context.memory or {}).items():
 			text=str(value or "").strip()

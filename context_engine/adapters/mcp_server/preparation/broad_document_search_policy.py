@@ -74,7 +74,7 @@ def enforce_broad_document_search_policy(
     _mark_broad_search_actual(mcp_context, allowed=False)
     warning_code = "RECORD_SCOPE_EMPTY" if mode == SCOPE_MODE_EMPTY_RECORD else "BROAD_DOCUMENT_SEARCH_NOT_REQUESTED"
     message = (
-        "Document retrieval was skipped because the selected record has no linked documents"
+        "Document retrieval was skipped because the selected record has no retrieval-ready linked documents"
         if mode == SCOPE_MODE_EMPTY_RECORD
         else "Broad document search was skipped because the user did not select a document, record, or workspace search"
     )
