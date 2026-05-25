@@ -97,6 +97,10 @@ class Request(BaseModel):
 	metadata: Optional[Dict[str, Any]]=Field(default_factory=dict,
 											 description="Optional dictionary of additional metadata")
 	filters: Optional[Dict[str, Any]]=Field(default_factory=dict, description="Optional dictionary of filters to apply")
+	record_context: Optional[Dict[str, Any]]=Field(
+		default_factory=dict,
+		description="Trusted BS-owned selected-record context; UI must not author this field.",
+	)
 	preferences: Optional[Dict[str, Any]]=Field(default_factory=dict,
 												description="Optional dictionary of user preferences")
 	response_mode: Optional[Literal["auto", "summary", "tabular", "detailed", "raw_json"]]=Field("auto",

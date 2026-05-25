@@ -12,7 +12,11 @@ from context_engine.models.mcp_response import (
 )
 from context_engine.models.phase_results import PreLLMResult
 from context_engine.models.request import Request
-from context_engine.scope import has_trusted_document_scope
+from context_engine.scope import (
+    has_trusted_document_scope,
+    record_context_has_non_document_sources,
+    record_context_has_sources,
+)
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("context-engine")
@@ -121,6 +125,7 @@ def build_public_response(
     sources = extract_source_refs(tool_results)
     actual = dict((context_strategy or {}).get("actual") or {})
     answer_basis = _answer_basis(
+        request=request,
         scope_mode=str(actual.get("scope_mode") or ""),
         tools_used=tools_used,
         sources=sources,
@@ -169,6 +174,7 @@ def build_public_response(
 
 def _answer_basis(
     *,
+    request: Request,
     scope_mode: str,
     tools_used: Sequence[str],
     sources: Sequence[Any],
@@ -176,18 +182,24 @@ def _answer_basis(
 ) -> str:
     """Classify what the public answer was based on for UI transparency."""
     mode = scope_mode.strip().lower()
-    if mode == "empty_record":
-        return "no_linked_documents"
+    has_record_context = record_context_has_sources(request)
+    has_substantive_record_context = record_context_has_non_document_sources(request)
     if sources:
         if mode == "workspace_search":
             return "workspace_documents"
         if mode == "document":
             return "selected_document"
         if mode in {"record", "continued"}:
+            if has_substantive_record_context:
+                return "selected_record_mixed"
             return "selected_record_documents"
         return "documents"
+    if mode in {"record", "empty_record", "continued"} and has_record_context:
+        return "selected_record_context"
+    if mode == "empty_record":
+        return "no_record_context"
     if tools_used:
         return "external_or_tool"
     if blocked_tools and mode == "empty_record":
-        return "no_linked_documents"
+        return "no_record_context"
     return "model"
