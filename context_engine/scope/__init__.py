@@ -40,6 +40,7 @@ from context_engine.scope.record_context import (
     record_context_has_sources,
     record_context_payload,
     record_context_resources,
+    record_context_should_stay_primary,
     record_context_source_blocks,
     record_context_source_types,
 )
@@ -79,5 +80,6 @@ __all__ = [
     "record_context_source_types",
     "record_context_has_sources",
     "record_context_has_non_document_sources",
+    "record_context_should_stay_primary",
     "record_context_resources",
 ]

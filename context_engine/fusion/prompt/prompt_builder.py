@@ -9,7 +9,10 @@ from context_engine.fusion.protocols import PromptBuilderProtocol
 from context_engine.fusion.prompt.message_builder import DefaultMessageBuilder
 from context_engine.fusion.optimization.smart_context_manager import SmartContextManager
 from context_engine.models.mcp_context import MCPContext
-from context_engine.scope import record_context_resources
+from context_engine.scope import (
+	record_context_has_non_document_sources,
+	record_context_resources,
+)
 from shared_layer.logging import log_operation, StructuredLogger
 
 logger=StructuredLogger.get_logger("prompt-builder")
@@ -146,7 +149,8 @@ class PromptBuilder(PromptBuilderProtocol):
 		return text[: max(0, limit - 3)].rstrip() + "..."
 
 	def _build_evidence_brief(self, tool_result_messages: List[BaseMessage],
-							  tool_metadata_by_name: Optional[Dict[str, Dict[str, Any]]] = None) -> str:
+							  tool_metadata_by_name: Optional[Dict[str, Dict[str, Any]]] = None,
+							  *, record_context_first: bool = False) -> str:
 		"""
 		Build a compact evidence preview and attach it close to the user query.
 
@@ -191,10 +195,16 @@ class PromptBuilder(PromptBuilderProtocol):
 		if not lines:
 			return ""
 
+		instruction=(
+			"Use the retrieved tool evidence below when it directly answers the question. "
+			"For selected-record facts, check the record context in REFERENCE MATERIALS first."
+			if record_context_first
+			else "Use the retrieved tool evidence below as the primary basis for your answer."
+		)
 		brief=(
 			"Retrieved evidence preview (system-appended for grounding):\n"
 			+ "\n".join(lines)
-			+ "\nUse the retrieved tool evidence below as the primary basis for your answer."
+			+ f"\n{instruction}"
 		)
 		return self._trim_text(brief, self._evidence_brief_char_limit)
 	
@@ -301,7 +311,11 @@ class PromptBuilder(PromptBuilderProtocol):
 		# Build the system prefix from MCP context
 		# Domain-specific instructions + business description are handled by message_builder
 		system_prefix=self.message_builder.build_system_prefix(mcp_context)
-		evidence_brief=self._build_evidence_brief(prompt_tool_result_messages, tool_metadata_by_name)
+		evidence_brief=self._build_evidence_brief(
+			prompt_tool_result_messages,
+			tool_metadata_by_name,
+			record_context_first=record_context_has_non_document_sources(mcp_context.request),
+		)
 		evidence_brief_tokens=0
 		if evidence_brief:
 			if self.context_manager:

@@ -6,7 +6,7 @@ from context_engine.fusion.protocols import ContextPlanRefinerProtocol
 from context_engine.models.execution_warning import WARN_QUERY_REWRITE_FAILED
 from context_engine.pipeline.context import PipelineContext
 from context_engine.pipeline.protocols import PipelineStepProtocol, StepContract
-from context_engine.scope import trusted_document_filenames
+from context_engine.scope import record_context_should_stay_primary, trusted_document_filenames
 from shared_layer.logging import StructuredLogger
 
 logger = StructuredLogger.get_logger("context-engine")
@@ -35,6 +35,8 @@ class ContextPlanRefinementStep(PipelineStepProtocol):
     async def execute(self, context: PipelineContext) -> PipelineContext:
         has_explicit_tools = bool(getattr(context.request, "active_tools", None))
         if has_explicit_tools:
+            return context
+        if record_context_should_stay_primary(context.request):
             return context
 
         context.context_needs = await self._refine_context_plan(context)
