@@ -12,7 +12,12 @@ from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
 from context_engine.fusion.protocols import MessageBuilderProtocol
 from context_engine.fusion.prompt.prompt_composer import PromptComposer
-from context_engine.scope import record_context_has_sources
+from context_engine.scope import (
+	SCOPE_MODE_DOCUMENT,
+	record_context_has_sources,
+	record_context_has_non_document_sources,
+	request_scope_mode,
+)
 from shared_layer.model.kb_contracts import ResolvedKBContext
 
 
@@ -79,7 +84,7 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 		filters=getattr(mcp_context.request, "filters", None) or {}
 		doc_id=filters.get("document_id")
 		doc_ids=filters.get("document_ids")
-		if doc_id or doc_ids:
+		if request_scope_mode(mcp_context.request) == SCOPE_MODE_DOCUMENT and (doc_id or doc_ids):
 			system_prompt+=("\n\nDOCUMENT-SCOPED CONTEXT:\n"
 							"The user is chatting about a specific document record. All tool results are "
 							"scoped to the selected document content. Answer based on what the tool results "
@@ -91,9 +96,16 @@ class DefaultMessageBuilder(MessageBuilderProtocol):
 			system_prompt+=("\n\nRECORD-SCOPED CONTEXT:\n"
 							"The user selected a business record. Use the record context in "
 							"REFERENCE MATERIALS for record facts, events, actions, and document "
-							"availability. Use linked-document tool evidence only when available. "
+							"availability. Treat record facts, events, and actions as authoritative "
+							"for questions about the selected record. Use linked-document tool evidence "
+							"only when the user asks about document contents or when it directly answers "
+							"the requested fact. "
 							"If a requested fact is not present in the selected record context or "
 							"retrieved tool evidence, say it was not found in the selected record sources.")
+			if record_context_has_non_document_sources(mcp_context.request):
+				system_prompt+=("\nFor party names, record identity, status, dates, events, or actions, "
+								"do not say the answer is missing merely because linked documents omit it; "
+								"check the selected record context first.")
 
 		if (getattr(mcp_context, "memory", None) or {}).get("previous_session_context"):
 			system_prompt+=("\n\nPREVIOUS-SESSION CONTEXT:\n"

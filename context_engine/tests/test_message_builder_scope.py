@@ -14,7 +14,12 @@ class _Composer:
 def test_document_ids_filter_adds_document_scoped_prompt_context():
 	builder=DefaultMessageBuilder(prompt_composer=_Composer())
 	context=SimpleNamespace(
-		request=SimpleNamespace(filters={"document_ids": ["doc-1", "doc-2"]}, response_mode="auto", domain="all"),
+		request=SimpleNamespace(
+			filters={"document_ids": ["doc-1", "doc-2"]},
+			metadata={"scope_mode": "document"},
+			response_mode="auto",
+			domain="all",
+		),
 		resources=[],
 		kb_context=None,
 		policy=None,
@@ -24,6 +29,36 @@ def test_document_ids_filter_adds_document_scoped_prompt_context():
 
 	assert "DOCUMENT-SCOPED CONTEXT" in messages[0].content
 	assert "selected document content" in messages[0].content
+
+
+def test_record_scope_with_linked_document_ids_does_not_add_document_chat_instruction():
+	builder=DefaultMessageBuilder(prompt_composer=_Composer())
+	context=SimpleNamespace(
+		request=SimpleNamespace(
+			filters={"document_ids": ["doc-1", "doc-2"]},
+			metadata={"scope_mode": "record"},
+			response_mode="auto",
+			domain="all",
+			record_context={
+				"source_blocks": [{
+					"source_type": "record_details",
+					"label": "Record details",
+					"content": "Parties:\n1. Alpha\n2. Beta",
+					"count": 1,
+				}]
+			},
+		),
+		resources=[],
+		kb_context=None,
+		policy=None,
+		memory={},
+	)
+
+	messages=builder.build_system_prefix(context)
+
+	assert "RECORD-SCOPED CONTEXT" in messages[0].content
+	assert "DOCUMENT-SCOPED CONTEXT" not in messages[0].content
+	assert "check the selected record context first" in messages[0].content
 
 
 def test_previous_session_memory_adds_prior_context_prompt_context():

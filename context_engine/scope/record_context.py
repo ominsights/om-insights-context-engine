@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from context_engine.scope.request_scope_mode import SCOPE_MODE_RECORD, request_scope_mode
+
 
 VALID_RECORD_SOURCE_TYPES = {
     "record_details",
@@ -66,6 +68,15 @@ def record_context_has_non_document_sources(request: Any) -> bool:
     return any(
         block.get("source_type") != "record_documents"
         for block in record_context_source_blocks(request)
+    )
+
+
+def record_context_should_stay_primary(request: Any) -> bool:
+    """Return True when selected-record context should not be rewritten into document focus."""
+
+    return (
+        request_scope_mode(request) == SCOPE_MODE_RECORD
+        and record_context_has_non_document_sources(request)
     )
 
 

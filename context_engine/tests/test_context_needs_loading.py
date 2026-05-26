@@ -9,7 +9,7 @@ from context_engine.adapters.business_service.knowledge_base_client import Busin
 from context_engine.memory.context_loading.parallel_context_loader import ParallelContextLoader
 from context_engine.models.context_strategy import ActiveFocus, ContextPlan
 from context_engine.models.request import Request
-from context_engine.scope import ScopeContinuityResolver
+from context_engine.scope import ScopeContinuityResolver, record_context_should_stay_primary
 
 
 def _request(query: str, *, filters=None, metadata=None) -> Request:
@@ -328,6 +328,26 @@ def test_context_plan_refiner_applies_safe_effective_query():
 	assert refined.query_type == "generative"
 	assert refined.candidate_kb_needed is True
 	assert "llm_refinement_applied" in refined.reasons
+
+
+def test_record_context_with_non_document_sources_stays_primary_over_linked_document_scope():
+	request=_request(
+		"Who are the parties in this selected record?",
+		filters={"document_ids": ["doc-1", "doc-2"]},
+		metadata={"scope_mode": "record"},
+	)
+	request=request.model_copy(update={
+		"record_context": {
+			"source_blocks": [{
+				"source_type": "record_details",
+				"label": "Record details",
+				"content": "Parties:\n1. Alpha\n2. Beta",
+				"count": 1,
+			}]
+		}
+	})
+
+	assert record_context_should_stay_primary(request) is True
 
 
 def test_scope_continuity_recovers_single_document_from_recent_turn_meta():
