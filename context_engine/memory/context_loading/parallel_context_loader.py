@@ -132,9 +132,9 @@ class ParallelContextLoader(ParallelLoaderProtocol):
 				active_tools=getattr(request, "active_tools", []),
 				entry_ids=kb_entry_ids,
 			)
-		if getattr(context_needs, "candidate_kb_needed", False):
-			# Detector-triggered KB is intentionally conservative: only ambient,
-			# user-configured auto-apply policies/style/terminology are loaded.
+		if getattr(context_needs, "candidate_kb_needed", False) or metadata.get("record_scope"):
+			# Detector-triggered or record-scoped KB is intentionally conservative:
+			# only ambient, user-configured auto-apply policies/style/terminology are loaded.
 			return self.knowledge_base_client.load_auto_apply_ambient_entries(
 				business_id=request.business_id,
 				domain=getattr(request, "domain", None),

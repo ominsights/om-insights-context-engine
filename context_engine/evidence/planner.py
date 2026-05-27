@@ -73,6 +73,7 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 			)
 
 		scope = self._trusted_scope(mcp_context)
+		has_executable_evidence_scope = self._has_executable_evidence_scope(scope)
 		required_contracts = [contract for contract in consumer_contracts if contract["required"]]
 		optional_contracts = [contract for contract in consumer_contracts if not contract["required"]]
 		required_plan = self._plan_required_contracts(
@@ -95,11 +96,16 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 				reasons=["No optional evidence candidates were selected"],
 			)
 
-		if not scope.has_scope():
+		if not has_executable_evidence_scope:
+			empty_scope = bool(scope.explicit_empty_document_scope)
 			status = "clarification_required" if has_explicit_document_intent(query) else "no_evidence_needed"
 			warnings = [{
-				"code": "OPTIONAL_EVIDENCE_SCOPE_ABSENT",
-				"message": "Optional evidence was not planned because no trusted document or project scope was available",
+				"code": "OPTIONAL_EVIDENCE_SCOPE_EMPTY" if empty_scope else "OPTIONAL_EVIDENCE_SCOPE_ABSENT",
+				"message": (
+					"Optional evidence was not planned because the selected record has no linked documents"
+					if empty_scope
+					else "Optional evidence was not planned because no trusted document or project scope was available"
+				),
 				"stage": "evidence_planning",
 				"severity": "info" if status == "no_evidence_needed" else "warning",
 			}]
@@ -202,11 +208,11 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 			if not provider:
 				blocked.append(self._provider_unavailable_block(contract, providers_by_artifact, scope))
 				continue
-			if contract["artifact_type"] == "evidence_chunks" and not scope.has_scope():
+			if contract["artifact_type"] == "evidence_chunks" and not self._has_executable_evidence_scope(scope):
 				blocked.append({
 					"artifact_type": contract["artifact_type"],
 					"target_tool": contract["target_tool"],
-					"reason": "scope_required",
+					"reason": "empty_evidence_scope" if scope.explicit_empty_document_scope else "scope_required",
 				})
 				continue
 			existing = self._matching_node(nodes, contract["artifact_type"], provider["name"])
@@ -217,10 +223,20 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 			nodes.append(self._node_from_contract(contract, provider, query=query, scope=scope, required=True))
 
 		if blocked:
-			status = "scope_required" if any(item["reason"] == "scope_required" for item in blocked) else "provider_unavailable"
-			warning_code = "PROVIDER_SCOPE_UNSUPPORTED" if any(
-				item["reason"] == "provider_scope_unsupported" for item in blocked
-			) else status.upper()
+			status = (
+				"scope_required"
+				if any(item["reason"] == "scope_required" for item in blocked)
+				else "evidence_unavailable"
+				if any(item["reason"] == "empty_evidence_scope" for item in blocked)
+				else "provider_unavailable"
+			)
+			warning_code = (
+				"EVIDENCE_SCOPE_EMPTY"
+				if status == "evidence_unavailable"
+				else "PROVIDER_SCOPE_UNSUPPORTED"
+				if any(item["reason"] == "provider_scope_unsupported" for item in blocked)
+				else status.upper()
+			)
 			return EvidencePlan(
 				status=status,
 				planning_mode="deterministic_contract",
@@ -267,7 +283,7 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 			contract_payload = contract.get("contract") or {}
 			if str(contract_payload.get("mode") or "").lower() != "optional_when_scoped":
 				continue
-			if contract["artifact_type"] == "evidence_chunks" and not scope.has_scope():
+			if contract["artifact_type"] == "evidence_chunks" and not self._has_executable_evidence_scope(scope):
 				continue
 			provider = self._select_provider(contract["artifact_type"], providers_by_artifact, scope=scope)
 			if not provider:
@@ -463,6 +479,8 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 				return self._invalid_plan("Planner selected an unavailable provider")
 			if artifact_type == "evidence_chunks" and not scope.has_scope():
 				return EvidencePlan(status="scope_required", planning_mode="hybrid_llm_validated")
+			if artifact_type == "evidence_chunks" and not self._has_executable_evidence_scope(scope):
+				return EvidencePlan(status="evidence_unavailable", planning_mode="hybrid_llm_validated")
 			budget = self._budget_from_payload(raw_node.get("budget"), [contracts_by_key[(target, artifact_type)] for target in target_tools])
 			if budget is None:
 				return EvidencePlan(
@@ -606,6 +624,11 @@ class ContractBoundEvidencePlanner(EvidencePlannerProtocol):
 				focus_docs = self._normalize_list(active_focus.get("document_ids"))
 				return EvidenceScope(document_ids=focus_docs, project_id=focus_project, scope_source=str(active_focus.get("source") or "active_focus"))
 		return EvidenceScope(scope_source="none")
+
+	@staticmethod
+	def _has_executable_evidence_scope(scope: EvidenceScope) -> bool:
+		"""Return True only when a provider call can retrieve real evidence."""
+		return bool(scope.document_id or scope.document_ids or scope.project_id)
 
 	def _budget_from_contract(self, contract: dict[str, Any]) -> EvidenceBudget:
 		payload = contract.get("contract") or {}

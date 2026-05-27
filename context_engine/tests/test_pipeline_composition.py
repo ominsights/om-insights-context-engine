@@ -369,6 +369,14 @@ def test_knowledge_base_loading_step_runs_only_when_context_needs_or_selected_en
     )()
     assert step.should_run(context) is True
 
+    context.context_needs = type("ContextNeeds", (), {"candidate_kb_needed": False})()
+    context.request = type(
+        "Request",
+        (),
+        {"query": "hello", "metadata": {"record_scope": {"kind": "matter", "id": "m1"}}},
+    )()
+    assert step.should_run(context) is True
+
 
 def test_conversational_query_recipe_preserves_canonical_step_order_without_extraction_shortcut():
     recipe = ConversationalQueryRecipe(

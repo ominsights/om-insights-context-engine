@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import json
 
 import pytest
 import asyncio
@@ -103,6 +104,23 @@ def test_redis_message_round_trip_preserves_meta():
     )
     msg = RedisSessionMemoryStore._deserialize_msg(raw)
     assert msg.meta == {"tools_used": ["document_search"], "document_id": "doc-1"}
+
+
+def test_redis_meta_mapping_serializes_scope_ledger_for_hash_storage():
+    scope_ledger = [{"scope_type": "explicit_empty", "document_ids": []}]
+
+    encoded = RedisSessionMemoryStore._encode_meta_mapping({
+        "turn_count": 2,
+        "scope_ledger": scope_ledger,
+    })
+    decoded = RedisSessionMemoryStore._decode_meta_mapping({
+        "turn_count": str(encoded["turn_count"]),
+        "scope_ledger": encoded["scope_ledger"],
+    })
+
+    assert encoded["scope_ledger"] == json.dumps(scope_ledger, ensure_ascii=False, separators=(",", ":"))
+    assert decoded["scope_ledger"] == scope_ledger
+    assert decoded["turn_count"] == "2"
 
 
 @pytest.mark.asyncio

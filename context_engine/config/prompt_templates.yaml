@@ -135,6 +135,8 @@ knowledge_base_frame: >
   KNOWLEDGE BASE & PREFERENCES:
   The business owner has provided specific templates, instructions, 
   and style guides you MUST follow when drafting or analyzing:
+  If a knowledge entry gives exact headings, section names, formatting order,
+  or required phrases, use them exactly unless they conflict with verified source facts.
   
   {kb_entries_block}
 
