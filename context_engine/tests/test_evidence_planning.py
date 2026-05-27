@@ -581,8 +581,9 @@ async def test_optional_evidence_rejects_over_budget_plan():
 
 
 @pytest.mark.asyncio
-async def test_explicit_empty_document_ids_preserve_zero_scope():
-	planner = ContractBoundEvidencePlanner(language_model_client=_LLM("{}"))
+async def test_explicit_empty_document_ids_do_not_plan_empty_provider_call():
+	llm = _LLM("{}")
+	planner = ContractBoundEvidencePlanner(language_model_client=llm)
 
 	plan = await planner.plan(
 		query="summarize selected documents",
@@ -591,9 +592,37 @@ async def test_explicit_empty_document_ids_preserve_zero_scope():
 		mcp_context=_context(filters={"document_ids": []}),
 	)
 
-	assert plan.status == "planned"
-	assert plan.nodes[0].scope.explicit_empty_document_scope is True
-	assert plan.nodes[0].scope.to_tool_args({"document_ids"}) == {"document_ids": []}
+	assert plan.status == "evidence_unavailable"
+	assert plan.nodes == []
+	assert plan.blocked == [{
+		"artifact_type": "evidence_chunks",
+		"target_tool": "document_analyzer",
+		"reason": "empty_evidence_scope",
+	}]
+	assert plan.warnings[0]["code"] == "EVIDENCE_SCOPE_EMPTY"
+	assert llm.calls == []
+
+
+@pytest.mark.asyncio
+async def test_explicit_empty_document_ids_skip_optional_evidence_planning():
+	llm = _LLM(json.dumps({"decision": "use_evidence", "nodes": [{
+		"artifact_type": "evidence_chunks",
+		"provider_tool": "document_search",
+		"target_tools": ["risk_tool"],
+	}]}))
+	planner = ContractBoundEvidencePlanner(language_model_client=llm)
+
+	plan = await planner.plan(
+		query="what are the risks in this matter?",
+		tool_calls=[{"name": "risk_tool", "args": {}, "id": "call-1"}],
+		tools=[_provider(), _optional_consumer()],
+		mcp_context=_context(filters={"document_ids": []}),
+	)
+
+	assert plan.status == "no_evidence_needed"
+	assert plan.nodes == []
+	assert plan.warnings[0]["code"] == "OPTIONAL_EVIDENCE_SCOPE_EMPTY"
+	assert llm.calls == []
 
 
 @pytest.mark.asyncio

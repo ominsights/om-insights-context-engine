@@ -32,6 +32,8 @@ from .base_store import BaseSessionMemoryStore
 
 logger=StructuredLogger.get_logger("context-engine.session-memory")
 
+_JSON_META_FIELDS = frozenset({"scope_ledger"})
+
 
 class RedisSessionMemoryStore(BaseSessionMemoryStore):
 	"""
@@ -141,7 +143,7 @@ class RedisSessionMemoryStore(BaseSessionMemoryStore):
 				pipe.execute()
 			
 			return SessionContext(business_id=business_id, user_id=user_id, session_id=session_id, history=messages,
-								  meta=meta or {})
+								  meta=self._decode_meta_mapping(meta or {}))
 		except Exception as e:
 			logger.error(f"Error loading context: {e}", component="RedisSessionMemoryStore")
 			return self._fallback_store.load_context(business_id, session_id, user_id)
@@ -190,10 +192,10 @@ class RedisSessionMemoryStore(BaseSessionMemoryStore):
 		try:
 			mk=self._meta_key(business_id, session_id, user_id)
 			now=int(time.time())
-			current_meta=self.r.hgetall(mk) or {}
+			current_meta=self._decode_meta_mapping(self.r.hgetall(mk) or {})
 			merged_patch=self._merge_meta_patch(current_meta, meta_patch or {})
 			pipe=self.r.pipeline()
-			pipe.hset(mk, mapping=merged_patch)
+			pipe.hset(mk, mapping=self._encode_meta_mapping(merged_patch))
 			pipe.hset(mk, mapping={"last_access_ts": now})
 			pipe.expire(mk, self.ttl)
 			pipe.execute()
@@ -314,6 +316,34 @@ class RedisSessionMemoryStore(BaseSessionMemoryStore):
 			merged["rolling_summary_turn"]=current_meta.get("rolling_summary_turn", current_summary_turn)
 
 		return merged
+
+	@classmethod
+	def _encode_meta_mapping(cls, meta: Dict[str, Any]) -> Dict[str, Any]:
+		encoded: Dict[str, Any] = {}
+		for key, value in (meta or {}).items():
+			safe_key = key.decode("utf-8") if isinstance(key, bytes) else str(key)
+			if isinstance(value, bytes):
+				encoded[safe_key] = value.decode("utf-8")
+			elif isinstance(value, (dict, list)):
+				encoded[safe_key] = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+			else:
+				encoded[safe_key] = value
+		return encoded
+
+	@classmethod
+	def _decode_meta_mapping(cls, meta: Dict[str, Any]) -> Dict[str, Any]:
+		decoded: Dict[str, Any] = {}
+		for key, value in (meta or {}).items():
+			safe_key = key.decode("utf-8") if isinstance(key, bytes) else str(key)
+			safe_value = value.decode("utf-8") if isinstance(value, bytes) else value
+			if safe_key in _JSON_META_FIELDS and isinstance(safe_value, str):
+				try:
+					decoded[safe_key] = json.loads(safe_value)
+				except json.JSONDecodeError:
+					decoded[safe_key] = []
+			else:
+				decoded[safe_key] = safe_value
+		return decoded
 
 	def _save_context_atomic(self, *, history_key: str, meta_key: str, serialized_messages: List[str], now: int) -> None:
 		"""Persist session history + meta in one atomic batch when GLIDE supports it."""

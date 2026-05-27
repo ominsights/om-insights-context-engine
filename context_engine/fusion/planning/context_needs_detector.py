@@ -49,6 +49,7 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		re.compile(r"\b(as per|according to)\s+(the\s+)?(template|checklist|style guide|format|playbook|policy)\b"),
 		re.compile(r"\b(same|usual|standard)\s+(format|style|template)\s+(only|itself)?\b"),
 		re.compile(r"\b(follow|use|apply|keep|make)\b.{0,50}\b(same|usual|standard|our|company)\s+(format|style|template|structure)\b"),
+		re.compile(r"\b(use|using|follow|apply|keep|make|draft|write|prepare)\b.{0,80}\b(our|my|firm|company|office|team|usual|standard)\b.{0,40}\b(format|style|template|structure)\b"),
 		re.compile(r"\b(format|style|template|structure)\s+(same|only|itself|as before|like before)\b"),
 		re.compile(r"\b(as per|based on|according to|following)\s+(our\s+)?(standard|usual|same)\s+(format|style|template|policy|playbook)\b"),
 	)
@@ -92,6 +93,10 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		re.compile(r"\b(prepare|make)\s+(it|this)\b.{0,60}\b(format|style|summary|draft)\b"),
 	)
 
+	_DIRECT_GENERATIVE_COMMAND_PATTERN=re.compile(
+		r"^\s*(please|kindly)?\s*(draft|write|create|generate|prepare|compose|rewrite|redline|summari[sz]e|make)\b"
+	)
+
 	_ANALYTICAL_PATTERNS: tuple[Pattern[str], ...]=(
 		re.compile(r"\b(analyze|analyse|assess|evaluate|review|identify|explain|risk|risks|issue|issues)\b"),
 		re.compile(r"\b(red flag|red flags|implication|implications|exposure)\b"),
@@ -119,7 +124,7 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 
 		is_document_scoped=(
 			bool(filters.get("document_id") or filters.get("project_id"))
-			or ("document_ids" in filters and filters.get("document_ids") is not None)
+			or self._has_document_ids(filters.get("document_ids"))
 			or bool(self._FILENAME_PATTERN.search(query))
 		)
 		if is_document_scoped:
@@ -179,6 +184,14 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 		)
 		return needs
 
+	@staticmethod
+	def _has_document_ids(value: object) -> bool:
+		if value is None:
+			return False
+		if isinstance(value, (list, tuple, set)):
+			return any(str(item or "").strip() for item in value)
+		return bool(str(value or "").strip())
+
 	def _classify_query(self, query: str, needs_cross_session: bool) -> QueryType:
 		"""Classify query shape using high-precision deterministic signals."""
 		for pattern in self._CONVERSATIONAL_PATTERNS:
@@ -187,6 +200,9 @@ class DeterministicContextNeedsDetector(ContextNeedsDetectorProtocol):
 
 		if needs_cross_session:
 			return "comparative"
+
+		if self._DIRECT_GENERATIVE_COMMAND_PATTERN.search(query):
+			return "generative"
 
 		for pattern in self._FOLLOW_UP_PATTERNS:
 			if pattern.search(query):

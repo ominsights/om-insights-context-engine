@@ -172,6 +172,7 @@ def test_context_needs_detector_supports_regional_kb_and_action_phrases():
 		"Kindly make this in our standard format.",
 		"Please follow same template only for this summary.",
 		"Use SOP format for this response.",
+		"Draft a short hearing note for this matter using our chamber style.",
 	]
 	for query in kb_queries:
 		needs=detector.detect(_request(query))
@@ -230,6 +231,16 @@ def test_context_needs_detector_marks_document_list_scope_without_cross_session_
 	assert needs.needs_cross_session is False
 	assert needs.is_document_scoped is True
 	assert "document_scoped" in needs.reasons
+
+
+def test_context_needs_detector_does_not_mark_empty_document_list_as_document_scope():
+	detector=DeterministicContextNeedsDetector()
+
+	needs=detector.detect(_request("Draft a note for this selected record.", filters={"document_ids": []}))
+
+	assert needs.needs_cross_session is False
+	assert needs.is_document_scoped is False
+	assert "document_scoped" not in needs.reasons
 
 
 def test_context_needs_detector_marks_project_scope_without_cross_session_load():
@@ -335,6 +346,26 @@ def test_record_context_with_non_document_sources_stays_primary_over_linked_docu
 		"Who are the parties in this selected record?",
 		filters={"document_ids": ["doc-1", "doc-2"]},
 		metadata={"scope_mode": "record"},
+	)
+	request=request.model_copy(update={
+		"record_context": {
+			"source_blocks": [{
+				"source_type": "record_details",
+				"label": "Record details",
+				"content": "Parties:\n1. Alpha\n2. Beta",
+				"count": 1,
+			}]
+		}
+	})
+
+	assert record_context_should_stay_primary(request) is True
+
+
+def test_empty_record_context_with_non_document_sources_stays_primary():
+	request=_request(
+		"Draft a short note for this selected record.",
+		filters={"document_ids": []},
+		metadata={"scope_mode": "empty_record"},
 	)
 	request=request.model_copy(update={
 		"record_context": {
@@ -573,6 +604,24 @@ def test_parallel_loader_auto_loads_only_ambient_kb_when_detector_signals():
 	result=asyncio.run(loader.load_all(
 		request=_request("Please use same format only for this summary."),
 		context_needs=ContextPlan(candidate_kb_needed=True),
+	))
+
+	assert result.kb_entries == [{"entry_id": "kb-auto", "entry_type": "policy", "auto_apply": True}]
+	assert knowledge_base_client.explicit_calls == []
+	assert knowledge_base_client.auto_apply_calls[0]["business_id"] == "biz-123"
+
+
+def test_parallel_loader_auto_loads_ambient_kb_for_record_scope():
+	store=_FakeSessionCheckpointStore()
+	knowledge_base_client=_FakeKBLoader()
+	loader=ParallelContextLoader(session_checkpoint_store=store, knowledge_base_client=knowledge_base_client)
+
+	result=asyncio.run(loader.load_all(
+		request=_request(
+			"What happened at the last hearing?",
+			metadata={"record_scope": {"domain": "legal", "kind": "matter", "id": "matter-1"}},
+		),
+		context_needs=ContextPlan(candidate_kb_needed=False),
 	))
 
 	assert result.kb_entries == [{"entry_id": "kb-auto", "entry_type": "policy", "auto_apply": True}]

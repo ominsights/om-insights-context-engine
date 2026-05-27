@@ -168,7 +168,7 @@ class KnowledgeBaseLoadingStep(PipelineStepProtocol):
         metadata = getattr(context.request, "metadata", {}) or {}
         return bool(metadata.get("kb_entry_ids")) or bool(
             getattr(context.context_needs, "candidate_kb_needed", False)
-        )
+        ) or bool(metadata.get("record_scope"))
 
     async def execute(self, context: PipelineContext) -> PipelineContext:
         try:
