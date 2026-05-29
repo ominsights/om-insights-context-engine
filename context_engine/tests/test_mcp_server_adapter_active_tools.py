@@ -1611,7 +1611,7 @@ def test_auto_materialization_resolves_transitive_artifact_chain_before_executio
 		}},
 	)
 	summary=SimpleNamespace(
-		name="legal_case_summary_generation",
+		name="fixture_researched_matter_brief",
 		metadata={"mcp_tool": {
 			"side_effect": "read",
 			"requires": ["research_results"],
@@ -1620,7 +1620,7 @@ def test_auto_materialization_resolves_transitive_artifact_chain_before_executio
 	)
 	tools=[query_builder, authority_search, precedent, summary]
 	tool_by_name={tool.name: tool for tool in tools}
-	tool_calls=[{"name": "legal_case_summary_generation", "args": {"query": "summarize matter"}, "id": "call-final"}]
+	tool_calls=[{"name": "fixture_researched_matter_brief", "args": {"query": "summarize matter"}, "id": "call-final"}]
 	mcp_context=SimpleNamespace(
 		request=SimpleNamespace(query="summarize matter", filters={}, metadata={}),
 		policy=SimpleNamespace(max_tool_calls=5),
@@ -1635,7 +1635,7 @@ def test_auto_materialization_resolves_transitive_artifact_chain_before_executio
 		"legal_research_query_builder",
 		"legal_authority_search",
 		"precedent_research",
-		"legal_case_summary_generation",
+		"fixture_researched_matter_brief",
 	]
 	assert [warning["code"] for warning in warnings] == ["AUTO_MATERIALIZATION_APPLIED"]
 
@@ -1668,7 +1668,7 @@ def test_policy_allowed_tools_keeps_transitive_artifact_providers():
 		}},
 	)
 	summary=SimpleNamespace(
-		name="legal_case_summary_generation",
+		name="fixture_researched_matter_brief",
 		metadata={"mcp_tool": {
 			"side_effect": "read",
 			"selection_visibility": "explicit_only",
@@ -1676,7 +1676,7 @@ def test_policy_allowed_tools_keeps_transitive_artifact_providers():
 		}},
 	)
 	tools=[query_builder, authority_search, precedent, summary]
-	policy=SimpleNamespace(allowed_tools=["legal_case_summary_generation"], blocked_tools=None)
+	policy=SimpleNamespace(allowed_tools=["fixture_researched_matter_brief"], blocked_tools=None)
 
 	filtered=client.discovery._filter_tools_by_policy(tools, policy)
 
@@ -1684,7 +1684,7 @@ def test_policy_allowed_tools_keeps_transitive_artifact_providers():
 		"legal_research_query_builder",
 		"legal_authority_search",
 		"precedent_research",
-		"legal_case_summary_generation",
+		"fixture_researched_matter_brief",
 	}
 
 
@@ -1699,7 +1699,7 @@ def test_policy_allowed_tools_keeps_safe_optional_context_providers_available():
 		}},
 	)
 	enrichment=SimpleNamespace(
-		name="legal_case_summary_enrichment",
+		name="fixture_matter_brief_refresh",
 		metadata={"mcp_tool": {
 			"side_effect": "read",
 			"selection_visibility": "explicit_only",
@@ -1712,11 +1712,11 @@ def test_policy_allowed_tools_keeps_safe_optional_context_providers_available():
 		name="legal_risk_analyzer",
 		metadata={"mcp_tool": {"side_effect": "read", "provides": ["risk_results"]}},
 	)
-	policy=SimpleNamespace(allowed_tools=["legal_case_summary_enrichment"], blocked_tools=None)
+	policy=SimpleNamespace(allowed_tools=["fixture_matter_brief_refresh"], blocked_tools=None)
 
 	filtered=client.discovery._filter_tools_by_policy([document_search, enrichment, unrelated], policy)
 
-	assert {tool.name for tool in filtered} == {"document_search", "legal_case_summary_enrichment"}
+	assert {tool.name for tool in filtered} == {"document_search", "fixture_matter_brief_refresh"}
 
 
 def test_template_tool_artifact_source_paths_match_structured_result_contract():
@@ -1766,7 +1766,7 @@ def test_template_tool_artifact_source_paths_match_structured_result_contract():
 			"key_precedents",
 		),
 		(
-			"legal_case_summary_generation",
+			"fixture_researched_matter_brief",
 			{
 				"provides": ["matter_ai_summary"],
 				"output_artifacts": {
@@ -1845,7 +1845,7 @@ async def test_request_metadata_matter_source_packet_injects_generically():
 	client.tool_execution_timeout_seconds=5.0
 	client.tool_executor=_EchoToolExecutor()
 	tool=SimpleNamespace(
-		name="legal_case_summary_enrichment",
+		name="fixture_matter_brief_refresh",
 		metadata={"mcp_tool": {
 			"input_contract": {"accepted_context": {
 				"matter_source_packet": {
@@ -1873,7 +1873,7 @@ async def test_request_metadata_matter_source_packet_injects_generically():
 	)
 
 	await client.execution._execute_selected_tools(
-		tool_calls=[{"name": "legal_case_summary_enrichment", "args": {"query": "enrich summary"}, "id": "call-1"}],
+		tool_calls=[{"name": "fixture_matter_brief_refresh", "args": {"query": "enrich summary"}, "id": "call-1"}],
 		tools=[tool],
 		mcp_context=mcp_context,
 		business_id="biz-123",

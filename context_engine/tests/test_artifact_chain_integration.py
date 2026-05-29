@@ -132,7 +132,7 @@ class _AuthorityChainToolExecutor:
                     }
                 },
             }
-        if name == "legal_case_summary_generation":
+        if name == "fixture_researched_matter_brief":
             return {
                 "success": True,
                 "data": {
@@ -276,7 +276,7 @@ def _legal_chain_tools(*, include_document_search: bool = False) -> list[SimpleN
             },
         ),
         _tool(
-            "legal_case_summary_generation",
+            "fixture_researched_matter_brief",
             {
                 "side_effect": "read",
                 "selection_visibility": "explicit_only",
@@ -396,7 +396,7 @@ async def test_full_legal_matter_summary_chain_resolves_and_passes_artifacts_bet
     results, executed, warnings = await _run_chain(
         executor=executor,
         tools=_legal_chain_tools(),
-        selected_tool="legal_case_summary_generation",
+        selected_tool="fixture_researched_matter_brief",
         mcp_context=context,
     )
 
@@ -410,13 +410,13 @@ async def test_full_legal_matter_summary_chain_resolves_and_passes_artifacts_bet
         "legal_research_query_builder",
         "legal_authority_search",
         "precedent_research",
-        "legal_case_summary_generation",
+        "fixture_researched_matter_brief",
     ]
     assert [batch["tool_calls"][0]["name"] for batch in executor.calls] == [
         "legal_research_query_builder",
         "legal_authority_search",
         "precedent_research",
-        "legal_case_summary_generation",
+        "fixture_researched_matter_brief",
     ]
     assert context.context_strategy.actual.tool_graph_phases == 4
     assert context.context_strategy.actual.artifact_types == [
@@ -448,7 +448,7 @@ async def test_zero_authority_results_blocks_downstream_consumers_with_explicit_
     results, _, warnings = await _run_chain(
         executor=executor,
         tools=_legal_chain_tools(),
-        selected_tool="legal_case_summary_generation",
+        selected_tool="fixture_researched_matter_brief",
         mcp_context=context,
     )
 
@@ -461,13 +461,13 @@ async def test_zero_authority_results_blocks_downstream_consumers_with_explicit_
     assert "TOOL_REQUIRED_ARTIFACT_MISSING" in warning_codes
     assert context.context_strategy.actual.blocked_tools == [
         "precedent_research",
-        "legal_case_summary_generation",
+        "fixture_researched_matter_brief",
     ]
     payloads = {message.name: json.loads(message.content) for message in results}
     assert payloads["precedent_research"]["error_code"] == "ARTIFACT_INSUFFICIENT"
     assert payloads["precedent_research"]["missing_artifacts"] == ["authority_results"]
-    assert payloads["legal_case_summary_generation"]["error_code"] == "TOOL_REQUIRED_ARTIFACT_MISSING"
-    assert payloads["legal_case_summary_generation"]["missing_artifacts"] == ["research_results"]
+    assert payloads["fixture_researched_matter_brief"]["error_code"] == "TOOL_REQUIRED_ARTIFACT_MISSING"
+    assert payloads["fixture_researched_matter_brief"]["missing_artifacts"] == ["research_results"]
 
 
 @pytest.mark.asyncio
@@ -478,7 +478,7 @@ async def test_empty_key_precedents_blocks_summary_generation_by_nested_item_cou
     results, _, warnings = await _run_chain(
         executor=executor,
         tools=_legal_chain_tools(),
-        selected_tool="legal_case_summary_generation",
+        selected_tool="fixture_researched_matter_brief",
         mcp_context=context,
     )
 
@@ -489,9 +489,9 @@ async def test_empty_key_precedents_blocks_summary_generation_by_nested_item_cou
     ]
     assert warnings[-1]["code"] == "ARTIFACT_INSUFFICIENT"
     payloads = {message.name: json.loads(message.content) for message in results}
-    assert payloads["legal_case_summary_generation"]["error_code"] == "ARTIFACT_INSUFFICIENT"
-    assert payloads["legal_case_summary_generation"]["missing_artifacts"] == ["research_results"]
-    assert context.context_strategy.actual.blocked_tools == ["legal_case_summary_generation"]
+    assert payloads["fixture_researched_matter_brief"]["error_code"] == "ARTIFACT_INSUFFICIENT"
+    assert payloads["fixture_researched_matter_brief"]["missing_artifacts"] == ["research_results"]
+    assert context.context_strategy.actual.blocked_tools == ["fixture_researched_matter_brief"]
 
 
 @pytest.mark.asyncio
@@ -502,7 +502,7 @@ async def test_request_metadata_matter_brief_is_seeded_once_and_admitted_to_each
     await _run_chain(
         executor=executor,
         tools=_legal_chain_tools(),
-        selected_tool="legal_case_summary_generation",
+        selected_tool="fixture_researched_matter_brief",
         mcp_context=context,
     )
 
@@ -518,7 +518,7 @@ async def test_request_metadata_matter_brief_is_seeded_once_and_admitted_to_each
     assert matter_artifacts[0]["producer_tool"] == "request_metadata"
     assert [admission["consumer_tool"] for admission in matter_admissions] == [
         "legal_research_query_builder",
-        "legal_case_summary_generation",
+        "fixture_researched_matter_brief",
     ]
 
 
@@ -530,7 +530,7 @@ async def test_artifact_chain_deadline_exhaustion_skips_later_phases_without_cra
     results, _, warnings = await _run_chain(
         executor=executor,
         tools=_legal_chain_tools(),
-        selected_tool="legal_case_summary_generation",
+        selected_tool="fixture_researched_matter_brief",
         mcp_context=context,
         deadline_seconds=1.2,
     )
