@@ -198,7 +198,7 @@ def test_structured_response_returns_requested_intermediate_artifacts():
         ToolMessage(
             content=json.dumps(summary_payload),
             tool_call_id="call-summary",
-            name="legal_case_summary_generation",
+            name="fixture_researched_matter_brief",
         ),
     ]
     strategy = ContextStrategyTrace()
@@ -214,7 +214,7 @@ def test_structured_response_returns_requested_intermediate_artifacts():
         business_id="business-1",
         query="Generate summary",
         response_mode="raw_json",
-        active_tools=["legal_case_summary_generation"],
+        active_tools=["fixture_researched_matter_brief"],
         metadata={
             "execution_policy": {
                 "return_artifacts": ["research_results"],
@@ -286,7 +286,7 @@ def test_structured_response_returns_requested_native_tool_artifacts():
         ToolMessage(
             content=json.dumps(enrichment_payload),
             tool_call_id="call-enrichment",
-            name="legal_case_summary_enrichment",
+            name="fixture_matter_brief_refresh",
         ),
     ]
     strategy = ContextStrategyTrace()
@@ -302,7 +302,7 @@ def test_structured_response_returns_requested_native_tool_artifacts():
         business_id="business-1",
         query="Enrich summary",
         response_mode="raw_json",
-        active_tools=["legal_case_summary_enrichment"],
+        active_tools=["fixture_matter_brief_refresh"],
         metadata={
             "execution_policy": {
                 "return_artifacts": ["evidence_chunks"],
