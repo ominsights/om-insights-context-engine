@@ -133,6 +133,33 @@ def test_record_context_source_blocks_are_budgeted_variable_resources():
 	}]
 
 
+def test_record_summary_source_block_is_budgeted_variable_resource():
+	prompt_builder=PromptBuilder(message_builder=DefaultMessageBuilder(prompt_composer=_Composer()))
+	context=SimpleNamespace(
+		request=SimpleNamespace(
+			record_context={
+				"source_blocks": [{
+					"source_type": "record_summary",
+					"label": "Latest intelligence brief",
+					"content": "AI-generated summary orientation.",
+					"count": 1,
+				}]
+			},
+		),
+		memory={},
+		resources=[],
+	)
+
+	resources=prompt_builder._build_variable_context_resources(context)
+
+	assert resources == [{
+		"name": "Latest intelligence brief",
+		"content": "AI-generated summary orientation.",
+		"source_kind": "record_context",
+		"record_source_type": "record_summary",
+	}]
+
+
 def test_tool_selection_message_strips_internal_tool_call_fields():
 	builder=DefaultMessageBuilder(prompt_composer=_Composer())
 	selection=AIMessage(content="", tool_calls=[{

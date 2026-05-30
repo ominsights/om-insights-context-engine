@@ -14,6 +14,7 @@ from context_engine.scope.request_scope_mode import SCOPE_MODE_EMPTY_RECORD, SCO
 
 VALID_RECORD_SOURCE_TYPES = {
     "record_details",
+    "record_summary",
     "record_events",
     "record_actions",
     "record_documents",

@@ -206,6 +206,7 @@ class ContextEngineContainer(CoreInfraContainer):
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
         scope_continuity_resolver=scope_continuity_resolver,
+        record_context_memory_store=CoreInfraContainer.record_context_memory_store,
         default_llm=CoreInfraContainer.llm,
         refinement_llm=CoreInfraContainer.refinement_llm,
         model_selector=model_selector,

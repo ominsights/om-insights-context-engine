@@ -19,6 +19,9 @@ def is_response_cacheable(result: InternalResponseBundle) -> bool:
 	public = result.public
 	if getattr(public, "tool_error", False):
 		return False
+	if _selected_record_memory_degraded(public.context_strategy):
+		logger.debug("Cache interceptor: skip caching — selected-record memory was not hydrated")
+		return False
 
 	response_lower = (public.response or "").lower()
 	for phrase in UNCACHEABLE_FALLBACK_PHRASES:
@@ -26,3 +29,24 @@ def is_response_cacheable(result: InternalResponseBundle) -> bool:
 			logger.debug(f"Cache interceptor: skip caching — fallback phrase: {phrase}")
 			return False
 	return True
+
+
+def _selected_record_memory_degraded(context_strategy: dict | None) -> bool:
+	"""Return True when a record-scoped answer lacked the expected hot packet."""
+
+	if not isinstance(context_strategy, dict):
+		return False
+	actual = context_strategy.get("actual") if isinstance(context_strategy.get("actual"), dict) else {}
+	if actual.get("scope_mode") not in {"record", "empty_record"}:
+		return False
+	if not actual.get("record_context_hash"):
+		return False
+	return actual.get("record_context_memory_status") in {
+		"disabled",
+		"miss",
+		"missing_identity",
+		"stale_or_mismatch",
+		"missing_record_scope",
+		"request_without_hash",
+		"too_large",
+	}

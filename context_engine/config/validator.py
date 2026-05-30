@@ -43,6 +43,8 @@ class ConfigValidator(BaseConfigValidator):
 		"llm.roles.summarization.provider", "llm.roles.summarization.model",
 		"llm.roles.summarization.temperature",
 		"session_memory.use_inmemory_store", "session_memory.ttl_seconds", "session_memory.max_messages",
+		"record_context_memory.enabled", "record_context_memory.use_inmemory_store",
+		"record_context_memory.ttl_seconds", "record_context_memory.max_payload_chars",
 		"redis.host", "redis.port", "redis.use_tls", "redis.socket_connect_timeout",
 		"redis.socket_timeout", "redis.decode_responses",
 		"elasticache.endpoint", "elasticache.port", "elasticache.use_tls",
@@ -123,13 +125,19 @@ class ConfigValidator(BaseConfigValidator):
 	]
 
 	OPTIONAL_DEFAULTS={"session_memory.use_inmemory_store": True, "session_memory.ttl_seconds": 86400,
-					   "session_memory.max_messages": 50, "mcp.timeout": 24, "llm.temperature": 0.0,
+					   "session_memory.max_messages": 50, "record_context_memory.enabled": True,
+					   "record_context_memory.use_inmemory_store": True,
+					   "record_context_memory.ttl_seconds": 86400,
+					   "record_context_memory.max_payload_chars": 60000,
+					   "mcp.timeout": 24, "llm.temperature": 0.0,
 					   "mcp.postprocessing.aoss_threshold": 80.0, }
 
 	# (key_path, min, max, must_be_int)
 	NUMERIC_RANGES=[("mcp.timeout", 0, None, False), ("llm.temperature", 0, 2, False),
 					("mcp.postprocessing.aoss_threshold", 0, 100, False), ("session_memory.ttl_seconds", 1, None, True),
 					("session_memory.max_messages", 1, None, True),
+					("record_context_memory.ttl_seconds", 1, None, True),
+					("record_context_memory.max_payload_chars", 1000, None, True),
 					("memory.adaptive_summary.hard_cap_tokens", 1, None, True),
 					("post_turn_learning.timeout_seconds", 0, None, False),
 					("post_turn_learning.max_input_chars", 1000, None, True),

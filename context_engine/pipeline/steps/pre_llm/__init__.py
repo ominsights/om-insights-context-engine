@@ -14,6 +14,9 @@ from context_engine.pipeline.steps.pre_llm.mcp_context_assembly import (
     MCPContextAssemblyStep,
 )
 from context_engine.pipeline.steps.pre_llm.prompt_build import PromptBuildStep
+from context_engine.pipeline.steps.pre_llm.record_context_memory import (
+    RecordContextMemoryStep,
+)
 from context_engine.pipeline.steps.pre_llm.result_build import (
     ToolResultPreLLMResultStep,
 )
@@ -37,6 +40,7 @@ __all__ = [
     "MCPContextAssemblyStep",
     "ToolExecutionStep",
     "PromptBuildStep",
+    "RecordContextMemoryStep",
     "ToolResultPreLLMResultStep",
     "SemanticCacheContextStep",
     "ScopeValidationApplyStep",

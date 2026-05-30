@@ -73,6 +73,17 @@ session_memory:
   # 50 messages = 25 turns. Beyond this, compression + summary handles context.
   max_messages: 50
 
+# Selected-record working memory.
+# Business Service sends a trusted record_context packet on first/changed turns.
+# CE stores that exact packet for same-session follow-ups and only hydrates it
+# when BS sends the matching record_context_hash/version. This stays separate
+# from SessionMemoryLoadingStep so record facts are not duplicated into prompts.
+record_context_memory:
+  enabled: true
+  use_inmemory_store: false
+  ttl_seconds: 259200
+  max_payload_chars: 60000
+
 # Redis Configuration (for session memory, metrics, and caching)
 redis:
   # Local/Development Redis
