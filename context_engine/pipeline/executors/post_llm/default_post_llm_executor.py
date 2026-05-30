@@ -95,10 +95,15 @@ class DefaultPostLLMExecutor(PostLLMExecutorProtocol):
             )
             return
 
-        mode: Literal["full", "essential", "hooks_only"] = (
-            "full" if request.session_id else "hooks_only"
+        metadata = getattr(request, "metadata", None) if request is not None else None
+        skip_session_persistence = bool(
+            isinstance(metadata, dict)
+            and metadata.get("record_context_memory_skip_session_persistence") is True
         )
-        if request.session_id and len(self._inflight_tasks) >= self.max_inflight_tasks:
+        mode: Literal["full", "essential", "hooks_only"] = (
+            "hooks_only" if skip_session_persistence or not request.session_id else "full"
+        )
+        if mode == "full" and request.session_id and len(self._inflight_tasks) >= self.max_inflight_tasks:
             mode = "essential"
             logger.warning(
                 f"Post-LLM backpressure triggered for session {request.session_id}; scheduling essential-only persistence",
