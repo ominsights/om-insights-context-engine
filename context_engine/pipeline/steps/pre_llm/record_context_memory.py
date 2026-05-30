@@ -54,6 +54,7 @@ class RecordContextMemoryStep(PipelineStepProtocol):
             "record_context_version": _clean_text(metadata.get("record_context_version")),
         }
         if not self.enabled or self.store is None:
+            _skip_session_persistence_for_stored_scope_miss(request, metadata)
             context.record_context_memory = trace
             return context
 
@@ -61,6 +62,7 @@ class RecordContextMemoryStep(PipelineStepProtocol):
         session_id = _clean_text(getattr(request, "session_id", None))
         user_id = _clean_text(getattr(request, "user_id", None)) or None
         if not business_id or not session_id:
+            _skip_session_persistence_for_stored_scope_miss(request, metadata)
             trace.update({"status": "missing_identity", "source": "none"})
             context.record_context_memory = trace
             return context
@@ -74,6 +76,7 @@ class RecordContextMemoryStep(PipelineStepProtocol):
 
         record_scope = metadata.get("record_scope") if isinstance(metadata.get("record_scope"), dict) else {}
         if not record_scope:
+            _skip_session_persistence_for_stored_scope_miss(request, metadata)
             trace.update({"status": "missing_record_scope", "source": "none"})
             context.record_context_memory = trace
             return context
@@ -93,6 +96,7 @@ class RecordContextMemoryStep(PipelineStepProtocol):
 
         loaded = self.store.load(business_id=business_id, session_id=session_id, user_id=user_id)
         if not loaded:
+            _skip_session_persistence_for_stored_scope_miss(request, metadata)
             trace.update({"status": "miss", "source": "none"})
             context.record_context_memory = trace
             return context
@@ -105,6 +109,7 @@ class RecordContextMemoryStep(PipelineStepProtocol):
             record_context_hash=expected_hash,
             record_context_version=expected_version,
         ):
+            _skip_session_persistence_for_stored_scope_miss(request, metadata)
             trace.update({"status": "stale_or_mismatch", "source": "none"})
             context.record_context_memory = trace
             return context
@@ -168,6 +173,18 @@ def _entry_matches(
     if not record_context_version or entry.record_context_version != record_context_version:
         return False
     return _record_identity(entry.record_scope) == _record_identity(record_scope)
+
+
+def _skip_session_persistence_for_stored_scope_miss(request: Any, metadata: dict[str, Any]) -> None:
+    """Prevent degraded stored-scope attempts from entering CE chat memory."""
+
+    if _clean_text(metadata.get("record_context_source")) != "stored_session_scope":
+        return
+    metadata["record_context_memory_skip_session_persistence"] = True
+    try:
+        request.metadata = metadata
+    except Exception:
+        return
 
 
 def _record_identity(scope: dict[str, Any]) -> tuple[str | None, str | None, str | None]:

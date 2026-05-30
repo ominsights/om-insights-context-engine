@@ -76,6 +76,20 @@ async def test_record_context_memory_step_does_not_hydrate_mismatched_record_sco
 
 
 @pytest.mark.asyncio
+async def test_record_context_memory_step_marks_stored_scope_miss_to_skip_session_persistence():
+	store=InMemoryRecordContextMemoryStore(ttl_seconds=60)
+	step=RecordContextMemoryStep(store)
+	followup=_record_request(record_context={})
+	followup.metadata["record_context_source"]="stored_session_scope"
+	followup_context=PipelineContext(request=followup, tracker=SimpleNamespace())
+
+	await step.execute(followup_context)
+
+	assert followup_context.record_context_memory["status"] == "miss"
+	assert followup.metadata["record_context_memory_skip_session_persistence"] is True
+
+
+@pytest.mark.asyncio
 async def test_record_context_memory_step_clears_on_scope_exit():
 	store=InMemoryRecordContextMemoryStore(ttl_seconds=60)
 	step=RecordContextMemoryStep(store)

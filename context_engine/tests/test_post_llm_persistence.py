@@ -345,6 +345,81 @@ async def test_post_llm_backpressure_schedules_essential_mode():
 
 
 @pytest.mark.asyncio
+async def test_post_llm_skips_session_persistence_for_degraded_record_context_memory():
+    coordinator = DummyCoordinator({"session_persisted": True})
+    post_llm = DefaultPostLLMExecutor(persistence_coordinator=coordinator)
+    request = Request(
+        request_id="req-record-memory-miss",
+        business_id="biz-1",
+        user_id="user-1",
+        session_id="sess-1",
+        query="Explain that again",
+        metadata={"record_context_memory_skip_session_persistence": True},
+    )
+    pre_llm_result = PreLLMResult(
+        final_messages=[],
+        mcp_context=SimpleNamespace(kb_context=None),
+        langchain_memory=DummyMemory(),
+        session_context=None,
+    )
+
+    await post_llm.execute(
+        request=request,
+        llm_result=LLMResult(response_text="Degraded answer"),
+        pre_llm_result=pre_llm_result,
+        tracker=DummyTracker(),
+    )
+    tasks = list(post_llm._inflight_tasks)
+    if tasks:
+        await asyncio.gather(*tasks)
+
+    assert coordinator.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_post_llm_record_context_skip_wins_over_backpressure():
+    coordinator = DummyCoordinator({"session_persisted": True})
+    post_llm = DefaultPostLLMExecutor(
+        persistence_coordinator=coordinator,
+        max_inflight_tasks=1,
+    )
+    blocker = asyncio.create_task(asyncio.sleep(30))
+    post_llm._inflight_tasks.add(blocker)
+    request = Request(
+        request_id="req-record-memory-miss-backpressure",
+        business_id="biz-1",
+        user_id="user-1",
+        session_id="sess-1",
+        query="Explain that again",
+        metadata={"record_context_memory_skip_session_persistence": True},
+    )
+    pre_llm_result = PreLLMResult(
+        final_messages=[],
+        mcp_context=SimpleNamespace(kb_context=None),
+        langchain_memory=DummyMemory(),
+        session_context=None,
+    )
+
+    try:
+        await post_llm.execute(
+            request=request,
+            llm_result=LLMResult(response_text="Degraded answer"),
+            pre_llm_result=pre_llm_result,
+            tracker=DummyTracker(),
+        )
+        background_tasks = [
+            task for task in list(post_llm._inflight_tasks) if task is not blocker
+        ]
+        if background_tasks:
+            await asyncio.gather(*background_tasks)
+    finally:
+        blocker.cancel()
+        post_llm._inflight_tasks.discard(blocker)
+
+    assert coordinator.calls == 0
+
+
+@pytest.mark.asyncio
 async def test_post_llm_background_timeout_still_runs_hooks_with_failed_status():
     hook = CaptureHook()
     post_llm = DefaultPostLLMExecutor(
