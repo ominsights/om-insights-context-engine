@@ -106,6 +106,15 @@ class MCPContextAssemblyStep(PipelineStepProtocol):
             broad_document_search_allowed=broad_document_search_allowed(request, mcp_context),
             **record_scope_identity(request),
         )
+        if context.record_context_memory:
+            mcp_context.memory["record_context_memory"] = dict(context.record_context_memory)
+            mcp_context.context_strategy.mark_actual(
+                record_context_hash=context.record_context_memory.get("record_context_hash"),
+                record_context_version=context.record_context_memory.get("record_context_version"),
+                record_context_source=context.record_context_memory.get("source"),
+                record_context_memory_status=context.record_context_memory.get("status"),
+                record_context_age_seconds=context.record_context_memory.get("record_context_age_seconds"),
+            )
         if context.scope_validation:
             mcp_context.context_strategy.mark_actual(
                 scope_validation_status=context.scope_validation.get("status"),

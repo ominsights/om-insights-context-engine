@@ -122,6 +122,11 @@ class ContextStrategyActual(BaseModel):
 	record_scope_id: Optional[str]=None
 	record_context_source_count: int=0
 	record_context_source_types: List[str]=Field(default_factory=list)
+	record_context_hash: Optional[str]=None
+	record_context_version: Optional[str]=None
+	record_context_source: Optional[str]=None
+	record_context_memory_status: Optional[str]=None
+	record_context_age_seconds: Optional[int]=None
 	document_count: int=0
 	document_intent_without_scope: bool=False
 	workspace_search_intent: bool=False

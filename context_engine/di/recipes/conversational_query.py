@@ -38,6 +38,7 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
     context_plan_refiner = providers.Dependency()
     context_needs_detector = providers.Dependency()
     scope_continuity_resolver = providers.Dependency()
+    record_context_memory_store = providers.Dependency()
 
     default_llm = providers.Dependency()
     refinement_llm = providers.Dependency()
@@ -62,7 +63,10 @@ class ConversationalQueryContainer(containers.DeclarativeContainer):
         context_plan_refiner=context_plan_refiner,
         context_needs_detector=context_needs_detector,
         scope_continuity_resolver=scope_continuity_resolver,
+        record_context_memory_store=record_context_memory_store,
         scope_validation_enabled=config.scope_validation.enabled,
+        record_context_memory_enabled=config.record_context_memory.enabled,
+        record_context_memory_max_payload_chars=config.record_context_memory.max_payload_chars,
     )
 
     llm_executor = providers.Singleton(

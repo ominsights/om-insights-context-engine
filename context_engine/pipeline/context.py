@@ -37,6 +37,7 @@ class PipelineContext:
     response_mode: str = "auto"
     evidence_messages: list[Any] = field(default_factory=list)
     scope_validation: dict[str, Any] = field(default_factory=dict)
+    record_context_memory: dict[str, Any] = field(default_factory=dict)
     cache_tier: Optional[str] = None
     tracker_completion_metadata: dict[str, Any] = field(default_factory=dict)
     context_strategy: Any = None

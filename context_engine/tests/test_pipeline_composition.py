@@ -284,6 +284,7 @@ def test_conversational_query_pre_llm_profile_preserves_canonical_step_order():
         "context_needs",
         "context_loading",
         "scope_validation_apply",
+        "record_context_memory",
         "scope_continuity",
         "context_plan_refinement",
         "mcp_context_assembly",

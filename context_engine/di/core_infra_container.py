@@ -15,6 +15,7 @@ from context_engine.di.infra import (
     _create_llm_from_config,
     load_runtime_overrides,
     provide_async_redis_client,
+    provide_record_context_memory_store,
     provide_session_memory_store,
     validate_core_configuration,
 )
@@ -50,6 +51,11 @@ class CoreInfraContainer(containers.DeclarativeContainer):
     )
     session_memory_store = providers.Singleton(
         provide_session_memory_store,
+        core=core,
+        config=config,
+    )
+    record_context_memory_store = providers.Singleton(
+        provide_record_context_memory_store,
         core=core,
         config=config,
     )

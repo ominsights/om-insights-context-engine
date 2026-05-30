@@ -50,7 +50,7 @@ class RequestExecutionSignature:
 			"kb_entry_ids": _metadata_values(metadata, _KB_METADATA_KEYS),
 			"policy": policy_subset,
 			"preferences": getattr(request, "preferences", None) or {},
-			"record_context": getattr(request, "record_context", None) or {},
+			"record_context": _record_context_signature(request, metadata),
 			"region": getattr(request, "region", None),
 			"response_mode": getattr(request, "response_mode", None) or "auto",
 			"tier": getattr(request, "tier", None),
@@ -85,6 +85,25 @@ def _metadata_values(metadata: Dict[str, Any], keys: Iterable[str]) -> list[str]
 		if values:
 			return values
 	return []
+
+
+def _record_context_signature(request: Any, metadata: Dict[str, Any]) -> Dict[str, Any]:
+	"""Return compact selected-record cache inputs.
+
+	When Business Service supplies a record_context_hash, the full prompt packet
+	is intentionally excluded from the cache signature. This avoids huge cache
+	keys while still preventing cross-record or stale-context cache hits.
+	"""
+	record_hash=str((metadata or {}).get("record_context_hash") or "").strip()
+	record_version=str((metadata or {}).get("record_context_version") or "").strip()
+	record_scope=metadata.get("record_scope") if isinstance(metadata, dict) else {}
+	if record_hash and record_version:
+		return {
+			"record_context_hash": record_hash,
+			"record_context_version": record_version,
+			"record_scope": record_scope if isinstance(record_scope, dict) else {},
+		}
+	return getattr(request, "record_context", None) or {}
 
 
 def _normalized_sequence(value: Any) -> list[str]:
