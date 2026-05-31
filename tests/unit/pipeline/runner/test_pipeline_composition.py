@@ -700,7 +700,7 @@ async def test_pipeline_runner_warn_continue_timeout_skips_step_with_warning():
 
 
 def test_universal_steps_do_not_import_recipe_packages():
-    steps_root = Path(__file__).parents[1] / "pipeline" / "steps"
+    steps_root = Path(__file__).parents[4] / "context_engine" / "pipeline" / "steps"
     offenders: list[str] = []
     for path in steps_root.rglob("*.py"):
         tree = ast.parse(path.read_text(), filename=str(path))

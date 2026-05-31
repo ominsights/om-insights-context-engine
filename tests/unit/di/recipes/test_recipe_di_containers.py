@@ -73,6 +73,7 @@ def test_conversational_query_container_declares_full_query_dependencies():
         "context_plan_refiner",
         "context_needs_detector",
         "scope_continuity_resolver",
+        "record_context_memory_store",
         "default_llm",
         "refinement_llm",
         "model_selector",
@@ -96,6 +97,10 @@ def test_conversational_query_container_resolves_with_mocked_shared_capabilities
     container = ConversationalQueryContainer(
         config={
             "scope_validation": {"enabled": False},
+            "record_context_memory": {
+                "enabled": False,
+                "max_payload_chars": 60000,
+            },
             "kb_refinement": {
                 "timeout_seconds": 45,
                 "min_response_chars": 20,
@@ -126,6 +131,7 @@ def test_conversational_query_container_resolves_with_mocked_shared_capabilities
         context_plan_refiner=providers.Object(None),
         context_needs_detector=providers.Object(None),
         scope_continuity_resolver=providers.Object(None),
+        record_context_memory_store=_object_provider(),
         default_llm=_object_provider(),
         refinement_llm=_object_provider(),
         model_selector=providers.Object(None),

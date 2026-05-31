@@ -17,7 +17,7 @@ from context_engine.security.startup_guards import enforce_startup_security
 from shared_layer.exceptions import ErrorCodeRegistry
 
 
-CONFIG_PATH=Path(__file__).resolve().parents[1] / "config" / "context_engine_config.yaml"
+CONFIG_PATH=Path(__file__).resolve().parents[3] / "context_engine" / "config" / "context_engine_config.yaml"
 
 RUNTIME_OVERRIDE_ENV_VARS=(
 	"OPENAI_API_KEY",
