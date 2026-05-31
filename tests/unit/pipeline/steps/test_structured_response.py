@@ -125,6 +125,35 @@ def test_structured_response_fails_closed_on_invalid_tool_json():
     assert structured["candidates"] == []
 
 
+def test_structured_response_preserves_bounded_raw_failed_output_for_repair():
+    malformed = '{"status":"completed","matter_ai_summary":{"case_summary":"Alpha v Beta"}}'
+    payload = {
+        "success": False,
+        "error": "Template output validation failed at matter_ai_summary",
+        "error_code": "OUTPUT_SCHEMA_VALIDATION_FAILED",
+        "error_details": {
+            "field": "matter_ai_summary",
+            "validator": "additionalProperties",
+            "raw_output": malformed,
+            "raw_output_truncated": False,
+        },
+    }
+    message = ToolMessage(
+        content=json.dumps(payload),
+        tool_call_id="call-1",
+        name="legal_case_intelligence_brief",
+    )
+
+    structured, _model_name, _tokens = StructuredToolResultExtractor.from_tool_message(
+        message
+    )
+
+    assert structured["status"] == "failed"
+    assert structured["raw_failed_response"] == malformed
+    assert structured["tool_error_details"]["field"] == "matter_ai_summary"
+    assert "raw_output" not in structured["tool_error_details"]
+
+
 def test_structured_response_unwraps_tool_result_envelope():
     payload = {
         "tool_name": "legal_order_obligation_extraction",

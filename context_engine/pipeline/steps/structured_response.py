@@ -73,7 +73,8 @@ class StructuredToolResultExtractor:
         if payload.get("success") is False:
             return (
                 cls.structured_failure(
-                    str(payload.get("error") or "Structured extraction tool failed")
+                    str(payload.get("error") or "Structured extraction tool failed"),
+                    error_details=payload.get("error_details") if isinstance(payload.get("error_details"), dict) else {},
                 ),
                 None,
                 0,
@@ -213,13 +214,25 @@ class StructuredToolResultExtractor:
             return None
 
     @staticmethod
-    def structured_failure(reason: str) -> dict[str, Any]:
-        return {
+    def structured_failure(reason: str, *, error_details: dict[str, Any] | None = None) -> dict[str, Any]:
+        failure = {
             "status": "failed",
             "degradation_level": "full",
             "degraded_reason": reason,
             "candidates": [],
         }
+        details = error_details or {}
+        raw_output = details.get("raw_output")
+        if isinstance(raw_output, str) and raw_output.strip():
+            failure["raw_failed_response"] = raw_output[:4000]
+            failure["raw_failed_response_truncated"] = bool(details.get("raw_output_truncated"))
+        if details:
+            failure["tool_error_details"] = {
+                key: value
+                for key, value in details.items()
+                if key not in {"raw_output"}
+            }
+        return failure
 
     @staticmethod
     def safe_int(value: Any) -> int:
