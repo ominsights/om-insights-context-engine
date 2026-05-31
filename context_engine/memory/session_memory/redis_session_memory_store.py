@@ -158,7 +158,13 @@ class RedisSessionMemoryStore(BaseSessionMemoryStore):
 			mk=self._meta_key(context.business_id, context.session_id, context.user_id)
 			now=int(time.time())
 			serialized=[self._serialize_msg(m) for m in context.history[-self.max_messages:]] if context.history else []
-			self._save_context_atomic(history_key=hk, meta_key=mk, serialized_messages=serialized, now=now)
+			self._save_context_atomic(
+				history_key=hk,
+				meta_key=mk,
+				serialized_messages=serialized,
+				meta_mapping=self._encode_meta_mapping(context.meta or {}),
+				now=now,
+			)
 			
 			# Track user sessions separately (different hash slot)
 			if context.user_id:
@@ -345,15 +351,24 @@ class RedisSessionMemoryStore(BaseSessionMemoryStore):
 				decoded[safe_key] = safe_value
 		return decoded
 
-	def _save_context_atomic(self, *, history_key: str, meta_key: str, serialized_messages: List[str], now: int) -> None:
+	def _save_context_atomic(
+		self,
+		*,
+		history_key: str,
+		meta_key: str,
+		serialized_messages: List[str],
+		meta_mapping: Dict[str, Any],
+		now: int,
+	) -> None:
 		"""Persist session history + meta in one atomic batch when GLIDE supports it."""
+		stored_meta = {**dict(meta_mapping or {}), "last_access_ts": now, "created_ts": now}
 		if ClusterBatch is not None and hasattr(self.r, "exec"):
 			try:
 				batch=ClusterBatch(is_atomic=True)
 				batch.delete(history_key)
 				if serialized_messages:
 					batch.rpush(history_key, serialized_messages)
-				batch.hset(meta_key, {"last_access_ts": now, "created_ts": now})
+				batch.hset(meta_key, stored_meta)
 				batch.expire(history_key, self.ttl)
 				batch.expire(meta_key, self.ttl)
 				self.r.exec(batch, False)
@@ -370,7 +385,7 @@ class RedisSessionMemoryStore(BaseSessionMemoryStore):
 		pipe.delete(history_key)
 		if serialized_messages:
 			pipe.rpush(history_key, *serialized_messages)
-		pipe.hset(meta_key, mapping={"last_access_ts": now, "created_ts": now})
+		pipe.hset(meta_key, mapping=stored_meta)
 		pipe.expire(history_key, self.ttl)
 		pipe.expire(meta_key, self.ttl)
 		pipe.execute()

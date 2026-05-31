@@ -167,6 +167,7 @@ class ToolExecutionStep(PipelineStepProtocol):
                 if not data:
                     return True
             return False
+        return False
 
     @staticmethod
     def _tool_result_is_blocked(message: Any) -> bool:
