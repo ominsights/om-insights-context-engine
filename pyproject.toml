@@ -6,8 +6,6 @@ testpaths = [
 ]
 norecursedirs = [
     "infra/cdk.out",
-    "tests/integration/generated",
-    "tests/integration/reports",
 ]
 markers = [
     "unit: fast isolated tests that never call live network, MongoDB, Redis, LLMs, AWS, Business Service, or MCP Server",
