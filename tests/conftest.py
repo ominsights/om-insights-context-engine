@@ -42,7 +42,7 @@ def block_live_network_for_unit_tests(
     def _blocked(*args: Any, **kwargs: Any) -> None:
         raise AssertionError(
             "Unit tests must not open live network sockets. "
-            "Move live dependency coverage to tests/integration."
+            "Design live dependency coverage as an explicit integration suite."
         )
 
     monkeypatch.setattr(socket.socket, "connect", _blocked, raising=True)
