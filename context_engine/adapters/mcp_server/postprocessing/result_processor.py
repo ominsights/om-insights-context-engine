@@ -73,15 +73,24 @@ class ToolResultProcessor(PostProcessor):
 		like calculations or metadata that may accompany the results.
 		"""
 		raw_chunks=payload.get("raw_chunks", [])
-		
-		filtered_chunks=[chunk for chunk in raw_chunks if chunk.get("score", 0) >= self.min_relevance_score]
+		raw_sources=payload.get("sources")
+		filtered_chunks=[]
+		filtered_sources=[]
+		for index, chunk in enumerate(raw_chunks):
+			if not isinstance(chunk, dict):
+				continue
+			if chunk.get("score", 0) < self.min_relevance_score:
+				continue
+			filtered_chunks.append(chunk)
+			if isinstance(raw_sources, list) and index < len(raw_sources):
+				filtered_sources.append(raw_sources[index])
 		
 		# Update raw_chunks
 		payload["raw_chunks"]=filtered_chunks
 		
-		# Sync sources if present
-		if "sources" in payload:
-			payload["sources"]=payload["sources"][:len(filtered_chunks)]
+		# Sync sources by original chunk index so citations do not drift.
+		if isinstance(raw_sources, list):
+			payload["sources"]=filtered_sources
 		
 		logger.debug(f"Filtered search results: {len(raw_chunks)} → {len(filtered_chunks)} chunks")
 		
