@@ -7,6 +7,9 @@ PYTHON ?= $(UV) run python
 PYTEST ?= $(UV) run pytest
 UVICORN ?= $(UV) run uvicorn
 AWS_REGION ?= ap-south-1
+# Temporary honest CE unit-only floors. Raise toward 75/60 as each runtime area is deepened.
+CE_UNIT_COVERAGE_MIN_LINE ?= 67
+CE_UNIT_COVERAGE_MIN_BRANCH ?= 54
 CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
 CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
@@ -36,8 +39,14 @@ install-local-shared: ## Override packaged shared layer with sibling editable ch
 run: ## Run FastAPI locally on port $(PORT)
 	@bash -lc '$(LOAD_ENV); $(UVICORN) context_engine.app:app --host 0.0.0.0 --port $(PORT) --reload'
 
-test: ## Run the Context Engine test suite
-	@$(PYTEST) -q
+test: test-unit ## Run the safe Context Engine unit suite
+
+test-unit: ## Run isolated unit tests only
+	@$(PYTEST) tests/unit -q -m "unit"
+
+test-coverage: ## Run unit tests with line and branch coverage gates
+	@$(PYTEST) tests/unit -q -m "unit" --cov=context_engine --cov-branch --cov-report=term-missing --cov-report=json:/tmp/ominsights-ce-coverage.json
+	@$(PYTHON) scripts/check_coverage_thresholds.py /tmp/ominsights-ce-coverage.json --min-line $(CE_UNIT_COVERAGE_MIN_LINE) --min-branch $(CE_UNIT_COVERAGE_MIN_BRANCH)
 
 verify: ## Verify the FastAPI app imports without starting the server
 	@bash -lc '$(LOAD_ENV); $(PYTHON) -c "from context_engine.app import app; print('\''context-engine app loaded with %s routes'\'' % len(app.routes))"'
@@ -53,4 +62,4 @@ clean: ## Remove local caches and build artifacts
 	@find . -type d -name "__pycache__" -prune -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
 
-.PHONY: help setup-codeartifact install install-runtime install-local-shared run test verify docker-build release-check clean
+.PHONY: help setup-codeartifact install install-runtime install-local-shared run test test-unit test-coverage verify docker-build release-check clean

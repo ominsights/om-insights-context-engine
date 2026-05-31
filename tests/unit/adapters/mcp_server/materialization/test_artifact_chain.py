@@ -28,10 +28,12 @@ class _AuthorityChainToolExecutor:
         self.calls: list[dict[str, Any]] = []
 
     async def execute(self, tool_calls, tools, **kwargs):
-        self.calls.append({
-            "tool_calls": copy.deepcopy(tool_calls),
-            "kwargs": copy.deepcopy(kwargs),
-        })
+        self.calls.append(
+            {
+                "tool_calls": copy.deepcopy(tool_calls),
+                "kwargs": copy.deepcopy(kwargs),
+            }
+        )
         if self.phase_sleep_seconds:
             await asyncio.sleep(self.phase_sleep_seconds)
         return [
@@ -64,7 +66,9 @@ class _AuthorityChainToolExecutor:
                 "data": {
                     "structured_data": {
                         "primary_query": "Section 5 Limitation Act delay condonation sufficient cause",
-                        "alternative_queries": ["delay condonation sufficient cause high court"],
+                        "alternative_queries": [
+                            "delay condonation sufficient cause high court"
+                        ],
                         "legal_issues": ["delay condonation"],
                         "acts_sections": ["Section 5 Limitation Act"],
                         "jurisdiction": "india",
@@ -95,8 +99,13 @@ class _AuthorityChainToolExecutor:
                         "status": "completed" if results else "failed",
                         "query": args.get("legal_research_query"),
                         "results": results,
-                        "warnings": [] if results else [{"code": "NO_RESULTS", "message": "No authorities"}],
-                        "provider_metadata": {"provider": "indian_kanoon", "result_limit": 4},
+                        "warnings": []
+                        if results
+                        else [{"code": "NO_RESULTS", "message": "No authorities"}],
+                        "provider_metadata": {
+                            "provider": "indian_kanoon",
+                            "result_limit": 4,
+                        },
                     }
                 },
             }
@@ -125,9 +134,15 @@ class _AuthorityChainToolExecutor:
                             "key_precedents": key_precedents,
                             "distinguishing_factors": [],
                             "statutory_provisions": ["Section 5 Limitation Act"],
-                            "practical_implications": ["Verify delay facts against court record."],
-                            "authority_refs": [item["document_id"] for item in key_precedents],
-                            "warnings": [] if key_precedents else [{"code": "THIN_AUTHORITIES"}],
+                            "practical_implications": [
+                                "Verify delay facts against court record."
+                            ],
+                            "authority_refs": [
+                                item["document_id"] for item in key_precedents
+                            ],
+                            "warnings": []
+                            if key_precedents
+                            else [{"code": "THIN_AUTHORITIES"}],
                         },
                     }
                 },
@@ -177,7 +192,9 @@ def _tool(name: str, metadata: dict[str, Any]) -> SimpleNamespace:
     return SimpleNamespace(name=name, metadata={"mcp_tool": {"slug": name, **metadata}})
 
 
-def _legal_chain_tools(*, include_document_search: bool = False) -> list[SimpleNamespace]:
+def _legal_chain_tools(
+    *, include_document_search: bool = False
+) -> list[SimpleNamespace]:
     tools = [
         _tool(
             "legal_research_query_builder",
@@ -209,7 +226,9 @@ def _legal_chain_tools(*, include_document_search: bool = False) -> list[SimpleN
                 "side_effect": "read",
                 "requires": ["legal_research_query"],
                 "provides": ["authority_results"],
-                "input_schema": {"properties": {"legal_research_query": {}, "query": {}, "limit": {}}},
+                "input_schema": {
+                    "properties": {"legal_research_query": {}, "query": {}, "limit": {}}
+                },
                 "input_contract": {
                     "accepted_context": {
                         "legal_research_query": {
@@ -282,7 +301,13 @@ def _legal_chain_tools(*, include_document_search: bool = False) -> list[SimpleN
                 "selection_visibility": "explicit_only",
                 "requires": ["research_results"],
                 "provides": ["matter_ai_summary"],
-                "input_schema": {"properties": {"query": {}, "matter_brief": {}, "research_results": {}}},
+                "input_schema": {
+                    "properties": {
+                        "query": {},
+                        "matter_brief": {},
+                        "research_results": {},
+                    }
+                },
                 "input_contract": {
                     "accepted_context": {
                         "matter_brief": {
@@ -319,7 +344,15 @@ def _legal_chain_tools(*, include_document_search: bool = False) -> list[SimpleN
                     "category": "search",
                     "side_effect": "read",
                     "provides": ["evidence_chunks"],
-                    "input_schema": {"properties": {"query": {}, "document_id": {}, "document_ids": {}, "project_id": {}, "limit": {}}},
+                    "input_schema": {
+                        "properties": {
+                            "query": {},
+                            "document_id": {},
+                            "document_ids": {},
+                            "project_id": {},
+                            "limit": {},
+                        }
+                    },
                     "output_artifacts": {
                         "evidence_chunks": {
                             "source_path": "data",
@@ -362,7 +395,9 @@ def _context(
             metadata=metadata,
         ),
         context_strategy=ContextStrategyTrace(),
-        policy=SimpleNamespace(max_tool_calls=max_tool_calls, tool_execution_timeout_seconds=None),
+        policy=SimpleNamespace(
+            max_tool_calls=max_tool_calls, tool_execution_timeout_seconds=None
+        ),
         memory={},
         session_id="sess-123",
         conversation_id="conv-123",
@@ -380,7 +415,13 @@ async def _run_chain(
 ):
     client = _client(executor)
     return await client.execution._execute_selected_tools(
-        tool_calls=[{"name": selected_tool, "args": {"query": mcp_context.request.query}, "id": "call-selected"}],
+        tool_calls=[
+            {
+                "name": selected_tool,
+                "args": {"query": mcp_context.request.query},
+                "id": "call-selected",
+            }
+        ],
         tools=tools,
         mcp_context=mcp_context,
         business_id="biz-123",
@@ -432,10 +473,18 @@ async def test_full_legal_matter_summary_chain_resolves_and_passes_artifacts_bet
     precedent_args = executor.calls[2]["tool_calls"][0]["args"]
     summary_args = executor.calls[3]["tool_calls"][0]["args"]
     assert query_builder_args["matter_brief"] == _matter_brief()
-    assert authority_args["legal_research_query"]["primary_query"].startswith("Section 5")
-    assert precedent_args["legal_research_query"]["primary_query"].startswith("Section 5")
-    assert precedent_args["authority_results"]["results"][0]["provider"] == "indian_kanoon"
-    assert summary_args["research_results"]["key_precedents"][0]["document_id"] == "ik-0"
+    assert authority_args["legal_research_query"]["primary_query"].startswith(
+        "Section 5"
+    )
+    assert precedent_args["legal_research_query"]["primary_query"].startswith(
+        "Section 5"
+    )
+    assert (
+        precedent_args["authority_results"]["results"][0]["provider"] == "indian_kanoon"
+    )
+    assert (
+        summary_args["research_results"]["key_precedents"][0]["document_id"] == "ik-0"
+    )
     assert summary_args["matter_brief"] == _matter_brief()
     assert [message.name for message in results] == [call["name"] for call in executed]
 
@@ -466,8 +515,13 @@ async def test_zero_authority_results_blocks_downstream_consumers_with_explicit_
     payloads = {message.name: json.loads(message.content) for message in results}
     assert payloads["precedent_research"]["error_code"] == "ARTIFACT_INSUFFICIENT"
     assert payloads["precedent_research"]["missing_artifacts"] == ["authority_results"]
-    assert payloads["fixture_researched_matter_brief"]["error_code"] == "TOOL_REQUIRED_ARTIFACT_MISSING"
-    assert payloads["fixture_researched_matter_brief"]["missing_artifacts"] == ["research_results"]
+    assert (
+        payloads["fixture_researched_matter_brief"]["error_code"]
+        == "TOOL_REQUIRED_ARTIFACT_MISSING"
+    )
+    assert payloads["fixture_researched_matter_brief"]["missing_artifacts"] == [
+        "research_results"
+    ]
 
 
 @pytest.mark.asyncio
@@ -489,9 +543,16 @@ async def test_empty_key_precedents_blocks_summary_generation_by_nested_item_cou
     ]
     assert warnings[-1]["code"] == "ARTIFACT_INSUFFICIENT"
     payloads = {message.name: json.loads(message.content) for message in results}
-    assert payloads["fixture_researched_matter_brief"]["error_code"] == "ARTIFACT_INSUFFICIENT"
-    assert payloads["fixture_researched_matter_brief"]["missing_artifacts"] == ["research_results"]
-    assert context.context_strategy.actual.blocked_tools == ["fixture_researched_matter_brief"]
+    assert (
+        payloads["fixture_researched_matter_brief"]["error_code"]
+        == "ARTIFACT_INSUFFICIENT"
+    )
+    assert payloads["fixture_researched_matter_brief"]["missing_artifacts"] == [
+        "research_results"
+    ]
+    assert context.context_strategy.actual.blocked_tools == [
+        "fixture_researched_matter_brief"
+    ]
 
 
 @pytest.mark.asyncio
@@ -507,11 +568,13 @@ async def test_request_metadata_matter_brief_is_seeded_once_and_admitted_to_each
     )
 
     matter_artifacts = [
-        artifact for artifact in context.context_strategy.actual.tool_artifacts
+        artifact
+        for artifact in context.context_strategy.actual.tool_artifacts
         if artifact["artifact_type"] == "matter_brief"
     ]
     matter_admissions = [
-        admission for admission in context.context_strategy.actual.artifact_admissions
+        admission
+        for admission in context.context_strategy.actual.artifact_admissions
         if admission["artifact_type"] == "matter_brief"
     ]
     assert len(matter_artifacts) == 1
@@ -535,7 +598,9 @@ async def test_artifact_chain_deadline_exhaustion_skips_later_phases_without_cra
         deadline_seconds=1.2,
     )
 
-    assert [batch["tool_calls"][0]["name"] for batch in executor.calls] == ["legal_research_query_builder"]
+    assert [batch["tool_calls"][0]["name"] for batch in executor.calls] == [
+        "legal_research_query_builder"
+    ]
     assert [message.name for message in results] == ["legal_research_query_builder"]
     assert any(warning["code"] == "TOOL_EXECUTION_SKIPPED" for warning in warnings)
     assert context.context_strategy.actual.tool_graph_phases == 1
@@ -551,8 +616,20 @@ async def test_required_artifact_cycle_is_detected_and_blocked_instead_of_execut
             {
                 "requires": ["artifact_b"],
                 "provides": ["artifact_a"],
-                "input_contract": {"accepted_context": {"artifact_b": {"target_arg": "artifact_b", "on_insufficient": "block"}}},
-                "output_artifacts": {"artifact_a": {"source_path": "data", "schema_version": "artifact_a.v1"}},
+                "input_contract": {
+                    "accepted_context": {
+                        "artifact_b": {
+                            "target_arg": "artifact_b",
+                            "on_insufficient": "block",
+                        }
+                    }
+                },
+                "output_artifacts": {
+                    "artifact_a": {
+                        "source_path": "data",
+                        "schema_version": "artifact_a.v1",
+                    }
+                },
             },
         ),
         _tool(
@@ -560,8 +637,20 @@ async def test_required_artifact_cycle_is_detected_and_blocked_instead_of_execut
             {
                 "requires": ["artifact_a"],
                 "provides": ["artifact_b"],
-                "input_contract": {"accepted_context": {"artifact_a": {"target_arg": "artifact_a", "on_insufficient": "block"}}},
-                "output_artifacts": {"artifact_b": {"source_path": "data", "schema_version": "artifact_b.v1"}},
+                "input_contract": {
+                    "accepted_context": {
+                        "artifact_a": {
+                            "target_arg": "artifact_a",
+                            "on_insufficient": "block",
+                        }
+                    }
+                },
+                "output_artifacts": {
+                    "artifact_b": {
+                        "source_path": "data",
+                        "schema_version": "artifact_b.v1",
+                    }
+                },
             },
         ),
     ]
@@ -609,11 +698,16 @@ async def test_generic_ask_ai_precedent_research_materializes_authority_chain_wi
         "precedent_research",
     ]
     assert len(executor.calls) == 3
-    assert executor.calls[0]["tool_calls"][0]["args"]["query"] == "Find precedents on Section 5 Limitation Act"
+    assert (
+        executor.calls[0]["tool_calls"][0]["args"]["query"]
+        == "Find precedents on Section 5 Limitation Act"
+    )
     assert "matter_brief" not in executor.calls[0]["tool_calls"][0]["args"]
     precedent_args = executor.calls[2]["tool_calls"][0]["args"]
     assert "matter_brief" not in precedent_args
-    assert precedent_args["authority_results"]["results"][0]["provider"] == "indian_kanoon"
+    assert (
+        precedent_args["authority_results"]["results"][0]["provider"] == "indian_kanoon"
+    )
     assert [message.name for message in results] == [call["name"] for call in executed]
 
 
@@ -647,9 +741,15 @@ async def test_precedent_research_with_project_scope_admits_optional_evidence_an
     assert executor.calls[0]["tool_calls"][1]["args"]["project_id"] == "project-123"
     assert executor.calls[1]["tool_calls"][0]["name"] == "legal_authority_search"
     precedent_args = executor.calls[2]["tool_calls"][0]["args"]
-    assert precedent_args["authority_results"]["results"][0]["provider"] == "indian_kanoon"
-    assert precedent_args["legal_research_query"]["primary_query"].startswith("Section 5")
-    assert precedent_args["evidence_chunks"][0]["excerpt"].startswith("The selected matter facts")
+    assert (
+        precedent_args["authority_results"]["results"][0]["provider"] == "indian_kanoon"
+    )
+    assert precedent_args["legal_research_query"]["primary_query"].startswith(
+        "Section 5"
+    )
+    assert precedent_args["evidence_chunks"][0]["excerpt"].startswith(
+        "The selected matter facts"
+    )
     assert "matter_brief" not in precedent_args
     assert context.context_strategy.actual.tool_graph_phases == 3
     assert [message.name for message in results] == [call["name"] for call in executed]

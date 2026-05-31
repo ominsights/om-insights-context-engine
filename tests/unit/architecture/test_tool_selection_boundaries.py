@@ -9,7 +9,7 @@ SELECTION_RUNTIME_FILES = [
 
 
 def test_ce_tool_selection_runtime_has_no_vertical_keyword_routing():
-    repo_root = Path(__file__).parents[2]
+    repo_root = Path(__file__).parents[3]
     banned_fragments = {
         "_looks_court_order_obligation_query",
         "_looks_direct_document_lookup_query",
