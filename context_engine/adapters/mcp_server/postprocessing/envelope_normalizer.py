@@ -122,13 +122,15 @@ class EnvelopeNormalizer(PostProcessor):
 	def _extract_citations(payload: Dict[str, Any]) -> List[str]:
 		"""Extract source references from common result shapes."""
 		sources = payload.get("sources", [])
-		if isinstance(sources, list):
+		if isinstance(sources, list) and sources:
 			return [str(source) for source in sources[:20]]
 		chunks = payload.get("raw_chunks", [])
 		if isinstance(chunks, list):
 			seen = set()
 			citations = []
 			for chunk in chunks:
+				if not isinstance(chunk, dict):
+					continue
 				src = chunk.get("source") or chunk.get("filename") or chunk.get("document_id")
 				if src and src not in seen:
 					seen.add(src)

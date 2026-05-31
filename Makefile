@@ -7,9 +7,10 @@ PYTHON ?= $(UV) run python
 PYTEST ?= $(UV) run pytest
 UVICORN ?= $(UV) run uvicorn
 AWS_REGION ?= ap-south-1
-# Temporary honest CE unit-only floors. Raise toward 75/60 as each runtime area is deepened.
-CE_UNIT_COVERAGE_MIN_LINE ?= 67
-CE_UNIT_COVERAGE_MIN_BRANCH ?= 54
+# CE unit-only floors. Coverage is secondary to product-boundary correctness,
+# but this gate keeps runtime-depth progress from slipping backward.
+CE_UNIT_COVERAGE_MIN_LINE ?= 75
+CE_UNIT_COVERAGE_MIN_BRANCH ?= 60
 CODEARTIFACT_DOMAIN ?= ominsights
 CODEARTIFACT_REPOSITORY ?= ominsights-python
 CODEARTIFACT_DOMAIN_OWNER ?= 119623945317
