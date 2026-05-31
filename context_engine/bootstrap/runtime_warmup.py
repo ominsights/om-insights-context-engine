@@ -49,7 +49,7 @@ def _enforce_security_guards() -> None:
     try:
         enforce_startup_security(environment=environment, ce_api_key=ce_api_key)
     except RuntimeError:
-        logger.critical(
+        logger.error(
             "CE_API_KEY is empty in a non-dev environment; CE would run unauthenticated",
             environment=environment,
         )
@@ -81,7 +81,7 @@ def _configure_admission_control(container: Any) -> None:
             protected_path_prefixes=config.get("protected_path_prefixes") or ["/v1/context-engine"],
         )
     except Exception as exc:
-        logger.critical(f"Admission control configuration failed: {exc}")
+        logger.error(f"Admission control configuration failed: {exc}")
         raise
 
 
