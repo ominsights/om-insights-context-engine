@@ -162,8 +162,8 @@ memory:
   # instead of just vague summary context ("you discussed earlier items").
   # Bumped from 12 — more raw messages = better restoration quality.
   mongo_keep_messages: 16
-  # Track KB entries applied in session metadata for summary enrichment.
-  # When a user says "use the same template as last time," the summary knows
+  # Track KB entries applied in session metadata for future-turn context.
+  # When a user says "use the same template as last time," session memory knows
   # which KB entries were used in previous turns.
   track_kb_in_summary: true
 

@@ -126,7 +126,7 @@ def test_structured_response_fails_closed_on_invalid_tool_json():
 
 
 def test_structured_response_preserves_bounded_raw_failed_output_for_repair():
-    malformed = '{"status":"completed","matter_ai_summary":{"case_summary":"Alpha v Beta"}}'
+    malformed = '{"status":"completed","matter_ai_summary":{"unexpected_model_field":"Alpha v Beta"}}'
     payload = {
         "success": False,
         "error": "Template output validation failed at matter_ai_summary",
@@ -284,22 +284,14 @@ def test_structured_response_returns_requested_native_tool_artifacts():
             ],
         },
     }
-    enrichment_payload = {
+    structured_artifact_payload = {
         "success": True,
         "data": {
             "structured_data": {
                 "status": "completed",
-                "matter_ai_summary_patch": {
-                    "base_summary_id": "summary-1",
-                    "patch_operations": [],
-                    "preserved_sections": [],
-                    "change_log": [],
-                    "source_signal_hints": {
-                        "possible_obligations": [],
-                        "readiness_flags": [],
-                        "new_issue_candidates": [],
-                    },
-                    "warnings": [],
+                "custom_analysis_result": {
+                    "result_id": "result-1",
+                    "items": [],
                 },
             },
             "model": "gpt-4.1-mini",
@@ -313,9 +305,9 @@ def test_structured_response_returns_requested_native_tool_artifacts():
             name="document_search",
         ),
         ToolMessage(
-            content=json.dumps(enrichment_payload),
-            tool_call_id="call-enrichment",
-            name="fixture_matter_brief_refresh",
+            content=json.dumps(structured_artifact_payload),
+            tool_call_id="call-custom-analysis",
+            name="fixture_custom_analysis",
         ),
     ]
     strategy = ContextStrategyTrace()
@@ -329,9 +321,9 @@ def test_structured_response_returns_requested_native_tool_artifacts():
     request = Request(
         request_id="extract-2",
         business_id="business-1",
-        query="Enrich summary",
+        query="Return structured artifacts",
         response_mode="raw_json",
-        active_tools=["fixture_matter_brief_refresh"],
+        active_tools=["fixture_custom_analysis"],
         metadata={
             "execution_policy": {
                 "return_artifacts": ["evidence_chunks"],
