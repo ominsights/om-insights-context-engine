@@ -1,0 +1,62 @@
+name: Context Engine CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-south-1
+  CODEARTIFACT_DOMAIN: ominsights
+  CODEARTIFACT_DOMAIN_OWNER: "119623945317"
+  CODEARTIFACT_REPOSITORY: ominsights-python
+  CODEARTIFACT_READ_ROLE_ARN: arn:aws:iam::119623945317:role/ominsights-codeartifact-read-prod
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.CODEARTIFACT_READ_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configure CodeArtifact package index
+        shell: bash
+        run: |
+          TOKEN="$(aws codeartifact get-authorization-token --domain "$CODEARTIFACT_DOMAIN" --domain-owner "$CODEARTIFACT_DOMAIN_OWNER" --query authorizationToken --output text --region "$AWS_REGION")"
+          ENDPOINT="$(aws codeartifact get-repository-endpoint --domain "$CODEARTIFACT_DOMAIN" --domain-owner "$CODEARTIFACT_DOMAIN_OWNER" --repository "$CODEARTIFACT_REPOSITORY" --format pypi --query repositoryEndpoint --output text --region "$AWS_REGION")"
+          BASE="${ENDPOINT#https://}"
+          AUTH_INDEX_URL="https://aws:${TOKEN}@${BASE%/}/simple/"
+          echo "::add-mask::$TOKEN"
+          echo "::add-mask::$AUTH_INDEX_URL"
+          python -m pip config set global.index-url "$AUTH_INDEX_URL"
+          echo "PIP_INDEX_URL=$AUTH_INDEX_URL" >> "$GITHUB_ENV"
+          echo "UV_DEFAULT_INDEX=$AUTH_INDEX_URL" >> "$GITHUB_ENV"
+          echo "UV_INDEX_URL=$AUTH_INDEX_URL" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Prepare local env placeholders
+        run: cp .env.example .env
+
+      - name: Verify app import
+        run: make verify
+
+      - name: Run tests
+        run: make test

@@ -3,9 +3,11 @@
 SERVICE_NAME := context-engine
 PORT ?= 8000
 UV ?= uv
-PYTHON ?= $(UV) run python
-PYTEST ?= $(UV) run pytest
-UVICORN ?= $(UV) run uvicorn
+VENV_DIR ?= .venv
+PYTHON ?= $(VENV_DIR)/bin/python
+PIP ?= $(PYTHON) -m pip
+PYTEST ?= $(PYTHON) -m pytest
+UVICORN ?= $(VENV_DIR)/bin/uvicorn
 AWS_REGION ?= ap-south-1
 # CE unit-only floors. Coverage is secondary to product-boundary correctness,
 # but this gate keeps runtime-depth progress from slipping backward.
@@ -28,14 +30,19 @@ help: ## Show available commands
 setup-codeartifact: ## Configure pip to install private packages from CodeArtifact
 	@aws codeartifact login --tool pip --domain $(CODEARTIFACT_DOMAIN) --domain-owner $(CODEARTIFACT_DOMAIN_OWNER) --repository $(CODEARTIFACT_REPOSITORY) --region $(AWS_REGION)
 
-install: ## Install dependencies from pyproject/uv.lock
-	@$(UV) sync --locked
+install: ## Install dependencies from pyproject using packaged shared dependencies
+	@python3 -m venv $(VENV_DIR)
+	@$(PIP) install --upgrade pip
+	@$(PIP) install -e .
+	@$(PIP) install hypothesis==6.152.2 pytest==9.0.3 pytest-asyncio==1.3.0
 
 install-runtime: ## Install runtime dependencies only
-	@$(UV) sync --locked --no-dev
+	@python3 -m venv $(VENV_DIR)
+	@$(PIP) install --upgrade pip
+	@$(PIP) install .
 
 install-local-shared: ## Override packaged shared layer with sibling editable checkout
-	@$(UV) sync --locked
+	@$(PIP) install -e ../ominsights-shared
 
 run: ## Run FastAPI locally on port $(PORT)
 	@bash -lc '$(LOAD_ENV); $(UVICORN) context_engine.app:app --host 0.0.0.0 --port $(PORT) --reload'

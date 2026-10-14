@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers --strict-config"
@@ -72,5 +76,5 @@ dev = [
 
 [tool.uv]
 
-[tool.uv.sources]
-ominsights-shared = { path = "../ominsights-shared", editable = true }
+[tool.setuptools.packages.find]
+include = ["context_engine*"]

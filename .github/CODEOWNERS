@@ -1,0 +1,5 @@
+# Current GitHub owner is a bootstrap user account, not a team-based org.
+# Keep ownership explicit until the future org migration can replace this with
+# team handles such as @ominsights/platform-core, @ominsights/ui,
+# @ominsights/infra, @ominsights/shared, and @ominsights/legal.
+* @ominsights
